@@ -18,6 +18,8 @@ var quest_templates: Array[QuestData] = []
 var dungeon_nodes: Array[Dictionary] = []
 ## V4-08: quest-driven route template + Cycle Local consumable inventory.
 var route_id: StringName = &"standard_patrol"
+## V4-13: current town the party is stationed in (city A departure -> city B arrival).
+var current_town_id: StringName = RouteTemplates.DEFAULT_TOWN_ID
 var inventory_ids: Array[StringName] = []
 ## V4-08: once-per-cycle pre-boss shrine claims (keyed by route:node, cycle guarded).
 var claimed_shrines: Dictionary = {}
@@ -386,6 +388,8 @@ func reset_economy_for_cycle(cycle_number: int) -> void:
 	shrine_cycle_number = maxi(1, cycle_number)
 	run_gold_earned = 0
 	economy_cycle_number = maxi(1, cycle_number)
+	# V4-13: the stationed town is Cycle Local — a new cycle always redeploys at city A.
+	current_town_id = RouteTemplates.DEFAULT_TOWN_ID
 
 
 func _ensure_economy_cycle(cycle_number: int) -> void:

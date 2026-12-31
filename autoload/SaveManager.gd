@@ -187,6 +187,8 @@ func capture_session_snapshot(session) -> Dictionary:
 		"economy_cycle_number": int(session.economy_cycle_number),
 		# V4-08: route template + Cycle Local consumables and once-per-cycle shrine claims.
 		"route_id": str(session.route_id),
+		# V4-13: stationed town (city A departure -> city B arrival) persisted too.
+		"current_town_id": str(session.current_town_id),
 		"inventory_ids": inventory_rows,
 		"claimed_shrines": session.claimed_shrines.duplicate(true),
 		"shrine_cycle_number": int(session.shrine_cycle_number),
@@ -234,6 +236,10 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	if RouteTemplates.is_valid_route(snap_route):
 		session.route_id = snap_route
 		session.dungeon_nodes = RouteTemplates.nodes_for(snap_route)
+	# V4-13: restore the stationed town (legacy sidecars without the field keep city A).
+	var snap_town := StringName(str(snap.get("current_town_id", "")))
+	if RouteTemplates.is_valid_town(snap_town):
+		session.current_town_id = snap_town
 	session.inventory_ids.clear()
 	if snap.get("inventory_ids") is Array:
 		for raw_id in snap["inventory_ids"]:

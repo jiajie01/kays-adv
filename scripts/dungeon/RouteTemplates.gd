@@ -6,14 +6,38 @@ extends RefCounted
 ## so balance risk #1 (no mid-run recovery) is addressed consistently.
 
 const ROUTE_ORDER: PackedStringArray = [
-	&"standard_patrol", &"ruin_survey", &"abyss_ascent"
+	&"standard_patrol", &"ruin_survey", &"abyss_ascent", &"twin_city_road"
 ]
 const NODE_KINDS: PackedStringArray = [
-	&"battle", &"camp", &"treasure", &"shrine", &"boss", &"exit"
+	&"battle", &"camp", &"treasure", &"shrine", &"boss", &"exit",
+	# V4-13: fixed intercity main line node kinds.
+	&"town", &"crossroad"
 ]
 const SHRINE_NODE_INDEX: int = 4
 const BOSS_NODE_INDEX: int = 5
 const EXIT_NODE_INDEX: int = 6
+
+## V4-13: fixed twin-city intercity main line (city A -> forest -> city B).
+## The cave side branch at the crossroad is data-reserved only (locked=true).
+const TWIN_CITY_ROUTE_ID: StringName = &"twin_city_road"
+const DEFAULT_TOWN_ID: StringName = &"city_a"
+const MAX_NODE_SUPPLIES: int = 3
+const TOWNS: Dictionary = {
+	&"city_a": {
+		"id": &"city_a",
+		"name": "城邦A·晨风哨站",
+		"bg": "bg_town_a",
+		"description": "出发城邦：委托板、设施与补给整备齐备。",
+		"quest_ids": [&"bounty_goblin_chief", &"survey_ruins", &"bond_campfire"],
+	},
+	&"city_b": {
+		"id": &"city_b",
+		"name": "城邦B·灰岩城",
+		"bg": "bg_town_b",
+		"description": "林道尽头的商贸城邦：受理走私贩悬赏与遗迹追查委托。",
+		"quest_ids": [&"bounty_smuggler_ring", &"followup_ruin_echo", &"main_abyss_gate"],
+	},
+}
 
 const TEMPLATES: Dictionary = {
 	&"standard_patrol": {
@@ -61,6 +85,35 @@ const TEMPLATES: Dictionary = {
 			{"kind": &"exit", "label": "出口·返回据点"},
 		],
 	},
+	# V4-13: fixed intercity main line. Node contract: kind / label / bg (背景键) /
+	# supplies (per-node supply toll) / optional encounter_id; town nodes carry
+	# town_id, the crossroad reserves the (locked) cave side branch data.
+	&"twin_city_road": {
+		"id": &"twin_city_road",
+		"name": "双城官道",
+		"structure": &"intercity",
+		"description": "固定城际主干线：城邦A → 林间小径 → 岔路（洞穴支线暂锁） → 林间小径 → 城邦B",
+		"recommended_quest": &"",
+		"nodes": [
+			{"kind": &"town", "label": "城邦A·晨风哨站", "bg": "bg_town_a",
+				"supplies": 0, "town_id": &"city_a", "departure": true,
+				"omen": "整备出发：检查补给与委托"},
+			{"kind": &"battle", "label": "林间小径·巡逻", "bg": "bg_forest_1",
+				"supplies": 1, "encounter_id": &"goblin_patrol",
+				"omen": "林间有哥布林巡逻的足迹"},
+			{"kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
+				"supplies": 1,
+				"side_branch": {"id": &"cave_detour", "label": "洞穴支线", "bg": "bg_cave",
+					"locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）"},
+				"omen": "岔路深处有洞穴入口（支线暂锁）"},
+			{"kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
+				"supplies": 1, "encounter_id": &"crag_skirmishers",
+				"omen": "崖径斥候在林间游走"},
+			{"kind": &"town", "label": "城邦B·灰岩城", "bg": "bg_town_b",
+				"supplies": 0, "town_id": &"city_b", "arrival": true,
+				"omen": "城墙灯火可见：抵达城邦B"},
+		],
+	},
 }
 
 
@@ -99,6 +152,8 @@ static func validate(route_id: StringName) -> StringName:
 		return &"route_id_mismatch"
 	if str(tpl.get("name", "")).is_empty() or str(tpl.get("description", "")).is_empty():
 		return &"missing_route_text"
+	if StringName(str(tpl.get("structure", ""))) == &"intercity":
+		return _validate_intercity(tpl)
 	var nodes: Array = tpl.get("nodes", [])
 	if nodes.size() != EXIT_NODE_INDEX + 1:
 		return &"invalid_node_count"
@@ -115,6 +170,61 @@ static func validate(route_id: StringName) -> StringName:
 		if d.has("item_id") and not ItemCatalog.is_valid_item(StringName(str(d["item_id"]))):
 			return &"invalid_node_item"
 	return &""
+
+
+## V4-13: intercity line validation — town endpoints, per-node bg/supplies and
+## encounter ids are checked; the reserved side_branch stays data-only.
+static func _validate_intercity(tpl: Dictionary) -> StringName:
+	var nodes: Array = tpl.get("nodes", [])
+	if nodes.size() < 3:
+		return &"invalid_intercity_node_count"
+	for node in nodes:
+		if not (node is Dictionary):
+			return &"invalid_node_entry"
+		var d := node as Dictionary
+		var kind := StringName(str(d.get("kind", "")))
+		if not NODE_KINDS.has(kind) or str(d.get("label", "")).is_empty():
+			return &"invalid_node_kind_or_label"
+		if str(d.get("bg", "")).is_empty():
+			return &"invalid_node_bg"
+		if int(d.get("supplies", 0)) < 0 or int(d.get("supplies", 0)) > MAX_NODE_SUPPLIES:
+			return &"invalid_node_supplies"
+		if d.has("encounter_id"):
+			var eid := StringName(str(d["encounter_id"]))
+			if eid == &"" or not EncounterTable.list_ids().has(eid):
+				return &"invalid_node_encounter"
+		if d.has("side_branch") and not (d["side_branch"] is Dictionary):
+			return &"invalid_side_branch"
+	var first := nodes[0] as Dictionary
+	var last := nodes[nodes.size() - 1] as Dictionary
+	if StringName(str(first.get("kind", ""))) != &"town" or not is_valid_town(StringName(str(first.get("town_id", "")))):
+		return &"intercity_missing_departure_town"
+	if StringName(str(last.get("kind", ""))) != &"town" or not is_valid_town(StringName(str(last.get("town_id", "")))):
+		return &"intercity_missing_arrival_town"
+	return &""
+
+
+## ---------- V4-13: twin-city registry helpers ----------
+
+
+static func is_valid_town(town_id: StringName) -> bool:
+	return TOWNS.has(town_id)
+
+
+static func town_info(town_id: StringName) -> Dictionary:
+	if not TOWNS.has(town_id):
+		return {}
+	return (TOWNS[town_id] as Dictionary).duplicate(true)
+
+
+static func town_label(town_id: StringName) -> String:
+	var info := town_info(town_id)
+	return str(info.get("name", str(town_id)))
+
+
+## Per-node supply toll (0 for town endpoints; forest/crossroad nodes cost supplies).
+static func node_supplies_cost(node: Dictionary) -> int:
+	return maxi(0, int(node.get("supplies", 0)))
 
 
 ## Quest-driven route selection by currently active quest states (pure read).

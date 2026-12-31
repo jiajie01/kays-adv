@@ -1,0 +1,337 @@
+extends SceneTree
+
+## V4-13 self-test: fixed twin-city intercity main line
+## (城邦A → 林间小径 → 岔路空地[洞穴支线预留/暂锁] → 林间小径 → 城邦B):
+## route template contract, per-node supply tolls, click-to-march DungeonMap,
+## town-aware TownHub quest board, and session sidecar persistence.
+
+var _passed: int = 0
+var _failures: Array[String] = []
+
+
+func _initialize() -> void:
+	call_deferred("_run_tests")
+
+
+func _run_tests() -> void:
+	_test_route_templates()
+	_test_towns()
+	_test_session_logic()
+	_test_save_sync()
+	await _test_live_ui()
+	print("=== V4-13 Intercity Main Line Self-Test Summary ===")
+	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
+	for msg in _failures:
+		print("  FAIL: %s" % msg)
+	quit(1 if not _failures.is_empty() else 0)
+
+
+func _assert_eq(actual, expected, label: String) -> void:
+	if actual == expected:
+		_passed += 1
+	else:
+		_failures.append("%s (expected=%s, actual=%s)" % [label, str(expected), str(actual)])
+
+
+func _assert_true(cond: bool, label: String) -> void:
+	if cond:
+		_passed += 1
+	else:
+		_failures.append(label)
+
+
+func _assert_false(cond: bool, label: String) -> void:
+	_assert_true(not cond, label)
+
+
+func _test_route_templates() -> void:
+	_assert_true(RouteTemplates.ROUTE_ORDER.has(RouteTemplates.TWIN_CITY_ROUTE_ID),
+		"V4-13 ROUTE_ORDER contains twin_city_road")
+	_assert_eq(StringName(str(RouteTemplates.DEFAULT_TOWN_ID)), &"city_a",
+		"V4-13 default town is city_a")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "V4-13 intercity route validates")
+	for rid in RouteTemplates.ROUTE_ORDER:
+		_assert_eq(RouteTemplates.validate(rid), &"", "V4-13 route %s validates" % str(rid))
+	var tpl := RouteTemplates.get_template(&"twin_city_road")
+	_assert_eq(StringName(str(tpl.get("structure", ""))), &"intercity", "V4-13 template marked intercity")
+	_assert_true(str(tpl.get("name", "")).contains("双城官道"), "V4-13 intercity route named 双城官道")
+	var nodes := RouteTemplates.nodes_for(&"twin_city_road")
+	_assert_eq(nodes.size(), 5, "V4-13 intercity route has 5 nodes (城A → 林1 → 岔 → 林2 → 城B)")
+
+	var n0 := nodes[0]
+	_assert_eq(StringName(str(n0.get("kind", ""))), &"town", "V4-13 node0 kind town")
+	_assert_eq(StringName(str(n0.get("town_id", ""))), &"city_a", "V4-13 node0 is city_a departure")
+	_assert_true(bool(n0.get("departure", false)), "V4-13 node0 marked departure")
+	_assert_eq(str(n0.get("bg", "")), "bg_town_a", "V4-13 node0 carries bg key")
+	_assert_eq(RouteTemplates.node_supplies_cost(n0), 0, "V4-13 town endpoint costs 0 supplies")
+	_assert_false(str(n0.get("omen", "")).is_empty(), "V4-13 node0 has an omen line")
+
+	var n1 := nodes[1]
+	_assert_eq(StringName(str(n1.get("kind", ""))), &"battle", "V4-13 node1 is a forest battle")
+	_assert_eq(StringName(str(n1.get("encounter_id", ""))), &"goblin_patrol", "V4-13 node1 encounter goblin_patrol")
+	_assert_eq(RouteTemplates.node_supplies_cost(n1), 1, "V4-13 node1 costs 1 supply")
+	_assert_false(str(n1.get("bg", "")).is_empty(), "V4-13 node1 carries bg key")
+
+	var n2 := nodes[2]
+	_assert_eq(StringName(str(n2.get("kind", ""))), &"crossroad", "V4-13 node2 is the crossroad")
+	_assert_eq(RouteTemplates.node_supplies_cost(n2), 1, "V4-13 node2 costs 1 supply")
+	var branch: Dictionary = n2.get("side_branch", {})
+	_assert_true(branch is Dictionary, "V4-13 crossroad reserves side_branch data")
+	if branch is Dictionary:
+		_assert_eq(StringName(str((branch as Dictionary).get("id", ""))), &"cave_detour",
+			"V4-13 reserved side branch id is cave_detour")
+		_assert_true(bool((branch as Dictionary).get("locked", false)),
+			"V4-13 cave side branch is locked (not implemented yet)")
+		_assert_true(str((branch as Dictionary).get("label", "")).contains("洞穴"),
+			"V4-13 reserved branch is the cave detour")
+		_assert_false(str((branch as Dictionary).get("unlock_hint", "")).is_empty(),
+			"V4-13 locked branch explains the unlock hint")
+
+	var n3 := nodes[3]
+	_assert_eq(StringName(str(n3.get("kind", ""))), &"battle", "V4-13 node3 is a forest battle")
+	_assert_eq(StringName(str(n3.get("encounter_id", ""))), &"crag_skirmishers", "V4-13 node3 encounter crag_skirmishers")
+
+	var n4 := nodes[4]
+	_assert_eq(StringName(str(n4.get("kind", ""))), &"town", "V4-13 node4 kind town")
+	_assert_eq(StringName(str(n4.get("town_id", ""))), &"city_b", "V4-13 node4 is city_b arrival")
+	_assert_true(bool(n4.get("arrival", false)), "V4-13 node4 marked arrival")
+
+	var toll_sum := 0
+	for node in nodes:
+		toll_sum += RouteTemplates.node_supplies_cost(node)
+		_assert_false(str(node.get("bg", "")).is_empty(), "V4-13 every node carries a bg key")
+		_assert_false(str(node.get("omen", "")).is_empty(), "V4-13 every node carries an omen")
+	_assert_eq(toll_sum, 3, "V4-13 forest leg consumes 3 supplies in total")
+
+	_assert_true(EncounterTable.list_ids().has(&"goblin_patrol"), "V4-13 goblin_patrol exists in encounter table")
+	_assert_true(EncounterTable.list_ids().has(&"crag_skirmishers"), "V4-13 crag_skirmishers exists in encounter table")
+
+	# Deep copy contract still holds for the new template.
+	nodes[0]["label"] = "MUTATED"
+	_assert_eq(str(RouteTemplates.nodes_for(&"twin_city_road")[0]["label"]), "城邦A·晨风哨站",
+		"V4-13 nodes_for returns deep copies")
+	_assert_eq(RouteTemplates.validate(&"unknown_route"), &"unknown_route", "V4-13 unknown route rejected")
+
+
+func _test_towns() -> void:
+	_assert_true(RouteTemplates.is_valid_town(&"city_a"), "V4-13 city_a registered")
+	_assert_true(RouteTemplates.is_valid_town(&"city_b"), "V4-13 city_b registered")
+	_assert_false(RouteTemplates.is_valid_town(&"city_nope"), "V4-13 unknown town rejected")
+	var a := RouteTemplates.town_info(&"city_a")
+	var b := RouteTemplates.town_info(&"city_b")
+	_assert_true(str(a.get("name", "")).contains("城邦A") and str(a.get("name", "")).contains("晨风哨站"),
+		"V4-13 city_a label names 城邦A·晨风哨站")
+	_assert_true(str(b.get("name", "")).contains("城邦B") and str(b.get("name", "")).contains("灰岩城"),
+		"V4-13 city_b label names 城邦B·灰岩城")
+	_assert_eq(str(a.get("bg", "")), "bg_town_a", "V4-13 city_a bg key")
+	_assert_eq(str(b.get("bg", "")), "bg_town_b", "V4-13 city_b bg key")
+	_assert_false(str(a.get("description", "")).is_empty(), "V4-13 city_a description present")
+	_assert_false(str(b.get("description", "")).is_empty(), "V4-13 city_b description present")
+	var a_quests: Array = a.get("quest_ids", [])
+	var b_quests: Array = b.get("quest_ids", [])
+	_assert_true(a_quests.has(&"bounty_goblin_chief"), "V4-13 city_a accepts the goblin bounty")
+	_assert_true(a_quests.has(&"survey_ruins"), "V4-13 city_a accepts the survey quest")
+	_assert_true(a_quests.has(&"bond_campfire"), "V4-13 city_a accepts the bond quest")
+	_assert_true(b_quests.has(&"bounty_smuggler_ring"), "V4-13 city_b accepts the smuggler bounty")
+	_assert_true(b_quests.has(&"followup_ruin_echo"), "V4-13 city_b accepts the ruin follow-up")
+	_assert_true(b_quests.has(&"main_abyss_gate"), "V4-13 city_b accepts the abyss gate main quest")
+	_assert_true(String(RouteTemplates.town_label(&"city_a")) != "", "V4-13 town_label returns a name")
+	# town_info is a defensive copy.
+	a["name"] = "MUTATED"
+	_assert_false(str(RouteTemplates.town_info(&"city_a").get("name", "")).contains("MUTATED"),
+		"V4-13 town_info returns deep copies")
+
+
+func _test_session_logic() -> void:
+	var session := GameSession.new()
+	_assert_eq(StringName(str(session.current_town_id)), &"city_a", "V4-13 session starts stationed at city_a")
+	_assert_true(session.set_route(&"twin_city_road"), "V4-13 session can select the intercity route")
+	_assert_eq(StringName(str(session.route_id)), &"twin_city_road", "V4-13 session route switched")
+	_assert_eq(session.dungeon_nodes.size(), 5, "V4-13 session builds 5 intercity nodes")
+	_assert_false(session.set_route(&"unknown_route"), "V4-13 session rejects unknown routes")
+	session.current_town_id = &"city_b"
+	session.reset_economy_for_cycle(3)
+	_assert_eq(StringName(str(session.current_town_id)), &"city_a",
+		"V4-13 new cycle redeploys the party at city_a")
+	session.set_supplies(10)
+	_assert_eq(session.get_supplies(), 10, "V4-13 supply setter clamps negatives only")
+
+
+func _test_save_sync() -> void:
+	var sm: Node = root.get_node_or_null("SaveManager")
+	_assert_true(sm != null and sm.has_method("capture_session_snapshot"), "V4-13 SaveManager autoload available")
+	if sm == null:
+		return
+	var session := GameSession.new()
+	session.set_route(&"twin_city_road")
+	session.current_town_id = &"city_b"
+	session.current_node = 2
+	session.set_supplies(3)
+	var snap: Dictionary = sm.call("capture_session_snapshot", session)
+	_assert_eq(str(snap.get("route_id", "")), "twin_city_road", "V4-13 snapshot stores intercity route_id")
+	_assert_eq(str(snap.get("current_town_id", "")), "city_b", "V4-13 snapshot stores current_town_id")
+	_assert_eq(int(snap.get("current_node", -99)), 2, "V4-13 snapshot stores current_node")
+	_assert_eq(int(snap.get("supplies", -1)), 3, "V4-13 snapshot stores supplies")
+
+	# JSON sidecar round-trip keeps position, route and supplies consistent.
+	var text := JSON.stringify(snap, "  ")
+	var parser := JSON.new()
+	_assert_eq(parser.parse(text), OK, "V4-13 sidecar JSON parses")
+	var restored := GameSession.new()
+	_assert_true(sm.call("apply_session_snapshot", restored, parser.data), "V4-13 snapshot applies cleanly")
+	_assert_eq(StringName(str(restored.route_id)), &"twin_city_road", "V4-13 restore keeps intercity route")
+	_assert_eq(StringName(str(restored.current_town_id)), &"city_b", "V4-13 restore keeps stationed town")
+	_assert_eq(restored.current_node, 2, "V4-13 restore keeps node position")
+	_assert_eq(restored.get_supplies(), 3, "V4-13 restore keeps supplies")
+
+	# Legacy sidecars without current_town_id keep the city_a default.
+	var legacy: Dictionary = (parser.data as Dictionary).duplicate(true)
+	legacy.erase("current_town_id")
+	var restored2 := GameSession.new()
+	_assert_true(sm.call("apply_session_snapshot", restored2, legacy), "V4-13 legacy sidecar applies")
+	_assert_eq(StringName(str(restored2.current_town_id)), &"city_a", "V4-13 legacy sidecar defaults to city_a")
+	# Unknown town ids are ignored, never trusted.
+	var bad: Dictionary = (parser.data as Dictionary).duplicate(true)
+	bad["current_town_id"] = "city_mars"
+	var restored3 := GameSession.new()
+	sm.call("apply_session_snapshot", restored3, bad)
+	_assert_eq(StringName(str(restored3.current_town_id)), &"city_a", "V4-13 invalid town id ignored on load")
+
+
+func _test_live_ui() -> void:
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var session: GameSession = main.get("session")
+	var screens: Dictionary = main.get("screens")
+	var dungeon: Control = screens[&"dungeon"]
+	var town: Control = screens[&"town"]
+	_assert_true(session != null and dungeon != null and town != null, "V4-13 live Main owns session + screens")
+	if session == null or dungeon == null or town == null:
+		return
+	main.call("show_screen", &"dungeon")
+	await process_frame
+
+	# ---- route picker exposes the intercity line ----
+	var picker: HBoxContainer = dungeon.get("_route_picker")
+	var intercity_btn: Button = null
+	for child in picker.get_children():
+		if child is Button and str((child as Button).text).contains("双城官道"):
+			intercity_btn = child
+	_assert_true(intercity_btn != null, "V4-13 route picker exposes 双城官道")
+	if intercity_btn != null:
+		_assert_false(intercity_btn.disabled, "V4-13 intercity route selectable before an expedition")
+		intercity_btn.emit_signal("pressed")
+		await process_frame
+	_assert_eq(StringName(str(session.route_id)), &"twin_city_road", "V4-13 picker switches to intercity route")
+	_assert_eq(session.dungeon_nodes.size(), 5, "V4-13 live session builds 5 intercity nodes")
+	var route_box: HBoxContainer = dungeon.get("_route_box")
+	_assert_eq(route_box.get_child_count(), 9, "V4-13 live route renders 5 cards + 4 connector links")
+	var info := str((dungeon.get("_route_info_label") as Label).text)
+	_assert_true(info.contains("双城官道"), "V4-13 route info shows the intercity template")
+	_assert_true(info.contains("城邦A"), "V4-13 route info shows the stationed town")
+
+	# ---- march the whole line via click-to-advance ----
+	town.call("_on_enter_dungeon")
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	_assert_eq(session.current_node, -1, "V4-13 expedition starts before node 0")
+	_assert_true(dungeon.has_method("_on_route_card_pressed") and dungeon.has_method("_play_party_move"),
+		"V4-13 DungeonMap exposes click-to-march handlers")
+
+	var supplies_before := session.get_supplies()
+	dungeon.call("_on_route_card_pressed", 0)
+	await process_frame
+	_assert_eq(session.current_node, 0, "V4-13 wrong-index click still marches to node 0 via guarded path")
+	_assert_eq(StringName(str(session.current_town_id)), &"city_a", "V4-13 departure keeps city_a")
+	var tail := " ".join(session.event_log)
+	_assert_true(tail.contains("整备出发"), "V4-13 departure is logged")
+	_assert_eq(session.get_supplies(), supplies_before - 1,
+		"V4-13 departure step costs only the torch supply (town toll is 0)")
+	# Clicking the current card again is refused.
+	dungeon.call("_on_route_card_pressed", 0)
+	await process_frame
+	_assert_eq(session.current_node, 0, "V4-13 clicking a non-next card does not advance")
+	_assert_true(" ".join(session.event_log).contains("只能"), "V4-13 refused card click is logged")
+
+	# Departure flash tween runs (pure presentation).
+	var dep_card := route_box.get_child(0) as Control
+	dungeon.call("_play_party_move", dep_card)
+	_assert_true(dep_card.modulate != Color.WHITE, "V4-13 party march plays a presentation flash")
+
+	# Forest node 1: encounter + supply toll.
+	dungeon.call("_on_route_card_pressed", 1)
+	await process_frame
+	_assert_eq(session.current_node, 1, "V4-13 click-to-advance reaches forest node 1")
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol", "V4-13 forest node 1 routes goblin_patrol")
+	_assert_eq(session.get_supplies(), supplies_before - 3, "V4-13 node 1 costs torch + 1 supply toll")
+	var omen_tooltip := str((route_box.get_child(2) as Button).tooltip_text)
+	_assert_false(omen_tooltip.is_empty(), "V4-13 upcoming node card carries an omen tooltip")
+
+	# Crossroad node 2: locked cave branch message, no navigation.
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 2)
+	await process_frame
+	_assert_eq(session.current_node, 2, "V4-13 reaches the crossroad")
+	_assert_true(" ".join(session.event_log).contains("暂未开放"), "V4-13 locked cave branch is announced")
+	_assert_true(" ".join(session.event_log).contains("洞穴支线"), "V4-13 locked branch name is logged")
+
+	# Forest node 3: second encounter.
+	dungeon.call("_on_route_card_pressed", 3)
+	await process_frame
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"crag_skirmishers",
+		"V4-13 forest node 3 routes crag_skirmishers")
+
+	# Arrival node 4: back to TownHub stationed at city_b.
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 4)
+	await process_frame
+	_assert_eq(StringName(str(session.current_town_id)), &"city_b", "V4-13 arrival stations the party at city_b")
+	_assert_false(session.expedition_active, "V4-13 arrival ends the expedition")
+	_assert_eq(StringName(str(main.get("current_screen_id"))), &"town", "V4-13 arrival switches to TownHub")
+	_assert_true(" ".join(session.event_log).contains("灰岩城"), "V4-13 arrival is logged with the city name")
+
+	# ---- TownHub distinguishes the stationed town ----
+	var summary := str((town.get("_summary_label") as Label).text)
+	_assert_true(summary.contains("灰岩城"), "V4-13 town hub header shows city_b title")
+	_assert_true(summary.contains("据点"), "V4-13 town hub header keeps the 据点 marker")
+	var qbox: VBoxContainer = town.get("_quest_box")
+	var bounty_row_btn: Button = null
+	var bounty_row_lbl: Label = null
+	var smuggler_btn: Button = null
+	for row in qbox.get_children():
+		var lbl := (row as HBoxContainer).get_child(0) as Label
+		if lbl.text.contains("悬赏：哥布林头目"):
+			bounty_row_lbl = lbl
+			bounty_row_btn = (row as HBoxContainer).get_child(1) as Button
+		if lbl.text.contains("悬赏：走私贩头目"):
+			smuggler_btn = (row as HBoxContainer).get_child(1) as Button
+	_assert_true(bounty_row_lbl != null and bounty_row_lbl.text.contains("（他城受理）"),
+		"V4-13 city_b marks the goblin bounty as another-town quest")
+	_assert_true(bounty_row_btn != null and bounty_row_btn.disabled,
+		"V4-13 city_b cannot accept the city_a bounty")
+	_assert_true(smuggler_btn != null and not smuggler_btn.disabled,
+		"V4-13 city_b accepts the smuggler bounty locally")
+
+	# Back at city_a the gating flips.
+	session.current_town_id = &"city_a"
+	town.call("refresh")
+	summary = str((town.get("_summary_label") as Label).text)
+	_assert_true(summary.contains("晨风哨站"), "V4-13 town hub header follows city_a again")
+	bounty_row_btn = null
+	smuggler_btn = null
+	for row in qbox.get_children():
+		var lbl2 := (row as HBoxContainer).get_child(0) as Label
+		if lbl2.text.contains("悬赏：哥布林头目"):
+			bounty_row_btn = (row as HBoxContainer).get_child(1) as Button
+		if lbl2.text.contains("悬赏：走私贩头目"):
+			smuggler_btn = (row as HBoxContainer).get_child(1) as Button
+	_assert_true(bounty_row_btn != null and not bounty_row_btn.text.contains("他城"),
+		"V4-13 city_a accepts its own bounty")
+	_assert_true(bounty_row_btn != null and not bounty_row_btn.disabled, "V4-13 city_a bounty button enabled")
+	_assert_true(smuggler_btn != null and smuggler_btn.disabled, "V4-13 city_a blocks the city_b bounty")
+
+	main.queue_free()
+	await process_frame

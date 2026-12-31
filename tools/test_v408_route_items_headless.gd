@@ -54,8 +54,8 @@ func _on_item(item_id: StringName, item_name: String) -> void:
 
 
 func _test_route_templates() -> void:
-	_assert_eq(RouteTemplates.ROUTE_ORDER.size(), 3, "V4-08 three route templates defined")
-	for rid in RouteTemplates.ROUTE_ORDER:
+	_assert_eq(RouteTemplates.ROUTE_ORDER.size(), 4, "V4-08 four route templates defined (V4-13 adds intercity)")
+	for rid in [&"standard_patrol", &"ruin_survey", &"abyss_ascent"]:
 		_assert_eq(RouteTemplates.validate(rid), &"", "V4-08 route %s validates" % str(rid))
 		var nodes := RouteTemplates.nodes_for(rid)
 		_assert_eq(nodes.size(), 7, "V4-08 route %s has 7 nodes" % str(rid))
@@ -299,9 +299,10 @@ func _test_live_ui() -> void:
 	main.call("show_screen", &"dungeon")
 	await process_frame
 	_assert_eq(session.route_id, &"standard_patrol", "V4-08 live session starts with standard patrol")
-	_assert_eq((dungeon.get("_route_box") as HBoxContainer).get_child_count(), 7, "V4-08 live route renders 7 cards")
-	_assert_eq((dungeon.get("_route_picker") as HBoxContainer).get_child_count(), 4,
-		"V4-08 live route picker renders label + 3 route buttons")
+	_assert_eq((dungeon.get("_route_box") as HBoxContainer).get_child_count(), 13,
+		"V4-08 live route renders 7 cards with 6 connector links (V4-13)")
+	_assert_eq((dungeon.get("_route_picker") as HBoxContainer).get_child_count(), 5,
+		"V4-08 live route picker renders label + 4 route buttons (V4-13 adds the intercity line)")
 	_assert_true(str((dungeon.get("_route_info_label") as Label).text).contains("标准巡逻线"),
 		"V4-08 live route info shows active template")
 	_assert_true((dungeon.get("_item_box") as HBoxContainer) != null, "V4-08 live dungeon renders item quick-use box")

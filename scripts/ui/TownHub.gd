@@ -59,11 +59,18 @@ func refresh() -> void:
 	var st: CycleStateData = GameState.get_cycle_state()
 	var tide_hint := TideResonanceSystem.town_bond_hint(session.roster, st)
 	var tide_suffix := (" · " + tide_hint) if tide_hint != "" else ""
+	# V4-13: the stationed town (city A departure -> city B arrival) titles the hub
+	# and gates which quest board rows are locally acceptable.
+	var town_title := RouteTemplates.town_label(session.current_town_id) if RouteTemplates.is_valid_town(session.current_town_id) else ""
+	var town_prefix := (town_title + " 据点") if town_title != "" else "据点"
+	var town_quests: Array = []
+	if RouteTemplates.is_valid_town(session.current_town_id):
+		town_quests = (RouteTemplates.town_info(session.current_town_id) as Dictionary).get("quest_ids", [])
 	# V4-10 (O-05): legacy tokens + cumulative progress are shown here too so the
 	# stored progress is visible between cycles, not only on the cycle summary.
 	var legacy_per := FacilitySystem.LEGACY_REP_PER_TOKEN
-	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 遗产 %d（%d/%d）/ 补给 %d%s" % [
-		st.cycle_number, st.current_day, st.gold, st.reputation,
+	_summary_label.text = "%s · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 遗产 %d（%d/%d）/ 补给 %d%s" % [
+		town_prefix, st.cycle_number, st.current_day, st.gold, st.reputation,
 		st.legacy_tokens, clampi(int(st.legacy_progress), 0, legacy_per - 1), legacy_per,
 		session.get_supplies(), tide_suffix
 	]
@@ -80,20 +87,25 @@ func refresh() -> void:
 		var quest_id := String(tpl.id)
 		var rt: Dictionary = st.quest_states.get(quest_id, {})
 		var can_accept := QuestManager.can_accept(tpl.id)
+		# V4-13: quests handled at another town stay visible but cannot be accepted here
+		# unless they are already active (progress rows keep their status display).
+		var in_town: bool = (town_quests as Array).has(StringName(quest_id)) or not rt.is_empty()
 		var status := "未接取" if rt.is_empty() else str(rt.get("status", ""))
 		if rt.is_empty() and not can_accept:
 			status = "未解锁"
 		var days_left := str(tpl.duration_days) if tpl.duration_days > 0 else "无期限"
 		if not rt.is_empty():
 			days_left = str(rt.get("days_left", 0))
+		var town_tag := "" if in_town else "（他城受理）"
 		var line := Label.new()
-		line.text = "%s [%s] 剩余 %s 天 | %s" % [tpl.title, status, days_left, tpl.description]
+		line.text = "%s%s [%s] 剩余 %s 天 | %s" % [town_tag, tpl.title, status, days_left, tpl.description]
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		UiTheme.style_label(line, 13, _status_color(status))
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(line)
-		var btn := UiBuilder.add_button(row, "接取" if can_accept else "锁定", Callable(self, "_on_accept_quest").bind(tpl.id), "primary")
-		btn.disabled = not can_accept
+		var btn := UiBuilder.add_button(row, "接取" if (can_accept and in_town) else ("他城" if not in_town else "锁定"),
+			Callable(self, "_on_accept_quest").bind(tpl.id), "primary")
+		btn.disabled = not can_accept or not in_town
 		_quest_box.add_child(row)
 
 	UiBuilder.clear_children(_facility_box)

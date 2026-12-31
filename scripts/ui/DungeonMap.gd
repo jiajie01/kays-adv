@@ -89,9 +89,13 @@ func refresh() -> void:
 	]
 	if _route_info_label != null:
 		var tpl := RouteTemplates.get_template(session.route_id)
-		_route_info_label.text = "当前路线：%s（推荐委托 %s）" % [
+		var town_suffix := ""
+		if RouteTemplates.is_valid_town(session.current_town_id):
+			town_suffix = " · 当前城邦 %s" % RouteTemplates.town_label(session.current_town_id)
+		_route_info_label.text = "当前路线：%s（推荐委托 %s）%s" % [
 			str(tpl.get("name", session.route_id)),
 			QuestManager.get_quest_title(StringName(str(tpl.get("recommended_quest", "")))),
+			town_suffix,
 		]
 		_route_info_label.tooltip_text = str(tpl.get("description", ""))
 	_refresh_route_picker()
@@ -192,26 +196,81 @@ func _on_use_item(item_id: StringName) -> void:
 
 
 ## O-01: visual route cards with current/visited/upcoming accents.
+## V4-13: cards render inline on a horizontal connector line with kind icons and
+## node omens; the next node card is clickable to march the party forward.
+const NODE_ICONS: Dictionary = {
+	&"town": "⌂", &"battle": "⚔", &"crossroad": "⑂", &"camp": "🔥",
+	&"treasure": "◈", &"shrine": "✚", &"boss": "☠", &"exit": "➤",
+}
+
 func _refresh_route_cards() -> void:
-	if _route_box == null:
+	if _route_box == null or session == null:
 		return
 	UiBuilder.clear_children(_route_box)
+	var next_node := session.current_node + 1
 	for i in range(session.dungeon_nodes.size()):
 		var node: Dictionary = session.dungeon_nodes[i]
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if i > 0:
+			var link := UiBuilder.add_label(_route_box, "──", 12, UiTheme.MUTED)
+			link.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			link.custom_minimum_size = Vector2(18, 0)
 		var is_current := i == session.current_node
 		var is_visited := i < session.current_node
+		var is_next := i == next_node
 		var accent := UiTheme.GOLD if is_current else (UiTheme.MUTED if is_visited else UiTheme.CYAN)
-		card.add_theme_stylebox_override("panel", UiTheme.make_style(
+		var kind := StringName(str(node.get("kind", "")))
+		var icon := str(NODE_ICONS.get(kind, "·"))
+		var card := Button.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.name = "NodeCard_%d" % i
+		card.tooltip_text = str(node.get("omen", ""))
+		var toll := RouteTemplates.node_supplies_cost(node)
+		var toll_note := (" · 补给-%d" % toll) if toll > 0 else ""
+		card.text = "%s%s%d·%s\n%s%s" % [
+			"▶ " if is_current else ("✓ " if is_visited else ""),
+			icon, i + 1, str(node["label"]),
+			str(node.get("omen", "")), toll_note,
+		]
+		card.disabled = not is_next
+		card.add_theme_stylebox_override("normal", UiTheme.make_style(
 			UiTheme.PANEL_ALT if is_current else UiTheme.PANEL_DARK,
-			accent, 2 if is_current else 1, 7, 5
+			accent, 2 if is_current else 1, 7, 3
 		))
-		var lbl := UiBuilder.add_label(card, "%s%d·%s" % [
-			"▶" if is_current else ("✓" if is_visited else "○"), i + 1, str(node["label"])
-		], 12, accent)
-		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.add_theme_stylebox_override("hover", UiTheme.make_style(
+			UiTheme.PANEL_ALT, accent, 2, 7, 3
+		))
+		card.add_theme_stylebox_override("pressed", UiTheme.make_style(
+			UiTheme.PANEL_ALT, accent, 2, 7, 3
+		))
+		card.add_theme_stylebox_override("disabled", UiTheme.make_style(
+			UiTheme.PANEL_ALT if is_current else UiTheme.PANEL_DARK,
+			accent, 2 if is_current else 1, 7, 3
+		))
+		card.add_theme_color_override("font_color", accent)
+		card.add_theme_color_override("font_disabled_color", accent)
+		card.add_theme_font_size_override("font_size", 12)
+		card.pressed.connect(Callable(self, "_on_route_card_pressed").bind(i))
 		_route_box.add_child(card)
+
+
+## V4-13: click-to-march — only the immediately next node accepts the party.
+func _on_route_card_pressed(index: int) -> void:
+	if session == null:
+		return
+	if index != session.current_node + 1:
+		session.log_event("只能从当前节点继续前进（下一节点为第 %d 格）。" % (session.current_node + 2))
+		refresh()
+		return
+	_on_advance()
+
+
+## V4-13: brief march flash on the departed card (pure presentation tween).
+func _play_party_move(card: Control) -> void:
+	if card == null or not card.is_inside_tree():
+		return
+	card.modulate = Color(1.55, 1.55, 1.15, 1.0)
+	var tw := card.create_tween()
+	tw.tween_property(card, "modulate", Color.WHITE, 0.35)
 
 
 func _on_advance() -> void:
@@ -219,7 +278,15 @@ func _on_advance() -> void:
 	var step := session.light_system.advance_step(true)
 	session.set_supplies(int(step["supplies"]))
 	GameState.advance_days(1)
+	# V4-13: march-flash the card we are leaving (cards sit at even indices, links odd).
+	var departed_card: Control = null
+	if _route_box != null and session.current_node >= 0:
+		var card_idx := session.current_node * 2
+		if card_idx >= 0 and card_idx < _route_box.get_child_count():
+			departed_card = _route_box.get_child(card_idx) as Control
 	session.current_node += 1
+	if departed_card != null:
+		_play_party_move(departed_card)
 	session.log_event("前进至节点 %d，光照 %d（%s）。" % [
 		session.current_node + 1, int(step["light"]), str(step["modifiers"]["tier"])
 	])
@@ -230,7 +297,37 @@ func _on_advance() -> void:
 		navigate.emit(&"town")
 		return
 
-	match session.current_node_info()["kind"]:
+	# V4-13: data-driven per-node supply toll (town endpoints cost 0).
+	var node := session.current_node_info()
+	var toll := RouteTemplates.node_supplies_cost(node)
+	if toll > 0:
+		var before_supplies := session.get_supplies()
+		session.set_supplies(before_supplies - toll)
+		session.log_event("途经「%s」消耗补给 %d（%d → %d）。" % [
+			str(node.get("label", "")), toll, before_supplies, session.get_supplies()
+		])
+
+	match node["kind"]:
+		&"town":
+			# V4-13: intercity endpoint — departure logs, arrival hands over to TownHub.
+			var town_id := StringName(str(node.get("town_id", "")))
+			if RouteTemplates.is_valid_town(town_id):
+				session.current_town_id = town_id
+			if bool(node.get("departure", false)):
+				session.log_event("从%s整备出发，踏上城际官道。" % RouteTemplates.town_label(session.current_town_id))
+			else:
+				session.expedition_active = false
+				session.log_event("抵达%s，进城休整并查看当地委托。" % RouteTemplates.town_label(session.current_town_id))
+				navigate.emit(&"town")
+		&"crossroad":
+			# V4-13: the cave side branch is data-reserved but locked for now.
+			var branch: Dictionary = node.get("side_branch", {})
+			if bool(branch.get("locked", false)):
+				session.log_event("岔路空地：「%s」暂未开放（%s）。" % [
+					str(branch.get("label", "支线")), str(branch.get("unlock_hint", ""))
+				])
+			else:
+				session.log_event("在岔路空地稍作休整。")
 		&"battle":
 			session.pending_boss_id = &""
 			session.pending_encounter_id = StringName(str(session.current_node_info().get("encounter_id", "")))
