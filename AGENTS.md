@@ -38,3 +38,7 @@
 - **Asset Import**: Treat `data/skills/mvp_skills.json` as the authoring source for MVP skills; regenerate `data/skills/*.tres` via `tools/import_skills.gd` rather than hand-editing resource text.
 - **Scene Safety**: Do not rewrite `.tscn` files wholesale; keep UI/scene changes minimal and verify `EventBus` signal connections.
 - **Scope**: Work strictly inside the current Godot project directory; avoid touching unrelated repos or global configs.
+- **Post-Task Wrap-up (mandatory after EVERY task, no exception)**:
+  1. Update the ledgers to reflect this task: `docs/V0_4_TASK_LEDGER.md` (status/rows + execution record), `docs/V0_3_TASK_LEDGER.md` (append record line), and `docs/WORKBUDDY_TASK_LEDGER.md` (gate status + task summary section). Also append a short progress note to the workspace memory log `C:/Users/Z/WorkBuddy/2026-12-30-21-02-02/.workbuddy/memory/YYYY-MM-DD.md`.
+  2. Commit to local git when the task changed anything (code, data, tests, docs): first `git add <code files> && git commit` for the work itself, then `git add docs/*.md && git commit` for the ledger backfill with the work commit's hash (`git rev-parse HEAD`) recorded in the ledger. **Local commit only — never `git push` in this repo.**
+  3. Finish with `git status --short` clean and report the commit hash(es) to the user.
