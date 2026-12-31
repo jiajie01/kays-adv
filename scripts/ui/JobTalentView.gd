@@ -7,6 +7,10 @@ signal navigate(screen_id: StringName)
 signal save_requested
 signal load_requested
 
+## Batch2 art wiring: talent icons load softly by talent id; missing files keep text-only buttons.
+const TALENT_ICON_DIR := "res://assets/ui/talent_icons/"
+const TALENT_ICON_MAX_WIDTH := 24
+
 var session: GameSession
 var _summary_label: Label
 var _job_box: VBoxContainer
@@ -230,10 +234,23 @@ func _refresh_talent_buttons(st: CycleStateData, cur_job: StringName) -> void:
 		var btn := UiBuilder.add_button(parent_box, text, Callable(self, "_on_learn_talent").bind(tid), kind)
 		UiTheme.style_button(btn, kind, 11)
 		btn.name = "TalentButton_" + String(tid)
+		# Batch2: attach the talent icon when the asset exists (soft load, never breaks text-only fallback).
+		var tex := _talent_icon_for(tid)
+		if tex != null:
+			btn.icon = tex
+			btn.expand_icon = true
+			btn.add_theme_constant_override("icon_max_width", TALENT_ICON_MAX_WIDTH)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(180, 60) if is_root else Vector2(0, 66)
 		btn.disabled = learned or not bool(check.get("ok", false))
 		btn.tooltip_text = str(node.get("desc", "")) + " | " + status_line
+
+
+func _talent_icon_for(talent_id: StringName) -> Texture2D:
+	var path := TALENT_ICON_DIR + String(talent_id) + ".png"
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
 
 
 func _skill_display_name(skill_id: StringName) -> String:

@@ -275,6 +275,16 @@ func _test_job_talent_ui(main: Control, session: GameSession, gs: Node) -> void:
 	await process_frame
 	var tal_btn := _find_named(job_view, "TalentButton_tal_mag_atk") as Button
 	_assert_true(tal_btn != null and not tal_btn.disabled, "JOB-UI TalentButton_tal_mag_atk enabled with points")
+	# Batch2 art wiring: talent buttons softly load icons by talent id.
+	if tal_btn != null:
+		_assert_true(tal_btn.icon != null and tal_btn.icon is Texture2D,
+			"JOB-UI talent button carries the batch2 icon texture (tal_mag_atk)")
+		_assert_true(int(tal_btn.get_theme_constant("icon_max_width")) == 24,
+			"JOB-UI talent icon is capped at icon_max_width 24")
+	_assert_true(job_view.call("_talent_icon_for", &"tal_war_master") is Texture2D,
+		"JOB-UI talent icon path resolves for an existing talent id")
+	_assert_true(job_view.call("_talent_icon_for", &"tal_missing_placeholder") == null,
+		"JOB-UI unknown talent id falls back to null icon")
 	var pts_before := int(st.talent_points)
 	if tal_btn != null:
 		tal_btn.emit_signal("pressed")
