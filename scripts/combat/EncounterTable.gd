@@ -16,6 +16,21 @@ const MAX_ENEMIES_PER_ENCOUNTER: int = 5
 const ENEMY_MIN_COLUMN: int = 3
 const REQUIRED_ARCHETYPES: Array[StringName] = [&"shield", &"ranged", &"caster"]
 
+## V4-03: party-size scaling tiers (enemy stats + boss add count) so a 1-hero party
+## is not wiped by a 2-hero-tuned encounter and a 2-hero party never gets a free win.
+## Tiers live in the same JSON (`party_scaling`); the neutral tier is the 2-hero baseline.
+const SCALING_MULT_MIN: float = 0.3
+const SCALING_MULT_MAX: float = 2.5
+const MAX_BOSS_ADDS: int = 3
+const NEUTRAL_SCALING: Dictionary = {
+	"party_size": 2,
+	"enemy_hp_mult": 1.0,
+	"enemy_atk_mult": 1.0,
+	"boss_hp_mult": 1.0,
+	"boss_atk_mult": 1.0,
+	"boss_add_count": 2,
+}
+
 ## Enemy archetype tags carried on unit states (data profile + future AI hook).
 const ARCHETYPES: Dictionary = {
 	&"shield": "前排盾",
@@ -126,6 +141,104 @@ static func default_terrain(path: String = ENCOUNTERS_PATH) -> Array[Dictionary]
 	for t in enc.get("terrain", []):
 		out.append(t)
 	return out
+
+
+## V4-03: normalized party-scaling tiers from JSON (falls back to the neutral tier).
+static func party_scaling_table(path: String = ENCOUNTERS_PATH) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var raw := _read_raw(path)
+	var list = raw.get("party_scaling", null)
+	if list is Array:
+		for entry in list:
+			if entry is Dictionary:
+				out.append(_normalize_scaling(entry))
+	if out.is_empty():
+		out.append(NEUTRAL_SCALING.duplicate(true))
+	return out
+
+
+## Picks the scaling tier for `party_size`: exact tier first, then the largest tier
+## not exceeding the party size, then the smallest tier; neutral if nothing is defined.
+static func scaling_for(party_size: int, path: String = ENCOUNTERS_PATH) -> Dictionary:
+	var table := party_scaling_table(path)
+	var best: Dictionary = {}
+	var smallest: Dictionary = {}
+	for tier in table:
+		var ps := int(tier.get("party_size", 0))
+		if ps == party_size:
+			return tier.duplicate(true)
+		if ps <= party_size and (best.is_empty() or ps > int(best.get("party_size", 0))):
+			best = tier
+		if smallest.is_empty() or ps < int(smallest.get("party_size", 0)):
+			smallest = tier
+	if not best.is_empty():
+		return best.duplicate(true)
+	if not smallest.is_empty():
+		return smallest.duplicate(true)
+	return NEUTRAL_SCALING.duplicate(true)
+
+
+## Returns scaled copies of encounter units (hp/max_hp via enemy_hp_mult, atk via enemy_atk_mult).
+static func apply_scaling_to_units(units: Array, party_size: int, path: String = ENCOUNTERS_PATH) -> Array[Dictionary]:
+	var sc := scaling_for(party_size, path)
+	var hp_m := float(sc.get("enemy_hp_mult", 1.0))
+	var atk_m := float(sc.get("enemy_atk_mult", 1.0))
+	var out: Array[Dictionary] = []
+	for raw in units:
+		if not (raw is Dictionary):
+			continue
+		var u: Dictionary = (raw as Dictionary).duplicate(true)
+		if hp_m != 1.0:
+			u = _scale_hp_fields(u, hp_m)
+		if atk_m != 1.0:
+			u["atk"] = maxi(1, roundi(float(int(u.get("atk", 1))) * atk_m))
+		out.append(u)
+	return out
+
+
+## Returns {"boss": scaled boss def, "adds": scaled adds (truncated to boss_add_count), "scaling": tier}.
+static func apply_scaling_to_boss(boss_def: Dictionary, adds: Array, party_size: int, path: String = ENCOUNTERS_PATH) -> Dictionary:
+	var sc := scaling_for(party_size, path)
+	var hp_m := float(sc.get("boss_hp_mult", 1.0))
+	var atk_m := float(sc.get("boss_atk_mult", 1.0))
+	var boss: Dictionary = boss_def.duplicate(true)
+	if hp_m != 1.0:
+		boss = _scale_hp_fields(boss, hp_m)
+	if atk_m != 1.0:
+		boss["atk"] = maxi(1, roundi(float(int(boss.get("atk", 1))) * atk_m))
+	var add_count := clampi(int(sc.get("boss_add_count", adds.size())), 0, adds.size())
+	var adds_out: Array[Dictionary] = []
+	for i in range(add_count):
+		var raw_add = adds[i]
+		if not (raw_add is Dictionary):
+			continue
+		var a: Dictionary = (raw_add as Dictionary).duplicate(true)
+		if hp_m != 1.0:
+			a = _scale_hp_fields(a, hp_m)
+		if atk_m != 1.0:
+			a["atk"] = maxi(1, roundi(float(int(a.get("atk", 1))) * atk_m))
+		adds_out.append(a)
+	return {"boss": boss, "adds": adds_out, "scaling": sc.duplicate(true)}
+
+
+static func _scale_hp_fields(unit: Dictionary, mult: float) -> Dictionary:
+	var base_max := maxi(1, int(unit.get("max_hp", unit.get("hp", 1))))
+	var base_hp := maxi(0, int(unit.get("hp", base_max)))
+	var scaled_max := maxi(1, roundi(float(base_max) * mult))
+	unit["max_hp"] = scaled_max
+	unit["hp"] = clampi(roundi(float(base_hp) * mult), 1, scaled_max) if base_hp > 0 else 0
+	return unit
+
+
+static func _normalize_scaling(raw: Dictionary) -> Dictionary:
+	return {
+		"party_size": int(raw.get("party_size", 2)),
+		"enemy_hp_mult": float(raw.get("enemy_hp_mult", 1.0)),
+		"enemy_atk_mult": float(raw.get("enemy_atk_mult", 1.0)),
+		"boss_hp_mult": float(raw.get("boss_hp_mult", 1.0)),
+		"boss_atk_mult": float(raw.get("boss_atk_mult", 1.0)),
+		"boss_add_count": int(raw.get("boss_add_count", 2)),
+	}
 
 
 ## Pure schema validation; returns human-readable errors (empty = valid).
@@ -246,6 +359,36 @@ static func validate(data) -> Array[String]:
 	var default_id_value := str(root.get("default_id", ""))
 	if default_id_value == "" or not ids.has(default_id_value):
 		errors.append("default_id must reference an existing encounter id")
+	# ---- V4-03: party-size scaling tiers ----
+	var scaling = root.get("party_scaling", null)
+	if not (scaling is Array) or (scaling as Array).is_empty():
+		errors.append("party_scaling must be a non-empty array")
+	else:
+		var seen_sizes := {}
+		for si in range((scaling as Array).size()):
+			var raw_sc = scaling[si]
+			if not (raw_sc is Dictionary):
+				errors.append("party_scaling[%d] must be an object" % si)
+				continue
+			var sc: Dictionary = raw_sc
+			var psize := int(sc.get("party_size", 0))
+			if psize < 1 or psize > 8:
+				errors.append("party_scaling[%d] invalid party_size" % si)
+			elif seen_sizes.has(psize):
+				errors.append("party_scaling[%d] duplicate party_size %d" % [si, psize])
+			seen_sizes[psize] = true
+			for key in ["enemy_hp_mult", "enemy_atk_mult", "boss_hp_mult", "boss_atk_mult"]:
+				if not sc.has(key):
+					errors.append("party_scaling[%d] missing %s" % [si, key])
+					continue
+				var mv := float(sc.get(key, 0.0))
+				if mv < SCALING_MULT_MIN or mv > SCALING_MULT_MAX:
+					errors.append("party_scaling[%d] %s out of range" % [si, key])
+			var addc := int(sc.get("boss_add_count", -1))
+			if addc < 0 or addc > MAX_BOSS_ADDS:
+				errors.append("party_scaling[%d] invalid boss_add_count" % si)
+		if not seen_sizes.has(2):
+			errors.append("party_scaling must define the 2-hero baseline tier (party_size=2)")
 	for arch in REQUIRED_ARCHETYPES:
 		if not archetypes_seen.has(arch):
 			errors.append("archetype coverage requires at least one '%s' enemy" % String(arch))

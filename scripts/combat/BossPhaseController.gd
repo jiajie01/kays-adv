@@ -13,9 +13,9 @@ extends RefCounted
 const PHASE_TWO_RATIO: float = 0.6
 const PHASE_THREE_RATIO: float = 0.3
 const ATK_MULTIPLIER_P1: float = 1.0
-const ATK_MULTIPLIER_P2: float = 1.1
-const ATK_MULTIPLIER_P3: float = 1.25
-const COUNTER_DAMAGE_RATIO: float = 1.3
+const ATK_MULTIPLIER_P2: float = 1.08
+const ATK_MULTIPLIER_P3: float = 1.18
+const COUNTER_DAMAGE_RATIO: float = 1.2
 ## V3-05: counter-attack AT delay tuning (damage multipliers above stay locked).
 const COUNTER_DELAY_AT_P2: float = 12.0
 const COUNTER_DELAY_AT_P3: float = 18.0
@@ -24,9 +24,9 @@ const BOSS_ABYSS_WARDEN: Dictionary = {
 	"id": &"boss_abyss_warden",
 	"name": "终末守望者",
 	"title": "关底 Boss",
-	"hp": 180,
-	"max_hp": 180,
-	"atk": 14,
+	"hp": 100,
+	"max_hp": 100,
+	"atk": 8,
 	"speed": 11.0,
 	"cell": Vector2i(5, 1),
 }
@@ -35,11 +35,11 @@ const BOSS_ABYSS_WARDEN_ADDS: Array[Dictionary] = [
 	{
 		"id": &"boss_add_1",
 		"name": "深渊侍从·甲",
-		"hp": 26,
-		"max_hp": 26,
+		"hp": 14,
+		"max_hp": 14,
 		"cp": 0,
 		"stress": 0,
-		"atk": 8,
+		"atk": 5,
 		"speed": 9.0,
 		"is_player": false,
 		"cell": Vector2i(5, 0),
@@ -47,11 +47,11 @@ const BOSS_ABYSS_WARDEN_ADDS: Array[Dictionary] = [
 	{
 		"id": &"boss_add_2",
 		"name": "深渊侍从·乙",
-		"hp": 26,
-		"max_hp": 26,
+		"hp": 14,
+		"max_hp": 14,
 		"cp": 0,
 		"stress": 0,
-		"atk": 8,
+		"atk": 5,
 		"speed": 9.0,
 		"is_player": false,
 		"cell": Vector2i(5, 2),

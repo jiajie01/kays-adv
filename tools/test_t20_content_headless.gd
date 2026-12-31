@@ -214,32 +214,38 @@ func _test_quest_causal_flow() -> void:
 func _test_boss_phase_controller() -> void:
 	var def := BossPhaseController.get_boss_definition(&"boss_abyss_warden")
 	_assert_eq(str(def.get("name", "")), "终末守望者", "T-20 boss definition name")
-	_assert_eq(int(def.get("hp", 0)), 180, "T-20 boss definition HP")
-	_assert_eq(int(def.get("atk", 0)), 14, "T-20 boss definition ATK")
+	# V4-03: boss re-checked for low party counts (180/14 -> 100/8), adds 26/8 -> 14/5.
+	_assert_eq(int(def.get("hp", 0)), 100, "T-20 boss definition HP (V4-03 100)")
+	_assert_eq(int(def.get("atk", 0)), 8, "T-20 boss definition ATK (V4-03 8)")
 	_assert_true(BossPhaseController.get_boss_definition(&"no_such_boss").is_empty(), "T-20 unknown boss id returns empty definition")
 	_assert_eq(BossPhaseController.get_boss_adds(&"boss_abyss_warden").size(), 2, "T-20 boss comes with two adds")
+	var add_defs := BossPhaseController.get_boss_adds(&"boss_abyss_warden")
+	_assert_eq(int(add_defs[0].get("hp", 0)), 14, "V4-03 boss add HP 14")
+	_assert_eq(int(add_defs[0].get("atk", 0)), 5, "V4-03 boss add ATK 5")
+	_assert_eq(int(add_defs[1].get("hp", 0)), 14, "V4-03 second boss add HP 14")
+	_assert_eq(int(add_defs[1].get("atk", 0)), 5, "V4-03 second boss add ATK 5")
 
 	var ctrl := BossPhaseController.new()
 	_assert_eq(ctrl.phase, 1, "T-20 boss starts in phase 1")
-	_assert_eq(ctrl.phase_for_hp(180, 180), 1, "T-20 full HP is phase 1")
-	_assert_eq(ctrl.phase_for_hp(109, 180), 1, "T-20 just above 60% stays phase 1")
-	_assert_eq(ctrl.phase_for_hp(108, 180), 2, "T-20 60% enters phase 2")
-	_assert_eq(ctrl.phase_for_hp(55, 180), 2, "T-20 just above 30% stays phase 2")
-	_assert_eq(ctrl.phase_for_hp(54, 180), 3, "T-20 30% enters phase 3")
-	_assert_eq(ctrl.phase_for_hp(0, 180), 3, "T-20 zero HP counts as phase 3")
+	_assert_eq(ctrl.phase_for_hp(100, 100), 1, "T-20 full HP is phase 1")
+	_assert_eq(ctrl.phase_for_hp(61, 100), 1, "T-20 just above 60% stays phase 1")
+	_assert_eq(ctrl.phase_for_hp(60, 100), 2, "T-20 60% enters phase 2")
+	_assert_eq(ctrl.phase_for_hp(31, 100), 2, "T-20 just above 30% stays phase 2")
+	_assert_eq(ctrl.phase_for_hp(30, 100), 3, "T-20 30% enters phase 3")
+	_assert_eq(ctrl.phase_for_hp(0, 100), 3, "T-20 zero HP counts as phase 3")
 	_assert_true(not ctrl.can_counter_interrupt(), "T-20 phase 1 never counters interrupt")
 	_assert_true(not ctrl.consume_counter_interrupt(), "T-20 phase 1 counter consume is refused")
 
-	var r1: Dictionary = ctrl.evaluate_phase(120, 180)
-	_assert_true(not bool(r1["changed"]), "T-20 phase 1 evaluation unchanged at 120 HP")
+	var r1: Dictionary = ctrl.evaluate_phase(80, 100)
+	_assert_true(not bool(r1["changed"]), "T-20 phase 1 evaluation unchanged at 80 HP")
 	_assert_true(not bool(r1["force_interrupt"]), "T-20 phase 1 evaluation never forces interrupt")
 	_assert_true(is_equal_approx(float(r1["atk_multiplier"]), 1.0), "T-20 phase 1 ATK multiplier is 1.0")
 
-	var r2: Dictionary = ctrl.evaluate_phase(108, 180)
+	var r2: Dictionary = ctrl.evaluate_phase(60, 100)
 	_assert_true(bool(r2["changed"]), "T-20 phase 1 -> 2 reports changed")
 	_assert_eq(int(r2["entered_phase"]), 2, "T-20 entered phase recorded as 2")
 	_assert_true(not bool(r2["force_interrupt"]), "T-20 entering phase 2 does not force interrupt")
-	_assert_true(is_equal_approx(float(r2["atk_multiplier"]), 1.1), "T-20 phase 2 ATK multiplier is 1.1")
+	_assert_true(is_equal_approx(float(r2["atk_multiplier"]), 1.08), "T-20 phase 2 ATK multiplier is 1.08 (V4-03)")
 	_assert_true(ctrl.can_counter_interrupt(), "T-20 phase 2 can counter")
 	_assert_true(ctrl.consume_counter_interrupt(), "T-20 phase 2 counter consumed")
 	_assert_true(not ctrl.can_counter_interrupt(), "T-20 phase 2 counter limited to once per round")
@@ -247,35 +253,35 @@ func _test_boss_phase_controller() -> void:
 	ctrl.on_round_reset()
 	_assert_true(ctrl.can_counter_interrupt(), "T-20 round reset restores phase 2 counter")
 
-	var r3: Dictionary = ctrl.evaluate_phase(54, 180)
+	var r3: Dictionary = ctrl.evaluate_phase(30, 100)
 	_assert_true(bool(r3["changed"]), "T-20 phase 2 -> 3 reports changed")
 	_assert_eq(int(r3["entered_phase"]), 3, "T-20 entered phase recorded as 3")
 	_assert_true(bool(r3["force_interrupt"]), "T-20 entering phase 3 forces an interrupt")
-	_assert_true(is_equal_approx(float(r3["atk_multiplier"]), 1.25), "T-20 phase 3 ATK multiplier is 1.25")
+	_assert_true(is_equal_approx(float(r3["atk_multiplier"]), 1.18), "T-20 phase 3 ATK multiplier is 1.18 (V4-03)")
 	_assert_true(ctrl.consume_counter_interrupt(), "T-20 phase 3 first counter allowed")
 	_assert_true(ctrl.consume_counter_interrupt(), "T-20 phase 3 counter has no per-round cap")
 
 	var base := {"damage_ratio": 1.0, "shape": &"single"}
 	var c2 := BossPhaseController.new()
-	c2.evaluate_phase(100, 180)
+	c2.evaluate_phase(60, 100)
 	var p2_normal: Dictionary = c2.boss_attack_spec(base, false)
-	_assert_true(is_equal_approx(float(p2_normal["damage_ratio"]), 1.1), "T-20 phase 2 boss attack scaled by 1.1")
+	_assert_true(is_equal_approx(float(p2_normal["damage_ratio"]), 1.08), "T-20 phase 2 boss attack scaled by 1.08")
 	var p2_counter: Dictionary = c2.boss_attack_spec(base, true)
-	_assert_true(is_equal_approx(float(p2_counter["damage_ratio"]), 1.1 * 1.3), "T-20 phase 2 counter attack scaled by 1.1 * 1.3")
+	_assert_true(is_equal_approx(float(p2_counter["damage_ratio"]), 1.08 * 1.2), "T-20 phase 2 counter attack scaled by 1.08 * 1.2 (V4-03 counter ratio 1.2)")
 	_assert_true(is_equal_approx(float(base["damage_ratio"]), 1.0), "T-20 boss_attack_spec does not mutate base spec")
 	var c3 := BossPhaseController.new()
-	c3.evaluate_phase(30, 180)
-	_assert_true(is_equal_approx(float(c3.boss_attack_spec(base, true)["damage_ratio"]), 1.25 * 1.3), "T-20 phase 3 counter attack scaled by 1.25 * 1.3")
+	c3.evaluate_phase(30, 100)
+	_assert_true(is_equal_approx(float(c3.boss_attack_spec(base, true)["damage_ratio"]), 1.18 * 1.2), "T-20 phase 3 counter attack scaled by 1.18 * 1.2 (V4-03)")
 
 	# V3-05: boss_action_spec adds counter AT delay / P3 cross shockwave while keeping
 	# boss_attack_spec damage ratios and non-mutation contract untouched.
 	var p2_counter_action: Dictionary = c2.boss_action_spec(base, true)
-	_assert_true(is_equal_approx(float(p2_counter_action["damage_ratio"]), 1.1 * 1.3) and is_equal_approx(float(p2_counter_action.get("delay_at", 0.0)), 12.0),
-		"V3-05 P2 boss counter action keeps 1.1*1.3 ratio with AT-12 delay")
+	_assert_true(is_equal_approx(float(p2_counter_action["damage_ratio"]), 1.08 * 1.2) and is_equal_approx(float(p2_counter_action.get("delay_at", 0.0)), 12.0),
+		"V3-05 P2 boss counter action keeps 1.08*1.2 ratio (V4-03) with AT-12 delay")
 	_assert_eq(StringName(p2_counter_action.get("shape", &"")), &"single", "V3-05 P2 counter stays single-target")
 	var p3_counter_action: Dictionary = c3.boss_action_spec(base, true)
-	_assert_true(is_equal_approx(float(p3_counter_action["damage_ratio"]), 1.25 * 1.3) and is_equal_approx(float(p3_counter_action.get("delay_at", 0.0)), 18.0),
-		"V3-05 P3 boss counter action keeps 1.25*1.3 ratio with AT-18 delay")
+	_assert_true(is_equal_approx(float(p3_counter_action["damage_ratio"]), 1.18 * 1.2) and is_equal_approx(float(p3_counter_action.get("delay_at", 0.0)), 18.0),
+		"V3-05 P3 boss counter action keeps 1.18*1.2 ratio (V4-03) with AT-18 delay")
 	_assert_eq(StringName(p3_counter_action.get("shape", &"")), &"cross", "V3-05 P3 counter uses cross shockwave shape")
 	_assert_true(float(c3.boss_attack_spec(base, true).get("delay_at", 0.0)) == 0.0 and StringName(base.get("shape", &"single")) == &"single",
 		"V3-05 boss_attack_spec stays unmodified by boss_action_spec extras")
@@ -316,8 +322,8 @@ func _test_boss_battle_integration() -> void:
 	_assert_true(states.has(&"boss_abyss_warden"), "T-20 boss encounter spawns boss_abyss_warden")
 	_assert_true(states.has(&"boss_add_1") and states.has(&"boss_add_2"), "T-20 boss encounter spawns two adds")
 	_assert_true(not states.has(&"enemy_1"), "T-20 boss encounter replaces normal enemies")
-	_assert_eq(int(states[&"boss_abyss_warden"]["hp"]), 180, "T-20 boss starts at 180 HP")
-	_assert_eq(int(states[&"boss_abyss_warden"]["atk"]), 14, "T-20 boss starts at 14 ATK")
+	_assert_eq(int(states[&"boss_abyss_warden"]["hp"]), 100, "T-20 boss starts at 100 HP (V4-03, 2-hero baseline)")
+	_assert_eq(int(states[&"boss_abyss_warden"]["atk"]), 8, "T-20 boss starts at 8 ATK (V4-03, 2-hero baseline)")
 	_assert_true(battle.get("boss_phase") != null, "T-20 boss encounter attaches phase controller")
 	_assert_eq(int(battle.get("board")._occupants.size()), 5, "T-20 boss board has 5 occupants (2 heroes + boss + 2 adds)")
 	_assert_true(states.has(&"hero_1") and states.has(&"hero_2") and not states.has(&"hero_4"), "T-20 duo party places 凯 and 溟月 on board")
@@ -326,7 +332,7 @@ func _test_boss_battle_integration() -> void:
 	battle.call("_refresh_ui")
 
 	# Phase 2: boss counter-interrupts a player S-Craft (boss override).
-	states[&"boss_abyss_warden"]["hp"] = 150  # after Kai S-Craft (~61 dmg) lands in 55..108 phase-2 band
+	states[&"boss_abyss_warden"]["hp"] = 100  # full 100 HP (P1); Kai S-Craft (~61 dmg) lands in the 31..60 phase-2 band
 	states[&"hero_1"]["hp"] = 500
 	states[&"hero_1"]["cp"] = 100
 	battle.call("_on_scraft_selected")
@@ -335,7 +341,7 @@ func _test_boss_battle_integration() -> void:
 	await process_frame
 	var phase_ctrl: BossPhaseController = battle.get("boss_phase")
 	_assert_eq(phase_ctrl.phase, 2, "T-20 boss enters phase 2 after S-Craft drops HP below 60%")
-	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) < 150 and int(states[&"boss_abyss_warden"]["hp"]) > 54, "T-20 S-Craft drops boss into phase 2 HP band")
+	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) < 100 and int(states[&"boss_abyss_warden"]["hp"]) > 30, "T-20 S-Craft drops boss into phase 2 HP band")
 	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 phase 2 boss counter-interrupt queues itself")
 	_assert_true(str(battle.get("_log_text")).contains("反制插队"), "T-20 counter-interrupt is logged")
 
@@ -364,7 +370,7 @@ func _test_boss_battle_integration() -> void:
 		states[hid]["hp"] = 500
 	at_queue = battle.get("at_queue")
 	phase_ctrl = battle.get("boss_phase")
-	states[&"boss_abyss_warden"]["hp"] = 100  # after S-Craft (~39 left) drops below 30% (54)
+	states[&"boss_abyss_warden"]["hp"] = 85  # P1 HP; S-Craft (~61 dmg) leaves ~24, at/below the 30% phase-3 threshold (30)
 	states[&"hero_1"]["cp"] = 100
 	battle.set("active_actor", &"hero_1")
 	battle.call("_sync_skills_for_actor")
@@ -373,7 +379,7 @@ func _test_boss_battle_integration() -> void:
 	battle.call("_on_cell_pressed", Vector2i(5, 1))
 	await process_frame
 	_assert_eq(phase_ctrl.phase, 3, "T-20 boss enters phase 3 after S-Craft drops HP below 30%")
-	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 54, "T-20 phase 3 triggered below 30% HP threshold (54)")
+	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 30, "T-20 phase 3 triggered below 30% HP threshold (30)")
 	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 entering phase 3 forces boss interrupt")
 	_assert_true(str(battle.get("_log_text")).contains("终末反制"), "T-20 phase 3 entry is logged")
 

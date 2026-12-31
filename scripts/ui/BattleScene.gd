@@ -222,14 +222,16 @@ func _setup_combat() -> void:
 ## V4-02: normal encounters (enemies + terrain) come from data/encounters/encounters.json.
 ## `session.pending_encounter_id` selects the entry; empty/unknown falls back to the default
 ## baseline (`goblin_patrol`), which mirrors the legacy hard-coded encounter exactly.
+## V4-03: units are scaled by party size (solo tier in `party_scaling`; 2-hero baseline = x1).
 func _setup_normal_encounter() -> void:
 	var pending := StringName(str(session.pending_encounter_id)) if session != null else &""
 	var enc: Dictionary = EncounterTable.get_encounter(pending if pending != &"" else EncounterTable.default_id())
 	encounter_id = StringName(str(enc.get("id", "")))
 	_encounter_name = str(enc.get("name", ""))
+	var party_size := session.roster.size() if session != null else 1
 	for t in enc.get("terrain", []):
 		board.set_terrain(t["cell"], int(t["type"]))
-	for unit_def in enc.get("units", []):
+	for unit_def in EncounterTable.apply_scaling_to_units(enc.get("units", []), party_size):
 		var uid := StringName(str(unit_def["id"]))
 		var cell: Vector2i = unit_def["cell"]
 		var state: Dictionary = unit_def.duplicate(true)
@@ -239,14 +241,21 @@ func _setup_normal_encounter() -> void:
 		at_queue.register_unit(uid, false, float(state["speed"]))
 
 
-## T-20: final boss encounter (boss + 2 adds), driven by BossPhaseController.
+## T-20: final boss encounter (boss + adds), driven by BossPhaseController.
 ## V4-02: boss battles keep the default encounter's terrain as the baseline layout.
+## V4-03: boss + adds are scaled by party size (solo tier may drop one add / lower stats).
 func _setup_boss_encounter(p_boss_id: StringName) -> void:
 	for t in EncounterTable.default_terrain():
 		board.set_terrain(t["cell"], int(t["type"]))
 	boss_id = p_boss_id
 	boss_phase = BossPhaseController.new(p_boss_id)
-	var def := BossPhaseController.get_boss_definition(p_boss_id)
+	var party_size := session.roster.size() if session != null else 1
+	var scaled: Dictionary = EncounterTable.apply_scaling_to_boss(
+		BossPhaseController.get_boss_definition(p_boss_id),
+		BossPhaseController.get_boss_adds(p_boss_id),
+		party_size
+	)
+	var def: Dictionary = scaled["boss"]
 	var boss_uid := StringName(str(def["id"]))
 	unit_states[boss_uid] = {
 		"id": boss_uid,
@@ -261,7 +270,7 @@ func _setup_boss_encounter(p_boss_id: StringName) -> void:
 	}
 	board.place_unit(boss_uid, def["cell"])
 	at_queue.register_unit(boss_uid, false, float(def["speed"]))
-	for add in BossPhaseController.get_boss_adds(p_boss_id):
+	for add in scaled["adds"]:
 		var add_uid := StringName(str(add["id"]))
 		var add_cell: Vector2i = add["cell"]
 		var add_unit: Dictionary = add.duplicate(true)
@@ -547,11 +556,29 @@ func _refresh_dashboard() -> void:
 			return bool(ua.get("is_player", false))
 		return int(ua.get("hp", 0)) > int(ub.get("hp", 0))
 	)
+	# V4-03: prune rows left over from the previous battle (normal encounters use enemy_1..3,
+	# boss battles replace them with boss_abyss_warden + adds), then keep combatant order.
+	for stale_uid in _roster_rows.keys():
+		if unit_states.has(stale_uid):
+			continue
+		var stale_row: Dictionary = _roster_rows[stale_uid]
+		var stale_name: Label = stale_row.get("name", null) as Label
+		if stale_name != null and stale_name.get_parent() != null:
+			var stale_row_box: Node = stale_name.get_parent()
+			if stale_row_box.get_parent() == _roster_box:
+				_roster_box.remove_child(stale_row_box)
+			stale_row_box.queue_free()
+		_roster_rows.erase(stale_uid)
+	var row_index := 0
 	for uid in order:
 		var row: Dictionary = _roster_rows.get(uid, {})
 		if row.is_empty():
 			row = _create_roster_row(uid)
 			_roster_rows[uid] = row
+		var row_name: Label = row.get("name", null) as Label
+		if row_name != null and row_name.get_parent() != null and row_name.get_parent().get_parent() == _roster_box:
+			_roster_box.move_child(row_name.get_parent(), row_index)
+		row_index += 1
 		var u: Dictionary = unit_states[uid]
 		var hp := int(u.get("hp", 0))
 		var max_hp := maxi(1, int(u.get("max_hp", 1)))

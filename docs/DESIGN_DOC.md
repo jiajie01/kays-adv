@@ -181,12 +181,46 @@
 
 普通遭遇（敌人 + 地形）不再写死在 `BattleScene._setup_normal_encounter()`，改由 `data/encounters/encounters.json` 驱动，纯逻辑校验/归一化位于 `scripts/combat/EncounterTable.gd`（`RefCounted`，不改核心战斗数学）：
 
-- **Schema**：顶层 `version`（当前 `1`）、`default_id`、`archetypes`（说明用）、`encounters[]`。每个遭遇含 `id`（小写字母/数字/下划线）、`name`（战斗横幅标题）、`kind: "normal"`、`biome`、`description`、`terrain[]`（`{cell:[x,y], type}`，`type` ∈ `normal` / `wall` / `cover` / `hazard_fire` / `hazard_spike`，覆盖 7×3 网格，重复 cell 报错）、`units[]`（`id` / `name` / `archetype` / `hp` / `max_hp` / `atk` / `speed` / `cell`）。
+- **Schema**：顶层 `version`（当前 `1`）、`default_id`、`archetypes`（说明用）、`party_scaling[]`（V4-03 人数缩放档，见 2.6）、`encounters[]`。每个遭遇含 `id`（小写字母/数字/下划线）、`name`（战斗横幅标题）、`kind: "normal"`、`biome`、`description`、`terrain[]`（`{cell:[x,y], type}`，`type` ∈ `normal` / `wall` / `cover` / `hazard_fire` / `hazard_spike`，覆盖 7×3 网格，重复 cell 报错）、`units[]`（`id` / `name` / `archetype` / `hp` / `max_hp` / `atk` / `speed` / `cell`）。
 - **兵种标签 `archetype`**：`shield`（前排盾，高生命低速居前）、`ranged`（远程，低生命高攻速居后）、`caster`（读条怪，低速高攻站桩）、`skirmisher`（游击）、`bruiser`（重击）。当前标签 + 属性/站位画像决定遭遇差异，AI 行为暂沿用统一普攻，后续在平衡批次扩展。`EncounterTable.normalize` 会把 `archetype_label`（前排盾/远程/读条怪/游击/重击）写进敌人 `unit_states`。
-- **校验规则（`EncounterTable.validate`）**：至少 `3` 组遭遇且地形布局签名两两不同；敌人总数 `3~5`；敌方部署 `cell.x >= 3`（不占玩家左侧摆位）；敌方不可站在墙体格；同遭遇内单位 id / cell 唯一；单位 id 不得以 `hero_` / `boss_` 开头；`hp/max_hp > 0`、`atk >= 0`、`speed > 0`；全表必须覆盖 `shield` / `ranged` / `caster` 三种兵种；`default_id` 必须指向已存在遭遇。
+- **校验规则（`EncounterTable.validate`）**：至少 `3` 组遭遇且地形布局签名两两不同；敌人总数 `3~5`；敌方部署 `cell.x >= 3`（不占玩家左侧摆位）；敌方不可站在墙体格；同遭遇内单位 id / cell 唯一；单位 id 不得以 `hero_` / `boss_` 开头；`hp/max_hp > 0`、`atk >= 0`、`speed > 0`；全表必须覆盖 `shield` / `ranged` / `caster` 三种兵种；`default_id` 必须指向已存在遭遇；V4-03 起 `party_scaling` 必填且必须含 `party_size=2` 基准档，4 个倍率落在 `0.3~2.5`，`boss_add_count` 落在 `0~3`，`party_size` 取 `1~8` 且不重复。
 - **内置遭遇**：`goblin_patrol`（**默认回归基准**，与旧硬编码完全一致：3 只哥布林 24/30/42 HP、掩体 (3,0)、尖刺 (4,2)、墙 (6,0)）；`shield_outpost`（哨所·盾卫阵：双盾卫 + 投石手，掩体 (4,0)/(4,1)、墙 (6,1)、尖刺 (3,2)）；`crag_skirmishers`（崖径游击：双投石手 + 斥候，尖刺 (3,0)/(3,2)、掩体 (2,1)、燃烧 (4,1)）；`abyss_cult`（深渊读经队：盾卫 + 双咒术师读条怪，掩体 (4,1)、燃烧 (5,1)、墙 (6,2)）。
-- **路由**：`session.pending_encounter_id`（`GameSession`，写入 `session.json` 侧车并随新轮回 / 撤退清空）为选中的普通遭遇 id，空值或未知 id 回退到 `default_id` 基准。`DungeonMap` 按节点 `encounter_id` 字段设置（当前路线的「哨所·守卫」节点指向 `shield_outpost`，首战节点保持基准），营地暗光伏击指向 `crag_skirmishers`；`BattleScene.encounter_id` 暴露当前加载的遭遇，横幅显示 `name`。Boss 战不走遭遇表，仍使用 `BossPhaseController` 定义，但地形沿用默认基准遭遇（保持既有行为）。
+- **路由**：`session.pending_encounter_id`（`GameSession`，写入 `session.json` 侧车并随新轮回 / 撤退清空）为选中的普通遭遇 id，空值或未知 id 回退到 `default_id` 基准。`DungeonMap` 按节点 `encounter_id` 字段设置（当前路线的「哨所·守卫」节点指向 `shield_outpost`，首战节点保持基准），营地暗光伏击指向 `crag_skirmishers`；`BattleScene.encounter_id` 暴露当前加载的遭遇，横幅显示 `name`。Boss 战不走遭遇表，仍使用 `BossPhaseController` 定义，但地形沿用默认基准遭遇（保持既有行为）。V4-03 起普通遭遇与 Boss 均在入场时按 `session.roster.size()` 套用 `party_scaling` 档位（2 人档 ×1.0 为中性基准，见 2.6）。
 - **数据损坏兜底**：JSON 缺失 / 非法或 `default_id` 找不到时，`EncounterTable` 回退到内嵌的 `FALLBACK_ENCOUNTER`（即旧硬编码基准），确保战斗不会空场开打；无头测试覆盖所有非法 schema 拒绝路径。
+
+### 2.6 队伍人数缩放与 Boss 曲线复核（V4-03）
+
+V4-03 用真实战斗公式模拟器 `tools/balance_sim.gd`（直接复用 `GridBoard` / `ATQueue` / `CombatResolver` / `EncounterTable` / `BossPhaseController` / `TideResonanceSystem` / `CampResolver` / `LightSystem` / `JobTalentSystem`，固定种子 + 启发式贪心策略，**不入门禁**）复核了 1 人凯与 2 人队（凯 + 溟月）在 4 组普通遭遇与 `boss_abyss_warden` 上的表现。旧数值（Boss 180 HP / 14 ATK、随从 26 HP / 8 ATK、P2×1.1 / P3×1.25 / 反制×1.3）在模拟下是**死局**：1 人凯三职业连普通战都打不过（0%），2 人队普通战满血虽胜但每场消耗约 40~58% 队伍血量，且满血进 Boss 仍 0% 胜率。
+
+- **`party_scaling`（`data/encounters/encounters.json` 顶层数组）**：按队伍人数选档。每档字段：`party_size`、`enemy_hp_mult`、`enemy_atk_mult`（普通遭遇 HP / ATK 倍率）、`boss_hp_mult`、`boss_atk_mult`（Boss 与随从 HP / ATK 倍率）、`boss_add_count`（Boss 随从数量，0~3）。倍率范围 `0.3~2.5`，必须定义 `party_size=2` 基准档；`EncounterTable.scaling_for(n)` 选取顺序为「精确档 → 不超过 n 的最大档 → 最小档」。
+- **两档配置**：`party_size=2` = **中性基准**（全部 ×1.0，`boss_add_count=2`，普通遭遇与 V4-02 基准逐项一致，不改写既有回归断言）；`party_size=1` = 单人容错档（`enemy_hp_mult 0.60`、`enemy_atk_mult 0.60`、`boss_hp_mult 0.70`、`boss_atk_mult 0.60`、`boss_add_count=1`）。3 人及以上暂沿用 2 人基准（不做无上限的敌方强化）。
+- **缩放 API（`EncounterTable`）**：`party_scaling_table()`（归一化 + 缺失回退中性档）、`scaling_for(party_size)`（返回副本）、`apply_scaling_to_units(units, party_size)`（`hp/max_hp` 与 `atk` 乘系数后 `roundi` 并 `maxi(1, …)`，不修改源数组）、`apply_scaling_to_boss(boss_def, adds, party_size)`（返回 `{boss, adds, scaling}`，随从按 `boss_add_count` 截断）。
+- **布置接入**：`BattleScene._setup_normal_encounter()` 与 `_setup_boss_encounter()` 在写入 `unit_states` 前按 `session.roster.size()` 套档。单人档 Boss 战 = 凯 + 70 HP / 5 ATK Boss + 1 只 10 HP / 3 ATK 随从（3 单位）；双人档 = 凯 + 溟月 + 100 HP / 8 ATK Boss + 2 只 14 HP / 5 ATK 随从（5 单位）。
+
+Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队基准值，单人档再乘上表 `boss_*` 倍率）：
+
+| 项 | V4-02 旧值 | V4-03 新值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| Boss HP | 180 | **100** | 双人队约 4~5 回合击杀，契合 AT 队列节奏 |
+| Boss ATK | 14 | **8** | 普攻 8 点，76 总 HP 的双人队可承受数轮 |
+| 随从 HP / ATK（×2） | 26 / 8 | **14 / 5** | 单体普攻可一击清场，避免随从磨血拖垮溟月 |
+| P2 攻击倍率 | 1.1 | **1.08** | 普攻 8 → 9（`round`） |
+| P3 攻击倍率 | 1.25 | **1.18** | 普攻 8 → 9 |
+| 反制伤害比 | 1.3 | **1.2** | 与阶段倍率相乘即反制倍率 |
+| 阶段阈值 | 60% / 30% | 不变 | 100 HP 下 P2 ≤ 60 HP、P3 ≤ 30 HP |
+
+- **P2 / P3 反制伤害容错**（按 `CombatResolver` 的真实取整 `round(atk × 倍率)`）：
+  - 2 人基准（Boss ATK 8）：P2 反制 `8×1.08×1.2 = 10`，P3 反制 / 十字震荡 `8×1.18×1.2 = 11`。相对溟月 32 HP 占 34%，不会一击倒地（旧值 `14×1.25×1.3 = 23`，占 72%，一次反制即濒死）。
+  - 单人档（Boss ATK 5）：P2 反制 `5×1.08×1.2 = 6`，P3 反制 `5×1.18×1.2 = 7`，相对最脆法师 36 HP 为 19%（≤20%）；P3 入场强制插队反制不再致命。
+- **平衡证据**（模拟器，每格 `runs=40~60`；玩家开局即有 2 点天赋点，`talent_tree.economy.initial_points = 2`）：
+  - **单场矩阵（满血开打、无天赋、40 种子）**：1 人凯三职业 × 4 组普通遭遇 + Boss、2 人队三职业 × 5 场全部 **100% 胜率**。剩余血量：单人普通战 15~72%（弓手对哥布林遭遇 15%、深渊读经队 18% 属高难但稳定），单人 Boss 23~30%；双人普通战 42~64%，双人 Boss 24~36%。没有任何一场 >85% 剩余，不存在无脑碾压。
+  - **初始 2 天赋点**：通用 `tal_root_hp + tal_root_atk` 或职业分支（战士 `tal_war_hp + tal_war_atk` = +12 HP / +3 ATK、法师 `tal_mag_atk + tal_mag_spd`、弓手 `tal_arc_crit + tal_arc_spd`）下矩阵仍全部 100%，剩余血量 32~83%。
+  - **残血容错（Boss、无天赋）**：双人 75% HP 入场 98~100%（余 11~12%）；65% 入场 95% / 100% / 0%（弓手对 Boss 极脆）；55% 入场仅 23~25%（战/法）。单人残血入场明显吃亏（战士 75% / 65% 仅 13%，法师 75% 100% / 65% 3%，弓手 75% 100% / 65% 25%）。
+  - **整轮通关（走廊 → 营地休整 25% → 哨所 → 密室 → Boss，60 种子）**：无天赋 1 人 0~3%、双人 3~10%（自限挑战）；带 2 个初始通用天赋 1 人三职业 **100%**（余 15~29%）、双人法师 98% / 弓手 22% / 战士 2%；带 2 个职业分支天赋（`runs=40`）6 种编成 **95~100%**（双人战士 +3 ATK 跨过整数伤害阈值后由 2% → 100%，余 6%；双人法师/弓手余 12~13%，但补给耗尽且触发 3 次左右溟月认错态）。
+- **遗留风险（超出 V4-03 可改文件范围，建议后续批次处理）**：
+  1. **战斗无中途回复 + 阵亡雪球**：营地固定回复 25% 最大 HP，据点休整不回 HP，阵亡队员仅能靠营地回到 25% HP（0 HP → 8 HP）。溟月仅 32 HP 且固定站 (1,1) 成为敌方最近目标，双人整轮极易在走廊/哨所被集火倒地，导致「双人队（基准档）整轮比 1 人凯（容错档）更难」的体验倒挂。建议在后续批次从营地复活/更高回复、同伴站位、或下调 V4-02 基准普通遭遇伤害（并同步调整 `test_v402_encounters` 基准断言）方向处理。
+  2. **整数伤害阈值敏感**：`roundi` 取整使倍率在阈值附近出现断崖（如 0.58 / 0.64 时单人弓手对崖径游击从 100% 跌到 8%）；本次取 `0.60`（24→14、30→18、42→25、投石手 20→12，弓手基础普攻 12 可一击清 12 HP 投石手）为稳定点。后续再调数值前请先跑 `tools/balance_sim.gd` 复核。
+  3. **战斗情报栏残留行**：`BattleScene._refresh_dashboard()` 原先不会清理上一场战斗遗留的情报行（走廊敌人 `enemy_1..3` 在 Boss 战仍显示）。V4-03 顺手修复：按当前 `unit_states` 清理过期行并按参战顺序（我方在前、敌方按 HP 降序）重排。
 
 ---
 

@@ -8,6 +8,10 @@
     "skirmisher": "游击 · 均衡速攻，侧翼骚扰",
     "bruiser": "重击 · 高生命高攻，慢速压制"
   },
+  "party_scaling": [
+    {"party_size": 1, "enemy_hp_mult": 0.60, "enemy_atk_mult": 0.60, "boss_hp_mult": 0.70, "boss_atk_mult": 0.60, "boss_add_count": 1},
+    {"party_size": 2, "enemy_hp_mult": 1.0, "enemy_atk_mult": 1.0, "boss_hp_mult": 1.0, "boss_atk_mult": 1.0, "boss_add_count": 2}
+  ],
   "encounters": [
     {
       "id": "goblin_patrol",
