@@ -1,0 +1,311 @@
+class_name BattleFXLayer
+extends Control
+
+## V4-07: hitstop / micro-shake / target flash / floating text / banner layer
+## extracted from BattleScene. Presentation-only, mounted as BattleScene's
+## "FxLayer" child; never touches combat math, board state or ATQueue.
+
+var damage_fx_count: int = 0
+var interrupt_fx_count: int = 0
+var hitstop_count: int = 0
+var shake_count: int = 0
+var last_fx_event: Dictionary = {}
+# Hitstop / shake / float-text orchestration state (presentation only)
+var hitstop_batch_running: bool = false
+var hitstop_active: bool = false
+var hitstop_pending_duration: float = 0.0
+var hitstop_pending_amplitude: float = 0.0
+var last_hitstop_duration: float = 0.0
+var paused_fx_tweens: Array[Tween] = []
+var flash_overlays: Dictionary = {}
+var shake_origin: Vector2 = Vector2.ZERO
+var shake_running: bool = false
+var shake_tween: Tween
+var float_text_spawn_count: int = 0
+var last_float_text_cell: Vector2i = Vector2i(-1, -1)
+var crit_fx_count: int = 0
+var back_attack_fx_count: int = 0
+
+var _host: Object
+
+
+func _init(host: Object = null) -> void:
+	_host = host
+	name = "FxLayer"
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z_index = 20
+
+
+func setup(host: Object) -> void:
+	_host = host
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+## ---------- host access helpers ----------
+
+func _prop(key: StringName):
+	return _host.get(key) if _host != null else null
+
+
+func _cell_views() -> Dictionary:
+	return _prop(&"_cell_views") as Dictionary
+
+
+func _at_bar() -> Control:
+	return _prop(&"_at_bar") as Control
+
+
+func _preview_label() -> Control:
+	return _prop(&"_preview_label") as Control
+
+
+func _host_position() -> Vector2:
+	return _prop(&"position") as Vector2
+
+
+func _set_host_position(pos: Vector2) -> void:
+	if _host != null:
+		_host.set("position", pos)
+
+
+func cancel_transients() -> void:
+	if shake_tween != null and shake_tween.is_valid():
+		shake_tween.kill()
+	shake_tween = null
+	if shake_running:
+		_set_host_position(shake_origin)
+		shake_running = false
+	for tw in paused_fx_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	paused_fx_tweens.clear()
+	hitstop_batch_running = false
+	hitstop_active = false
+	hitstop_pending_duration = 0.0
+	hitstop_pending_amplitude = 0.0
+	restore_flash_cells()
+	for child in get_children():
+		child.queue_free()
+
+
+## ---------- P1 T-18: hitstop / micro-shake / floating text / INTERRUPT! ----------
+
+func on_combat_event(ev: Dictionary) -> void:
+	last_fx_event = ev
+	var ev_type := StringName(str(ev.get("type", "")))
+	match ev_type:
+		&"damage":
+			damage_fx_count += 1
+			var dmg_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
+			trigger_hitstop(0.06, 3.0)
+			flash_target_cell(dmg_cell)
+			spawn_float_text(dmg_cell, "-%d" % int(ev.get("amount", 0)), Color(1.0, 0.35, 0.3), 17)
+			if bool(ev.get("back_attack", false)):
+				back_attack_fx_count += 1
+				spawn_float_text(dmg_cell, "背击!", Color(1.0, 0.62, 0.3), 15)
+			if bool(ev.get("crit", false)):
+				crit_fx_count += 1
+				spawn_float_text(dmg_cell, "CRIT!", Color(1.0, 0.88, 0.35), 16)
+		&"cast_interrupted":
+			interrupt_fx_count += 1
+			var int_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
+			trigger_hitstop(0.1, 6.0)
+			flash_target_cell(int_cell)
+			spawn_float_text(int_cell, "INTERRUPT!", Color(1.0, 0.78, 0.25), 18)
+			spawn_banner("INTERRUPT!")
+
+
+## V3-04: lowest local Y that FX labels/banners may occupy without covering AT slots.
+func at_safe_bottom_local() -> float:
+	var fx_top := get_global_rect().position.y
+	var bottom := 0.0
+	var bar := _at_bar()
+	if bar != null and is_instance_valid(bar):
+		bottom = maxf(bottom, bar.get_global_rect().end.y - fx_top)
+	var label := _preview_label()
+	if label != null and is_instance_valid(label):
+		bottom = maxf(bottom, label.get_global_rect().end.y - fx_top)
+	return bottom + 4.0
+
+
+func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int) -> void:
+	if cell.x < 0 or not is_inside_tree():
+		return
+	var view: Button = _cell_views().get(cell)
+	if view == null:
+		return
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	label.add_theme_constant_override("outline_size", 3)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(label)
+	var label_size := label.get_minimum_size()
+	label.size = label_size
+	# Convert global rect center into FxLayer-local coordinates so float text
+	# always lands on the struck tile regardless of panel margins, clamped below AT.
+	var cell_origin := view.get_global_rect().position - get_global_rect().position
+	# Stagger simultaneous float texts (damage + CRIT/INTERRUPT) so they never stack.
+	const STAGGER_OFFSETS: Array[Vector2] = [
+		Vector2(-16, 0), Vector2(24, -4), Vector2(-4, -14), Vector2(36, 6)
+	]
+	var stagger := STAGGER_OFFSETS[float_text_spawn_count % STAGGER_OFFSETS.size()]
+	var safe_bottom := at_safe_bottom_local()
+	var start := cell_origin + Vector2(28.0 + stagger.x - label_size.x * 0.5, 4.0 + stagger.y)
+	start.x = clampf(start.x, 4.0, maxf(4.0, size.x - label_size.x - 4.0))
+	start.y = clampf(start.y, safe_bottom, maxf(safe_bottom, size.y - label_size.y - 4.0))
+	label.position = start
+	float_text_spawn_count += 1
+	last_float_text_cell = cell
+	var end_pos := start - Vector2(0.0, minf(30.0, maxf(4.0, start.y - safe_bottom)))
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(label, "position", end_pos, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "modulate:a", 0.0, 0.65).set_delay(0.2)
+	var label_ref: WeakRef = weakref(label)
+	tween.chain().tween_callback(func() -> void:
+		var target: Node = label_ref.get_ref() as Node
+		if target != null and is_instance_valid(target):
+			target.queue_free()
+	)
+	if hitstop_batch_running:
+		# Freeze float animation during hitstop so it bursts together with shake.
+		tween.pause()
+		paused_fx_tweens.append(tween)
+
+
+func spawn_banner(text: String) -> void:
+	if not is_inside_tree():
+		return
+	var banner := Label.new()
+	banner.text = text
+	banner.add_theme_font_size_override("font_size", 28)
+	banner.add_theme_color_override("font_color", Color(1.0, 0.72, 0.2))
+	banner.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	banner.add_theme_constant_override("outline_size", 4)
+	banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	banner.offset_left = -150.0
+	banner.offset_right = 150.0
+	# Anchor over the middle of the tactical grid (well below the AT bar at y~87..148)
+	# so the banner never covers AT slots or the preview line.
+	var fx_top := get_global_rect().position.y
+	var grid_center_y := fx_top + 200.0
+	var views := _cell_views()
+	if views.has(Vector2i(0, 1)) and views.has(Vector2i(0, 2)):
+		var r1: Rect2 = (views[Vector2i(0, 1)] as Control).get_global_rect()
+		var r2: Rect2 = (views[Vector2i(0, 2)] as Control).get_global_rect()
+		grid_center_y = (r1.get_center().y + r2.get_center().y) * 0.5 - fx_top
+	var banner_top := maxf(at_safe_bottom_local(), grid_center_y - 18.0)
+	banner.offset_top = banner_top
+	banner.offset_bottom = banner_top + 36.0
+	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(banner)
+	var tween := create_tween()
+	tween.tween_property(banner, "modulate:a", 0.0, 0.85).set_delay(0.25)
+	var banner_ref: WeakRef = weakref(banner)
+	tween.chain().tween_callback(func() -> void:
+		var target: Node = banner_ref.get_ref() as Node
+		if target != null and is_instance_valid(target):
+			target.queue_free()
+	)
+	if hitstop_batch_running:
+		tween.pause()
+		paused_fx_tweens.append(tween)
+
+
+func flash_target_cell(cell: Vector2i) -> void:
+	var views := _cell_views()
+	if cell.x < 0 or not views.has(cell):
+		return
+	var view: Button = views[cell]
+	if not is_instance_valid(view):
+		return
+	if flash_overlays.has(cell) and is_instance_valid(flash_overlays[cell]):
+		return
+	# V3-04: unit-local flash rect (not full-cell, never near AT bar) and does not
+	# fight UnitView tint (owned by _refresh_ui / apply_preview).
+	var overlay := ColorRect.new()
+	overlay.color = Color(1.0, 1.0, 1.0, 0.42)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view.add_child(overlay)
+	var px := view.get("pixel_stage") as PixelUnitSprite
+	if px != null and px.has_unit_sprite():
+		overlay.position = px.position + px.get_sprite_rect_local().position
+		overlay.size = px.get_sprite_rect_local().size
+	else:
+		overlay.position = Vector2(6.0, 8.0)
+		overlay.size = Vector2(maxf(16.0, view.size.x - 12.0), maxf(16.0, view.size.y - 16.0))
+	flash_overlays[cell] = overlay
+
+
+func restore_flash_cells() -> void:
+	for cell in flash_overlays.keys():
+		var overlay: ColorRect = flash_overlays[cell]
+		if overlay != null and is_instance_valid(overlay):
+			overlay.queue_free()
+	flash_overlays.clear()
+
+
+## Hitstop: hold visual FX (float tweens paused + target flash held) for `duration`,
+## then release queued tweens and micro-shake together in one batch.
+func trigger_hitstop(duration: float, amplitude: float) -> void:
+	hitstop_count += 1
+	shake_count += 1
+	last_hitstop_duration = duration
+	if not is_inside_tree():
+		return
+	hitstop_pending_duration = maxf(hitstop_pending_duration, duration)
+	hitstop_pending_amplitude = maxf(hitstop_pending_amplitude, amplitude)
+	if hitstop_batch_running:
+		return
+	hitstop_batch_running = true
+	hitstop_active = true
+	run_hitstop_batch()
+
+
+func run_hitstop_batch() -> void:
+	var wait_sec := maxf(0.01, hitstop_pending_duration)
+	hitstop_pending_duration = 0.0
+	await get_tree().create_timer(wait_sec).timeout
+	if not is_inside_tree():
+		return
+	hitstop_active = false
+	hitstop_batch_running = false
+	var amp := maxf(hitstop_pending_amplitude, 0.0)
+	hitstop_pending_amplitude = 0.0
+	for tw in paused_fx_tweens:
+		if tw != null and tw.is_valid():
+			tw.play()
+	paused_fx_tweens.clear()
+	restore_flash_cells()
+	start_shake(amp if amp > 0.0 else 3.0)
+
+
+func start_shake(amplitude: float) -> void:
+	if not is_inside_tree():
+		return
+	if shake_running and shake_tween != null and shake_tween.is_valid():
+		shake_tween.kill()
+		_set_host_position(shake_origin)
+	if not shake_running:
+		shake_origin = _host_position()
+	shake_running = true
+	var origin := shake_origin
+	shake_tween = create_tween()
+	shake_tween.tween_property(_host, "position", origin + Vector2(amplitude, -amplitude * 0.4), 0.05)
+	shake_tween.tween_property(_host, "position", origin + Vector2(-amplitude * 0.8, amplitude * 0.3), 0.05)
+	shake_tween.tween_property(_host, "position", origin, 0.06)
+	shake_tween.tween_callback(Callable(self, "on_shake_finished"))
+
+
+func on_shake_finished() -> void:
+	_set_host_position(shake_origin)
+	shake_running = false
+
+
+func run_hitstop_shake(duration: float, amplitude: float) -> void:
+	# Kept for compatibility: delegates to the batch hitstop scheduler.
+	trigger_hitstop(duration, amplitude)

@@ -276,6 +276,14 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **轻量事件演出**：`EventBus` 新增 `quest_completed(quest_id, title)`、`quest_evolved(from_id, to_quest_id, title)`、`boss_announced(boss_id)` 三个信号。`QuestManager.complete_quest()` 与 `_expire_quest()` 的 `EVOLVE` 分支分别 emit 完成/演化信号；`MainController` 订阅并在右上角静音按钮下方（y=84..128，不遮挡顶栏与按钮、不拦截鼠标）以 `EventBannerPanel/EventBanner` 显示 5~6 秒短横幅，同时统一写入 `session.event_log`（委托完成日志由信号统一处理，避免与 `_on_battle_ended` 重复）。Boss 战前经 `show_screen(&"battle")` 且 `pending_boss_id` 非空时一次性触发「决战将至 · 终末守望者」横幅与战前日志（`_announced_boss_id` 去重），`_exit_tree()` 断开三个新信号避免残留实例回调。
 - **门禁与验证**：新增 `tools/test_v406_camp_dialogue_headless.gd`（**105 断言**）接入 `run_headless_checks.sh` 第 18 步（bit `131072`）：覆盖三档视角/台词池/角色附加台词/形势提示优先级、`rng` 注入确定性与 30 种子池覆盖、核心回血与降压不回归、QuestManager 信号与危机演化自动接取、live MainController 横幅布局与三类事件、CampView 单人/双人视角切换与对话/提示联动。
 
+### 2.11 `BattleScene.gd` 预览与特效模块拆分（V4-07）
+
+- **拆分边界**：纯结构重构，`scripts/combat/` 核心数学、`scripts/dungeon/`、`data/` 与 `.tscn` 均未改动；`BattleScene.gd` 由 **1724 行瘦身为 1369 行**（委托层），不再持有预览与特效状态及算法。
+- **`scripts/ui/BattlePreviewController.gd`**（`class_name BattlePreviewController extends RefCounted`）：承载 AT 悬停预览与网格目标预览（`hovered_skill_index` / `last_hovered_skill_index` / `hovered_cell` / `hover_at_tags` / `preview_aoe_cells` / `preview_arrow` / `preview_wall_damage` / `preview_destination`）及 `refresh_at_bar()`、`compute_hover_at_tags()`、`build_preview_queue()`、`apply_target_preview()`、`preview_displacement()`、`preview_qualifies_knock()`、`estimate_moved_tiles()`、`static dir_glyph()`。仅通过宿主 `Object.get()` / `callv()` 读取棋盘、AT 队列、单位快照与技能规格；预览在 `ATQueue` 克隆上推演，绝不写回 `GridBoard` / 真实 `ATQueue` / `unit_states`。
+- **`scripts/ui/BattleFXLayer.gd`**（`class_name BattleFXLayer extends Control`）：通过 `set_script()` 挂到 `BattleScene.tscn` 原有的 `FxLayer` 节点（节点名、全屏 anchors、`z_index=20` 与鼠标穿透不变），承载 `on_combat_event()`、`trigger_hitstop()`、`run_hitstop_batch()`、`start_shake()`、`flash_target_cell()`、`spawn_float_text()`、`spawn_banner()`、`cancel_transients()` 及对应计数/状态（damage / interrupt / hitstop / shake / crit / back_attack / flash / paused tweens）。震屏 tween 作用于宿主的原始 `position` 并在结束时复位（不硬编码零）。
+- **兼容契约**：`BattleScene` 实现 `_get()` / `_set()` 将全部既有下划线预览/FX 属性透明代理到两个子模块，并保留 `_on_combat_event()`、`_apply_target_preview()`、`_current_preview_skill_index()`、`_spawn_float_text()` 等薄转发方法；`EventBus` 连接与所有既有测试调用方式不变，`test_p1_feedback`（27 断言）与 `test_p0_wiring_feedback`（136 断言）逐项通过。
+- **门禁与验证**：新增 `tools/test_v407_refactor_headless.gd`（**112 断言**）接入 `run_headless_checks.sh` 第 19 步（bit `262144`）：校验模块职责与零战斗数学调用、瘦身后行数区间、live `FxLayer` 节点复用与全屏覆盖、`_get`/`_set` 双向代理、悬停预览只读性（棋盘占用/AT 队列/单位快照前后不变）、顿帧冻结飘字与闪白释放、震屏结束、暴击/背击/打断飘字与对称横幅、`reset_battle()` 清理残留 FX 节点。19 步门禁全绿（**2726 断言**，`combined_exit_code=0`，0 SCRIPT ERROR），实机 `--path` 截图与 V4-06 一致无回归。
+
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -317,11 +325,12 @@ res://
 ├── scripts/
 │   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd
 │   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd / PartyFormation.gd（纯 RefCounted）
-│   └── dungeon/                    # LightSystem.gd / CampResolver.gd
+│   ├── dungeon/                    # LightSystem.gd / CampResolver.gd
+│   └── ui/                         # BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / CampView.gd / ATBar.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
-├── tools/                          # import_skills.gd / test_combat_headless.gd / test_cycle_quest_headless.gd
+├── tools/                          # import_skills.gd / test_combat_headless.gd / test_v407_refactor_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（18 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（19 步；位掩码见脚本尾部说明）
 ```
 
 ---

@@ -37,6 +37,7 @@ V403_BALANCE_TEST="res://tools/test_v403_balance_headless.gd"
 V404_ART_TEST="res://tools/test_v404_art_headless.gd"
 V405_AUDIO_TEST="res://tools/test_v405_audio_headless.gd"
 V406_DIALOGUE_TEST="res://tools/test_v406_camp_dialogue_headless.gd"
+V407_REFACTOR_TEST="res://tools/test_v407_refactor_headless.gd"
 
 IMPORT_LOG="$LOG_DIR/import_skills.log"
 COMBAT_LOG="$LOG_DIR/test_combat.log"
@@ -56,6 +57,7 @@ V403_BALANCE_LOG="$LOG_DIR/test_v403_balance.log"
 V404_ART_LOG="$LOG_DIR/test_v404_art.log"
 V405_AUDIO_LOG="$LOG_DIR/test_v405_audio.log"
 V406_DIALOGUE_LOG="$LOG_DIR/test_v406_camp_dialogue.log"
+V407_REFACTOR_LOG="$LOG_DIR/test_v407_refactor.log"
 
 run_step() {
   local name="$1"
@@ -98,6 +100,7 @@ v403_balance_code=0
 v404_art_code=0
 v405_audio_code=0
 v406_dialogue_code=0
+v407_refactor_code=0
 
 run_step "import_skills" "$IMPORT_SCRIPT" "$IMPORT_LOG" || import_code=$?
 run_step "test_combat" "$COMBAT_TEST" "$COMBAT_LOG" || combat_code=$?
@@ -117,6 +120,7 @@ run_step "test_v403_balance" "$V403_BALANCE_TEST" "$V403_BALANCE_LOG" || v403_ba
 run_step "test_v404_art" "$V404_ART_TEST" "$V404_ART_LOG" || v404_art_code=$?
 run_step "test_v405_audio" "$V405_AUDIO_TEST" "$V405_AUDIO_LOG" || v405_audio_code=$?
 run_step "test_v406_camp_dialogue" "$V406_DIALOGUE_TEST" "$V406_DIALOGUE_LOG" || v406_dialogue_code=$?
+run_step "test_v407_refactor" "$V407_REFACTOR_TEST" "$V407_REFACTOR_LOG" || v407_refactor_code=$?
 
 summary_code=0
 if [ "$import_code" -ne 0 ]; then summary_code=$((summary_code | 1)); fi
@@ -137,6 +141,7 @@ if [ "$v403_balance_code" -ne 0 ]; then summary_code=$((summary_code | 16384)); 
 if [ "$v404_art_code" -ne 0 ]; then summary_code=$((summary_code | 32768)); fi
 if [ "$v405_audio_code" -ne 0 ]; then summary_code=$((summary_code | 65536)); fi
 if [ "$v406_dialogue_code" -ne 0 ]; then summary_code=$((summary_code | 131072)); fi
+if [ "$v407_refactor_code" -ne 0 ]; then summary_code=$((summary_code | 262144)); fi
 
 echo ""
 echo "=== Headless Checks Summary ==="
@@ -158,6 +163,7 @@ printf "  %-18s exit=%d  log=%s\n" "test_v403_balance" "$v403_balance_code" "$V4
 printf "  %-18s exit=%d  log=%s\n" "test_v404_art" "$v404_art_code" "$V404_ART_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_v405_audio" "$v405_audio_code" "$V405_AUDIO_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_v406_camp_dialogue" "$v406_dialogue_code" "$V406_DIALOGUE_LOG"
-echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring, 8192=v402_encounters, 16384=v403_balance, 32768=v404_art, 65536=v405_audio, 131072=v406_camp_dialogue)"
+printf "  %-18s exit=%d  log=%s\n" "test_v407_refactor" "$v407_refactor_code" "$V407_REFACTOR_LOG"
+echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring, 8192=v402_encounters, 16384=v403_balance, 32768=v404_art, 65536=v405_audio, 131072=v406_camp_dialogue, 262144=v407_refactor)"
 
 exit "$summary_code"
