@@ -1,0 +1,46 @@
+# kays-adv 黑盒试玩问题记录（T-13）
+
+- 记录日期：2026-12-31
+- 试玩范围：据点接委托 → 迷宫节点推进/光照/营地 → 战斗（AT 条 + 7×3 网格）→ 轮回结算的完整 MVP 闭环
+- 验证手段：
+  - 无头点击流自检 `tools/test_ui_playthrough_headless.gd`（41 项断言，含 1280×720 控件越界检查，门禁 bit 32）
+  - 隔离桌面 Godot 实机逐屏核对（GUI 启动项目，依次进入据点 / 迷宫 / 战斗 / 营地 / 轮回结算）
+- 关联台账：`docs/WORKBUDDY_TASK_LEDGER.md`（M4 与 `Playthrough fixes` 行）
+
+## 一、已修复问题
+
+| 编号 | 严重度 | 现象 | 根因 | 修复 | 验证 |
+|---|---|---|---|---|---|
+| P-01 | 致命（流程死锁） | 战斗开局部分角色 CP 不足以释放任何技能（技能需 20/30/100 CP），且战斗中没有 0 CP 可选行动，轮到该角色时无按钮可点，战斗卡死 | 技能按钮只覆盖「消耗 CP 的战技」，缺少兜底行动 | `BattleScene` 新增「普通攻击 (0 CP / +15 CP)」与「防御蓄力 (+20 CP，推进 AT)」两个基础行动；技能按钮按当前角色 CP 实时启用/禁用，并以 `▶` 标记当前选中 | `test_ui_playthrough` 完整点击流通过；实机普攻命中 24→13、CP 15→30 正常 |
+| P-02 | 致命 | 第二场战斗沿用上一场已消耗的棋盘、AT 队列与单位状态（阵亡/CP/位置残留），出现空场或无法行动 | 各场景一次性实例化，`BattleScene` 只在启动时初始化一次，切入战斗时未重置状态 | `BattleScene.reset_battle()` 重建棋盘、AT 队列、单位状态与日志；`MainController` 在切入 `&"battle"` 时调用 | `test_ui_playthrough` 二连战用例通过；实机连续两场战斗状态独立 |
+| P-03 | 中（布局） | 各屏内容紧贴窗口边缘；委托列表文字不铺满整行，战斗网格未占满宽度 | 根容器无外边距；委托行 Label 未设置扩展填充；网格行未横向铺满 | `UiBuilder.make_root()` 统一 16px 边距；委托行 Label 设 `EXPAND_FILL`；战斗网格行铺满宽度 | 实机 1280×720 逐屏核对无贴边、无溢出；无头越界断言通过 |
+| P-04 | 中（可读性） | 技能按钮在 CP 不足时全部禁用且无区分，玩家无法判断当前可行动作与已选技能 | 按钮状态未随当前行动者 CP 刷新，选中态无视觉标记 | 按钮启用态随当前角色 CP 动态刷新；选中项加 `▶` 前缀 | 实机与 `test_ui_playthrough` 均确认低 CP 角色仍可选普攻/防御 |
+| P-05 | 高（门禁失真） | 首次修补后 `test_combat` 显示「3/3 通过」，但实际存在断言未执行、真假不分的隐患 | 新增 `class_name` 脚本后未重建 `.godot/global_script_class_cache.cfg`，旧缓存导致脚本加载不完整；同时暴露 `GridBoard.apply_displacement()` 对 `&"pull"` 未反转方向（拉拽被当成推击） | 用 `--headless --editor --quit` 重建类缓存；修正 `pull` 方向反转 | `test_combat` 由假通过变为 23/23 真通过；击退打断读条用例恢复有效 |
+| P-06 | 中（机制未闭环，原 O-03） | AT 条「轮次」恒为 1，战斗结算 `rounds` 不增长；「每回合全队最多 1 次 S 技插队」实际按整场计算，用过一次后整场无法再插队 | `ATQueue.start_round_reset()` 只有定义和单元测试，`BattleScene` 从未调用 | `BattleScene` 跟踪本轮已行动的存活单位（`_round_acted`）：当所有存活单位都完成一次计入的 AT 回合后调用 `at_queue.start_round_reset()`；S 技插队产生的追加行动不计入回合，`_setup_combat()` / `reset_battle()` 清空跟踪 | `test_ui_playthrough` 新增 13 项断言：回合 1→2 正常推进、同回合第二次 S 技被拒且不扣 CP、新回合 S 技恢复可用 |
+| P-07 | 中（设计项未落地，原 O-04） | 设计文档中的 5 项机制未接入玩法：延迟无单场 2 次上限、Haste 仅有负 `delay_at` 瞬移路径、`LightSystem` 修正未被战斗/地牢消耗、无朝向与背击、无设施升级 UI | 纯逻辑与表现层缺少对应字段/入口，或仅停留在数据结构（`building_levels`） | 1) `ATQueue.apply_delay()` 单目标单场上限 2 次，`CombatResolver` 第 3 次命中发 `delay_capped`，预览显示 `[延迟上限]`；2) `ATEntry` 增加 `haste_speed_bonus`/`haste_rounds_left`，`swift_reposition` 追加 +30% 速度 2 回合；3) `BattleScene` 将光照修正传入 `CombatResolver`（暴击率、敌方压力倍率），`DungeonMap` 按光照缩放遇敌率并在营火节点判定伏击；4) 单位增加 `facing`（我方右/敌方左），背击 ×1.25，预览提示「背击」，格子显示朝向箭头；5) 新增 `FacilitySystem` + `TownHub` 设施区（疗养院/委托板/锻造坊，Lv1→Lv3），效果接入营地、委托金币与队伍攻击 | `tools/test_o04_design_headless.gd` 172/172 通过（门禁 bit 1024）；主场景无头启动零报错 |
+
+| P-08 | 低（表现层打磨，原 O-01） | 画面为纯文本最小功能版，战斗画面下方留白约 297px，迷宫/营地/结算屏留白约 480~555px | 各屏仅堆叠裸 Label/Button，缺少统一视觉主题与信息可视化区域 | 新增 `scripts/ui/UiTheme.gd` 统一深蓝 RPG 配色、面板/标题/按钮/血条样式；`UiBuilder.make_root()` 加全屏背板与可扩展布局；战斗屏加标题横幅、地形着色格子与底部「小队态势/敌方情报 + 战斗记录」仪表区；迷宫加路线卡片与光照风险条；营地加小队状态条与分区对话；结算屏加 Meta/Cycle Local 分区；顺带修复格子悬停信号参数重复绑定导致的运行时报错 | 各屏在 1280×720 下底部填充至 670~700px 且无溢出；`tools/test_o01_visual_headless.gd` 45/45 通过（门禁 bit 2048） |
+
+修复后门禁：`./run_headless_checks.sh` → `combined_exit_code=0`（12 步全绿，具体断言数见台账 `Current Gate Status`）。
+
+## 二、实机确认无问题的项
+
+- 据点：委托板列表、接取交互、中文显示正常。
+- 迷宫：节点路线、光照/补给数值、按钮启用态正确。
+- 战斗：7×3 网格铺满宽度，单位 HP/CP、地形标记、按 CP 禁用技能、AT 预测条与战斗日志均正常。
+- 全程无报错弹窗、无控件溢出、中文无乱码。
+
+## 三、观察项与遗留（未修复，登记备查）
+
+| 编号 | 类型 | 说明 | 后续去向 |
+|---|---|---|---|
+| O-02 | 自动化验证限制 | 桌面自动化合成鼠标移动无法稳定触发 Godot `Control` 的 `mouse_entered` / `mouse_exited`，T-16/T-17 的悬停预览以无头自检覆盖，真实鼠标操作可触发 | 保持无头回归；人工试玩抽查 |
+
+> 原 O-01（表现层打磨）已修复并归档为 P-08；原 O-03（`start_round_reset()` 未被调用）已修复并归档为 P-06；原 O-04（5 项设计项未落地）已修复并归档为 P-07。
+
+## 四、复验方式
+
+```bash
+./run_headless_checks.sh
+# 期望输出 combined_exit_code=0；重点看 logs/test_o01_visual.log 为 45/45、logs/test_o04_design.log 为 172/172、logs/test_ui_playthrough.log 为 41/41
+```

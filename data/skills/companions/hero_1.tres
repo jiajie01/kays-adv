@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CompanionData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/CompanionData.gd" id="1_j13j0"]
+
+[resource]
+resource_name = "剑士 雷恩"
+script = ExtResource("1_j13j0")
+id = &"hero_1"
+companion_name = "剑士 雷恩"
+role = &"vanguard_breaker"
+role_label = "前排破甲"
+skill_ids = PackedStringArray("breaker_shield_bash", "piercing_lunge", "iron_wall_counter")
+s_craft_id = &"dawn_judgment_scraft"
+max_hp = 44
+cp = 20
+atk = 13
+speed = 11.0
+notes = "前排破甲：单点重击、直线贯穿与推 2 格重延迟，负责撕开敌阵站位；S 技晓光断罪·S 扇形眩晕收尾。"

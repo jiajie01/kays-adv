@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CompanionData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/CompanionData.gd" id="1_v80i3"]
+
+[resource]
+resource_name = "盾卫 拜恩"
+script = ExtResource("1_v80i3")
+id = &"hero_3"
+companion_name = "盾卫 拜恩"
+role = &"stress_support"
+role_label = "降压辅助"
+skill_ids = PackedStringArray("bulwark_shove", "calm_chant", "mending_vow")
+s_craft_id = &"bulwark_sanctuary_scraft"
+max_hp = 55
+cp = 10
+atk = 9
+speed = 8.0
+notes = "降压辅助：盾推打断、范围降压与单体抢拍增益，守住压力检定底线；S 技不落壁垒·S 全队降压并拉升 AT。"

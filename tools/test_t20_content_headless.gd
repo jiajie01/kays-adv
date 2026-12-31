@@ -1,0 +1,380 @@
+extends SceneTree
+
+## T-20 self-test: causally linked quests (2 new expiry-evolution crisis chains)
+## + final boss with phase-based counter-interrupts.
+
+const NEW_QUEST_IDS: Array[StringName] = [
+	&"followup_ruin_echo",
+	&"crisis_ruin_breach",
+	&"bounty_smuggler_ring",
+	&"crisis_smuggler_uprising",
+	&"main_abyss_gate",
+	&"main_warden_showdown",
+]
+
+var _passed: int = 0
+var _failures: Array[String] = []
+
+
+func _initialize() -> void:
+	call_deferred("_run_tests")
+
+
+func _assert_eq(actual, expected, label: String) -> void:
+	if actual == expected:
+		_passed += 1
+	else:
+		_failures.append("%s (expected=%s, actual=%s)" % [label, str(expected), str(actual)])
+
+
+func _assert_true(cond: bool, label: String) -> void:
+	if cond:
+		_passed += 1
+	else:
+		_failures.append(label)
+
+
+func _rt(qm: Node, quest_id: StringName) -> Dictionary:
+	return qm.call("get_quest_runtime", quest_id)
+
+
+func _run_tests() -> void:
+	await _test_quest_templates()
+	await _test_quest_causal_flow()
+	_test_boss_phase_controller()
+	await _test_boss_battle_integration()
+
+	print("=== T-20 Content Self-Test Summary ===")
+	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
+	for msg in _failures:
+		push_error("FAIL: %s" % msg)
+	quit(1 if not _failures.is_empty() else 0)
+
+
+func _test_quest_templates() -> void:
+	var session := GameSession.new()
+	var qm: Node = root.get_node_or_null("QuestManager")
+	var gs: Node = root.get_node_or_null("GameState")
+	_assert_true(qm != null and gs != null, "T-20 QuestManager and GameState autoloads exist")
+	if qm == null or gs == null:
+		return
+	qm.call("register_quest_templates", session.quest_templates)
+	gs.call("reset_cycle_state", 1)
+
+	var by_id: Dictionary = {}
+	for tpl in session.quest_templates:
+		by_id[tpl.id] = tpl
+	_assert_eq(session.quest_templates.size(), 10, "T-20 ten quest templates registered in session")
+	_assert_eq(by_id.size(), 10, "T-20 quest ids are unique")
+	for qid in NEW_QUEST_IDS:
+		_assert_true(by_id.has(qid), "T-20 new quest exists: %s" % String(qid))
+	for qid in by_id:
+		var tpl: QuestData = by_id[qid]
+		_assert_true(tpl.title.length() > 0, "T-20 quest has title: %s" % String(qid))
+		_assert_true(tpl.description.length() > 0, "T-20 quest has description: %s" % String(qid))
+
+	# Chain A: followup_ruin_echo --expire--> crisis_ruin_breach
+	var followup: QuestData = by_id[&"followup_ruin_echo"]
+	_assert_eq(followup.expire_action, QuestData.ExpireAction.EVOLVE, "T-20 ruin chain lead uses EVOLVE")
+	_assert_eq(followup.evolve_to_quest_id, &"crisis_ruin_breach", "T-20 ruin chain evolves into crisis_ruin_breach")
+	_assert_true(by_id.has(followup.evolve_to_quest_id), "T-20 ruin crisis target template exists")
+	_assert_eq((by_id[&"crisis_ruin_breach"] as QuestData).type, QuestData.QuestType.MAIN, "T-20 ruin crisis is a MAIN quest")
+	_assert_eq((by_id[&"crisis_ruin_breach"] as QuestData).expire_action, QuestData.ExpireAction.FAIL, "T-20 ruin crisis fails on expiry")
+
+	# Chain B: bounty_smuggler_ring --expire--> crisis_smuggler_uprising
+	var smuggler: QuestData = by_id[&"bounty_smuggler_ring"]
+	_assert_eq(smuggler.expire_action, QuestData.ExpireAction.EVOLVE, "T-20 smuggler chain lead uses EVOLVE")
+	_assert_eq(smuggler.evolve_to_quest_id, &"crisis_smuggler_uprising", "T-20 smuggler chain evolves into crisis_smuggler_uprising")
+	_assert_true(by_id.has(smuggler.evolve_to_quest_id), "T-20 smuggler crisis target template exists")
+	_assert_eq((by_id[&"crisis_smuggler_uprising"] as QuestData).type, QuestData.QuestType.MAIN, "T-20 smuggler crisis is a MAIN quest")
+
+	var evolve_chain_count := 0
+	for qid in by_id:
+		var tpl: QuestData = by_id[qid]
+		if tpl.expire_action == QuestData.ExpireAction.EVOLVE:
+			evolve_chain_count += 1
+			_assert_true(by_id.has(tpl.evolve_to_quest_id), "T-20 evolve target exists: %s" % String(qid))
+		for req in tpl.required_quests:
+			_assert_true(by_id.has(req), "T-20 required quest exists: %s -> %s" % [String(qid), String(req)])
+	_assert_eq(evolve_chain_count, 3, "T-20 three expiry-evolution chains total (1 baseline + 2 new)")
+
+	# Causal links: survey -> followup; both crises -> abyss gate -> warden showdown.
+	_assert_true(followup.required_quests.has(&"survey_ruins"), "T-20 ruin follow-up requires survey_ruins completed")
+	var gate: QuestData = by_id[&"main_abyss_gate"]
+	_assert_true(gate.required_quests.has(&"crisis_ruin_breach") and gate.required_quests.has(&"crisis_smuggler_uprising"), "T-20 abyss gate requires both crises completed")
+	var showdown: QuestData = by_id[&"main_warden_showdown"]
+	_assert_true(showdown.required_quests.has(&"main_abyss_gate"), "T-20 final quest requires abyss gate completed")
+	_assert_eq(showdown.target_type, &"clear_boss", "T-20 final quest targets a boss kill")
+	_assert_eq(showdown.target_id, &"boss_abyss_warden", "T-20 final quest targets boss_abyss_warden")
+
+
+func _test_quest_causal_flow() -> void:
+	var session := GameSession.new()
+	var qm: Node = root.get_node_or_null("QuestManager")
+	var gs: Node = root.get_node_or_null("GameState")
+	if qm == null or gs == null:
+		return
+	qm.call("register_quest_templates", session.quest_templates)
+	gs.call("reset_cycle_state", 1)
+	var st: CycleStateData = gs.call("get_cycle_state")
+	var by_id: Dictionary = {}
+	for tpl in session.quest_templates:
+		by_id[tpl.id] = tpl
+
+	# Locked at cycle start.
+	_assert_true(not bool(qm.call("can_accept", &"followup_ruin_echo")), "T-20 follow-up locked before survey_ruins completes")
+	_assert_true(not bool(qm.call("accept_quest", &"followup_ruin_echo")), "T-20 locked quest refuses accept")
+	_assert_true(_rt(qm, &"followup_ruin_echo").is_empty(), "T-20 locked quest not written to quest_states")
+	_assert_true(not bool(qm.call("can_accept", &"main_abyss_gate")), "T-20 abyss gate locked at cycle start")
+	_assert_true(not bool(qm.call("can_accept", &"main_warden_showdown")), "T-20 final quest locked at cycle start")
+	_assert_true(bool(qm.call("can_accept", &"bounty_smuggler_ring")), "T-20 smuggler bounty open at cycle start")
+
+	# Complete survey_ruins with a battle win.
+	_assert_true(bool(qm.call("accept_quest", &"survey_ruins")), "T-20 accept survey_ruins")
+	var gold_before := int(st.gold)
+	var rep_before := int(st.reputation)
+	var done_survey: Array = qm.call("report_battle_result", {"victory": true})
+	_assert_true(done_survey.has(&"survey_ruins"), "T-20 battle win completes survey_ruins")
+	_assert_eq(String(_rt(qm, &"survey_ruins").get("status", "")), "completed", "T-20 survey_ruins status completed")
+	_assert_eq(int(st.gold), gold_before + int((by_id[&"survey_ruins"] as QuestData).reward_gold), "T-20 survey gold reward granted")
+	_assert_eq(int(st.reputation), rep_before + int((by_id[&"survey_ruins"] as QuestData).reward_reputation), "T-20 survey reputation reward granted")
+
+	# Defeat does not progress quests.
+	_assert_true(bool(qm.call("can_accept", &"followup_ruin_echo")), "T-20 follow-up unlocked after survey completed")
+	_assert_true(bool(qm.call("accept_quest", &"followup_ruin_echo")), "T-20 accept follow-up")
+	var done_loss: Array = qm.call("report_battle_result", {"victory": false})
+	_assert_true(not done_loss.has(&"followup_ruin_echo"), "T-20 defeat completes nothing")
+	_assert_eq(int(_rt(qm, &"followup_ruin_echo").get("progress", -1)), 0, "T-20 defeat grants no progress")
+
+	# Chain A expiry: follow-up expires into ruin crisis.
+	gs.call("advance_days", 3)
+	_assert_eq(String(_rt(qm, &"followup_ruin_echo").get("status", "")), "expired", "T-20 follow-up expired at deadline")
+	_assert_true(gs.call("get_world_flags").has(&"ruin_echo_lost"), "T-20 ruin follow-up expiry writes fail flag")
+	var ruin_crisis: Dictionary = _rt(qm, &"crisis_ruin_breach")
+	_assert_eq(String(ruin_crisis.get("status", "")), "active", "T-20 chain A evolves into crisis_ruin_breach")
+	_assert_eq(int(ruin_crisis.get("days_left", -1)), 4, "T-20 evolved ruin crisis starts with 4 days")
+
+	# Chain B expiry: smuggler bounty expires into uprising.
+	_assert_true(bool(qm.call("accept_quest", &"bounty_smuggler_ring")), "T-20 accept smuggler bounty")
+	gs.call("advance_days", 3)
+	_assert_eq(String(_rt(qm, &"bounty_smuggler_ring").get("status", "")), "expired", "T-20 smuggler bounty expired at deadline")
+	_assert_true(gs.call("get_world_flags").has(&"smuggler_escaped"), "T-20 smuggler expiry writes fail flag")
+	var smuggler_crisis: Dictionary = _rt(qm, &"crisis_smuggler_uprising")
+	_assert_eq(String(smuggler_crisis.get("status", "")), "active", "T-20 chain B evolves into crisis_smuggler_uprising")
+	_assert_eq(int(_rt(qm, &"crisis_ruin_breach").get("days_left", -1)), 1, "T-20 other active crisis keeps ticking")
+
+	# Active crises are not completed yet -> gate stays locked.
+	_assert_true(not bool(qm.call("can_accept", &"main_abyss_gate")), "T-20 gate locked while crises only active")
+	var win1: Array = qm.call("report_battle_result", {"victory": true})
+	_assert_true(not win1.has(&"crisis_ruin_breach") and not win1.has(&"crisis_smuggler_uprising"), "T-20 crises need two wins each")
+	_assert_eq(int(_rt(qm, &"crisis_ruin_breach").get("progress", -1)), 1, "T-20 crisis progress increments per win")
+	_assert_eq(int(_rt(qm, &"crisis_smuggler_uprising").get("progress", -1)), 1, "T-20 second crisis progress increments per win")
+
+	var gold_before_crises := int(st.gold)
+	var win2: Array = qm.call("report_battle_result", {"victory": true})
+	_assert_true(win2.has(&"crisis_ruin_breach"), "T-20 second win completes crisis_ruin_breach")
+	_assert_true(win2.has(&"crisis_smuggler_uprising"), "T-20 second win completes crisis_smuggler_uprising")
+	_assert_eq(int(st.gold), gold_before_crises + int((by_id[&"crisis_ruin_breach"] as QuestData).reward_gold) + int((by_id[&"crisis_smuggler_uprising"] as QuestData).reward_gold), "T-20 both crisis gold rewards granted")
+	var flags_mid: Array = gs.call("get_world_flags")
+	_assert_true(flags_mid.has(&"ruin_breach_sealed"), "T-20 ruin crisis reward flag written")
+	_assert_true(flags_mid.has(&"smuggler_ring_broken"), "T-20 smuggler crisis reward flag written")
+
+	# Abyss gate: both crises completed unlocks it; 3 wins complete it.
+	_assert_true(bool(qm.call("can_accept", &"main_abyss_gate")), "T-20 gate unlocks after both crises completed")
+	_assert_true(bool(qm.call("accept_quest", &"main_abyss_gate")), "T-20 accept abyss gate")
+	_assert_true(not bool(qm.call("can_accept", &"main_warden_showdown")), "T-20 final quest locked before gate completes")
+	var gate_wins_1: Array = qm.call("report_battle_result", {"victory": true})
+	var gate_wins_2: Array = qm.call("report_battle_result", {"victory": true})
+	_assert_true(not gate_wins_1.has(&"main_abyss_gate") and not gate_wins_2.has(&"main_abyss_gate"), "T-20 gate needs three wins")
+	var gate_wins_3: Array = qm.call("report_battle_result", {"victory": true})
+	_assert_true(gate_wins_3.has(&"main_abyss_gate"), "T-20 third win completes abyss gate")
+	_assert_true(gs.call("get_world_flags").has(&"abyss_gate_keyed"), "T-20 gate reward flag written")
+
+	# Final showdown: only a win over the boss completes it.
+	_assert_true(bool(qm.call("can_accept", &"main_warden_showdown")), "T-20 final quest unlocked after gate completed")
+	_assert_true(bool(qm.call("accept_quest", &"main_warden_showdown")), "T-20 accept final boss quest")
+	var non_boss_win: Array = qm.call("report_battle_result", {"victory": true})
+	_assert_true(not non_boss_win.has(&"main_warden_showdown"), "T-20 normal win does not complete boss quest")
+	_assert_eq(int(_rt(qm, &"main_warden_showdown").get("progress", -1)), 0, "T-20 clear_boss progress untouched by normal win")
+	var wrong_boss_win: Array = qm.call("report_battle_result", {"victory": true, "boss_id": &"some_other_boss"})
+	_assert_true(not wrong_boss_win.has(&"main_warden_showdown"), "T-20 other boss win does not complete final quest")
+	var gold_before_final := int(st.gold)
+	var rep_before_final := int(st.reputation)
+	var boss_win: Array = qm.call("report_battle_result", {"victory": true, "boss_id": &"boss_abyss_warden"})
+	_assert_true(boss_win.has(&"main_warden_showdown"), "T-20 boss win completes final quest")
+	_assert_eq(String(_rt(qm, &"main_warden_showdown").get("status", "")), "completed", "T-20 final quest status completed")
+	_assert_eq(int(st.gold), gold_before_final + int((by_id[&"main_warden_showdown"] as QuestData).reward_gold), "T-20 final gold reward granted")
+	_assert_eq(int(st.reputation), rep_before_final + int((by_id[&"main_warden_showdown"] as QuestData).reward_reputation), "T-20 final reputation reward granted")
+	_assert_true(gs.call("get_world_flags").has(&"abyss_warden_slain"), "T-20 final reward flag written")
+	_assert_eq(str(qm.call("get_quest_title", &"main_warden_showdown")), "主线：终末守望者", "T-20 quest title lookup")
+
+
+func _test_boss_phase_controller() -> void:
+	var def := BossPhaseController.get_boss_definition(&"boss_abyss_warden")
+	_assert_eq(str(def.get("name", "")), "终末守望者", "T-20 boss definition name")
+	_assert_eq(int(def.get("hp", 0)), 180, "T-20 boss definition HP")
+	_assert_eq(int(def.get("atk", 0)), 14, "T-20 boss definition ATK")
+	_assert_true(BossPhaseController.get_boss_definition(&"no_such_boss").is_empty(), "T-20 unknown boss id returns empty definition")
+	_assert_eq(BossPhaseController.get_boss_adds(&"boss_abyss_warden").size(), 2, "T-20 boss comes with two adds")
+
+	var ctrl := BossPhaseController.new()
+	_assert_eq(ctrl.phase, 1, "T-20 boss starts in phase 1")
+	_assert_eq(ctrl.phase_for_hp(180, 180), 1, "T-20 full HP is phase 1")
+	_assert_eq(ctrl.phase_for_hp(109, 180), 1, "T-20 just above 60% stays phase 1")
+	_assert_eq(ctrl.phase_for_hp(108, 180), 2, "T-20 60% enters phase 2")
+	_assert_eq(ctrl.phase_for_hp(55, 180), 2, "T-20 just above 30% stays phase 2")
+	_assert_eq(ctrl.phase_for_hp(54, 180), 3, "T-20 30% enters phase 3")
+	_assert_eq(ctrl.phase_for_hp(0, 180), 3, "T-20 zero HP counts as phase 3")
+	_assert_true(not ctrl.can_counter_interrupt(), "T-20 phase 1 never counters interrupt")
+	_assert_true(not ctrl.consume_counter_interrupt(), "T-20 phase 1 counter consume is refused")
+
+	var r1: Dictionary = ctrl.evaluate_phase(120, 180)
+	_assert_true(not bool(r1["changed"]), "T-20 phase 1 evaluation unchanged at 120 HP")
+	_assert_true(not bool(r1["force_interrupt"]), "T-20 phase 1 evaluation never forces interrupt")
+	_assert_true(is_equal_approx(float(r1["atk_multiplier"]), 1.0), "T-20 phase 1 ATK multiplier is 1.0")
+
+	var r2: Dictionary = ctrl.evaluate_phase(108, 180)
+	_assert_true(bool(r2["changed"]), "T-20 phase 1 -> 2 reports changed")
+	_assert_eq(int(r2["entered_phase"]), 2, "T-20 entered phase recorded as 2")
+	_assert_true(not bool(r2["force_interrupt"]), "T-20 entering phase 2 does not force interrupt")
+	_assert_true(is_equal_approx(float(r2["atk_multiplier"]), 1.1), "T-20 phase 2 ATK multiplier is 1.1")
+	_assert_true(ctrl.can_counter_interrupt(), "T-20 phase 2 can counter")
+	_assert_true(ctrl.consume_counter_interrupt(), "T-20 phase 2 counter consumed")
+	_assert_true(not ctrl.can_counter_interrupt(), "T-20 phase 2 counter limited to once per round")
+	_assert_true(not ctrl.consume_counter_interrupt(), "T-20 phase 2 second counter in same round refused")
+	ctrl.on_round_reset()
+	_assert_true(ctrl.can_counter_interrupt(), "T-20 round reset restores phase 2 counter")
+
+	var r3: Dictionary = ctrl.evaluate_phase(54, 180)
+	_assert_true(bool(r3["changed"]), "T-20 phase 2 -> 3 reports changed")
+	_assert_eq(int(r3["entered_phase"]), 3, "T-20 entered phase recorded as 3")
+	_assert_true(bool(r3["force_interrupt"]), "T-20 entering phase 3 forces an interrupt")
+	_assert_true(is_equal_approx(float(r3["atk_multiplier"]), 1.25), "T-20 phase 3 ATK multiplier is 1.25")
+	_assert_true(ctrl.consume_counter_interrupt(), "T-20 phase 3 first counter allowed")
+	_assert_true(ctrl.consume_counter_interrupt(), "T-20 phase 3 counter has no per-round cap")
+
+	var base := {"damage_ratio": 1.0, "shape": &"single"}
+	var c2 := BossPhaseController.new()
+	c2.evaluate_phase(100, 180)
+	var p2_normal: Dictionary = c2.boss_attack_spec(base, false)
+	_assert_true(is_equal_approx(float(p2_normal["damage_ratio"]), 1.1), "T-20 phase 2 boss attack scaled by 1.1")
+	var p2_counter: Dictionary = c2.boss_attack_spec(base, true)
+	_assert_true(is_equal_approx(float(p2_counter["damage_ratio"]), 1.1 * 1.3), "T-20 phase 2 counter attack scaled by 1.1 * 1.3")
+	_assert_true(is_equal_approx(float(base["damage_ratio"]), 1.0), "T-20 boss_attack_spec does not mutate base spec")
+	var c3 := BossPhaseController.new()
+	c3.evaluate_phase(30, 180)
+	_assert_true(is_equal_approx(float(c3.boss_attack_spec(base, true)["damage_ratio"]), 1.25 * 1.3), "T-20 phase 3 counter attack scaled by 1.25 * 1.3")
+
+
+func _test_boss_battle_integration() -> void:
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var screens: Dictionary = main.get("screens")
+	var live_session: GameSession = main.get("session")
+	var qm: Node = root.get_node_or_null("QuestManager")
+	var gs: Node = root.get_node_or_null("GameState")
+	var battle: Control = screens[&"battle"]
+	var dungeon: Control = screens[&"dungeon"]
+
+	# Normal encounters are unaffected by the boss addition.
+	_assert_true(battle.get("boss_phase") == null, "T-20 normal battle has no boss phase controller")
+	battle.call("reset_battle")
+	await process_frame
+	var normal_states: Dictionary = battle.get("unit_states")
+	_assert_true(not normal_states.has(&"boss_abyss_warden"), "T-20 normal battle has no boss unit")
+	_assert_eq(normal_states.size(), 7, "T-20 normal battle keeps 4 heroes + 3 enemies")
+
+	# Boss encounter setup through pending_boss_id.
+	live_session.pending_boss_id = &"boss_abyss_warden"
+	battle.call("reset_battle")
+	await process_frame
+	var states: Dictionary = battle.get("unit_states")
+	var at_queue: ATQueue = battle.get("at_queue")
+	_assert_true(states.has(&"boss_abyss_warden"), "T-20 boss encounter spawns boss_abyss_warden")
+	_assert_true(states.has(&"boss_add_1") and states.has(&"boss_add_2"), "T-20 boss encounter spawns two adds")
+	_assert_true(not states.has(&"enemy_1"), "T-20 boss encounter replaces normal enemies")
+	_assert_eq(int(states[&"boss_abyss_warden"]["hp"]), 180, "T-20 boss starts at 180 HP")
+	_assert_eq(int(states[&"boss_abyss_warden"]["atk"]), 14, "T-20 boss starts at 14 ATK")
+	_assert_true(battle.get("boss_phase") != null, "T-20 boss encounter attaches phase controller")
+	_assert_eq(int(battle.get("board")._occupants.size()), 7, "T-20 boss board has 7 occupants")
+	_assert_eq(StringName(battle.get("active_actor")), &"hero_4", "T-20 fastest hero opens the boss battle")
+
+	# Phase 2: boss counter-interrupts a player S-Craft (boss override).
+	states[&"boss_abyss_warden"]["hp"] = 100  # 55.6% -> phase 2 once evaluated
+	states[&"hero_4"]["cp"] = 100
+	battle.call("_on_scraft_selected")
+	_assert_eq(int(battle.get("selected_skill_index")), -2, "T-20 S-Craft selectable in boss battle")
+	battle.call("_on_cell_pressed", Vector2i(5, 1))
+	await process_frame
+	var phase_ctrl: BossPhaseController = battle.get("boss_phase")
+	_assert_eq(phase_ctrl.phase, 2, "T-20 boss enters phase 2 after S-Craft drops HP below 60%")
+	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 80, "T-20 S-Craft damages phase 2 boss")
+	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 phase 2 boss counter-interrupt queues itself")
+	_assert_true(str(battle.get("_log_text")).contains("反制插队"), "T-20 counter-interrupt is logged")
+
+	# The S-Craft follow-up turn lets the queued boss counter resolve.
+	var hero_hp_before := 0
+	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]:
+		hero_hp_before += int(states[hid]["hp"])
+	battle.call("_on_guard")
+	await process_frame
+	var hero_hp_after := 0
+	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]:
+		hero_hp_after += int(states[hid]["hp"])
+	_assert_true(hero_hp_after < hero_hp_before, "T-20 boss counter turn attacks a hero")
+	_assert_true(not bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 boss counter turn consumed")
+	_assert_true(str(battle.get("_log_text")).contains("发动反制插队"), "T-20 boss counter attack is logged")
+
+	# Phase 3: entering it forces an interrupt immediately.
+	battle.call("reset_battle")
+	await process_frame
+	states = battle.get("unit_states")
+	at_queue = battle.get("at_queue")
+	phase_ctrl = battle.get("boss_phase")
+	states[&"boss_abyss_warden"]["hp"] = 60  # 33.3% -> drops below 30% after S-Craft
+	states[&"hero_4"]["cp"] = 100
+	battle.call("_on_scraft_selected")
+	battle.call("_on_cell_pressed", Vector2i(5, 1))
+	await process_frame
+	_assert_eq(phase_ctrl.phase, 3, "T-20 boss enters phase 3 after S-Craft drops HP below 30%")
+	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 42, "T-20 phase 3 triggered below 30% HP")
+	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 entering phase 3 forces boss interrupt")
+	_assert_true(str(battle.get("_log_text")).contains("终末反制"), "T-20 phase 3 entry is logged")
+
+	# Walking onto the boss node arms the final boss encounter.
+	_assert_eq(StringName(live_session.dungeon_nodes[4]["kind"]), &"boss", "T-20 node 5 is the boss node")
+	live_session.current_node = 3
+	dungeon.call("_on_advance")
+	await process_frame
+	_assert_eq(int(live_session.current_node), 4, "T-20 dungeon step reaches boss node")
+	_assert_eq(live_session.pending_boss_id, &"boss_abyss_warden", "T-20 boss node arms the final boss")
+	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "T-20 boss node enters battle screen")
+
+	# Seed the causal chain up to the final quest, then defeat the boss.
+	_assert_true(bool(qm.call("accept_quest", &"crisis_ruin_breach")), "T-20 seed accept ruin crisis")
+	_assert_true(bool(qm.call("complete_quest", &"crisis_ruin_breach")), "T-20 seed complete ruin crisis")
+	_assert_true(bool(qm.call("accept_quest", &"crisis_smuggler_uprising")), "T-20 seed accept smuggler crisis")
+	_assert_true(bool(qm.call("complete_quest", &"crisis_smuggler_uprising")), "T-20 seed complete smuggler crisis")
+	_assert_true(bool(qm.call("accept_quest", &"main_abyss_gate")), "T-20 seed accept abyss gate")
+	_assert_true(bool(qm.call("complete_quest", &"main_abyss_gate")), "T-20 seed complete abyss gate")
+	_assert_true(bool(qm.call("accept_quest", &"main_warden_showdown")), "T-20 seed accept final quest")
+
+	states = battle.get("unit_states")
+	_assert_true(states.has(&"boss_abyss_warden"), "T-20 boss node battle spawns the boss")
+	_assert_eq(live_session.pending_boss_id, &"boss_abyss_warden", "T-20 pending boss id kept while battle is running")
+	states[&"boss_abyss_warden"]["hp"] = 1
+	states[&"boss_add_1"]["hp"] = 0
+	states[&"boss_add_2"]["hp"] = 0
+	battle.call("_on_basic_attack_selected")
+	battle.call("_on_cell_pressed", Vector2i(5, 1))
+	await process_frame
+	_assert_true(bool(battle.get("finished")), "T-20 boss battle finishes when boss falls")
+	var done_rt: Dictionary = _rt(qm, &"main_warden_showdown")
+	_assert_eq(String(done_rt.get("status", "")), "completed", "T-20 boss victory completes final quest")
+	var flags: Array = gs.call("get_world_flags")
+	_assert_true(flags.has(&"abyss_warden_slain"), "T-20 boss victory writes warden slayed flag")
+	_assert_eq(live_session.pending_boss_id, &"", "T-20 pending boss id cleared after battle")
+	var result: Dictionary = live_session.last_battle_result
+	_assert_true(bool(result.get("victory", false)), "T-20 boss result reported as victory")
+	_assert_eq(StringName(str(result.get("boss_id", ""))), &"boss_abyss_warden", "T-20 boss result carries boss_id")

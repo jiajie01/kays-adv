@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_e6ikn"]
+
+[resource]
+resource_name = "月蚀乱流"
+script = ExtResource("1_e6ikn")
+id = &"lunar_stress_wave"
+skill_name = "月蚀乱流"
+kind = &"arts"
+role_tag = &"stress_arts"
+cp_cost = 35
+delay_at = 25.0
+cast_time_at = 20.0
+damage_ratio = 1.1
+stress_delta = 10
+shape = &"cross"
+notes = "艾拉战技 3：十字范围额外叠 10 点压力，配合威胁 100 点压力检定。"

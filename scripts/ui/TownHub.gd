@@ -1,0 +1,137 @@
+extends Control
+
+signal navigate(screen_id: StringName)
+
+var session: GameSession
+var _summary_label: Label
+var _quest_box: VBoxContainer
+var _facility_box: VBoxContainer
+var _log_label: Label
+
+
+func _ready() -> void:
+	var root := UiBuilder.make_root(self, 6)
+
+	var header := UiTheme.make_header(root, "据点 · 委托板与设施", UiTheme.GOLD, 19)
+	_summary_label = header.get_child(0)
+	UiBuilder.add_label(root, "委托板（接取后按天数倒计时演化）", 15, UiTheme.CYAN)
+
+	_quest_box = VBoxContainer.new()
+	_quest_box.add_theme_constant_override("separation", 2)
+	root.add_child(_quest_box)
+
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 4)
+	UiBuilder.add_button(actions, "推进一天", Callable(self, "_on_advance_day"), "ally")
+	UiBuilder.add_button(actions, "进入迷宫", Callable(self, "_on_enter_dungeon"), "primary")
+	UiBuilder.add_button(actions, "轮回结算", Callable(self, "_on_cycle_summary"), "danger")
+	root.add_child(actions)
+
+	UiBuilder.add_label(root, "据点设施（升级消耗金币，等级跨轮回永久继承）", 14, UiTheme.PURPLE)
+	_facility_box = VBoxContainer.new()
+	_facility_box.add_theme_constant_override("separation", 2)
+	root.add_child(_facility_box)
+
+	_log_label = UiBuilder.add_label(root, "", 12, UiTheme.MUTED)
+	refresh()
+
+
+func refresh() -> void:
+	if session == null:
+		return
+	var st: CycleStateData = GameState.get_cycle_state()
+	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 补给 %d" % [
+		st.cycle_number, st.current_day, st.gold, st.reputation, session.get_supplies()
+	]
+
+	UiBuilder.clear_children(_quest_box)
+	for tpl in session.quest_templates:
+		var row := HBoxContainer.new()
+		var quest_id := String(tpl.id)
+		var rt: Dictionary = st.quest_states.get(quest_id, {})
+		var can_accept := QuestManager.can_accept(tpl.id)
+		var status := "未接取" if rt.is_empty() else str(rt.get("status", ""))
+		if rt.is_empty() and not can_accept:
+			status = "未解锁"
+		var days_left := str(tpl.duration_days) if tpl.duration_days > 0 else "无期限"
+		if not rt.is_empty():
+			days_left = str(rt.get("days_left", 0))
+		var line := Label.new()
+		line.text = "%s [%s] 剩余 %s 天 | %s" % [tpl.title, status, days_left, tpl.description]
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UiTheme.style_label(line, 13, _status_color(status))
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(line)
+		var btn := UiBuilder.add_button(row, "接取" if can_accept else "锁定", Callable(self, "_on_accept_quest").bind(tpl.id), "primary")
+		btn.disabled = not can_accept
+		_quest_box.add_child(row)
+
+	UiBuilder.clear_children(_facility_box)
+	for facility_id in FacilitySystem.FACILITY_ORDER:
+		var def: Dictionary = FacilitySystem.get_definition(facility_id)
+		var level := FacilitySystem.get_level(st, facility_id)
+		var cost := FacilitySystem.get_upgrade_cost(st, facility_id)
+		var row := HBoxContainer.new()
+		var info := Label.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.text = "%s Lv.%d | %s | %s" % [
+			str(def.get("name", facility_id)),
+			level,
+			FacilitySystem.describe_bonus(facility_id, level),
+			("升级需 %d 金币" % cost) if cost > 0 else "已达最高等级",
+		]
+		row.add_child(info)
+		var up_btn := UiBuilder.add_button(row, "升级" if cost > 0 else "满级", Callable(self, "_on_upgrade_facility").bind(facility_id))
+		up_btn.disabled = not FacilitySystem.can_upgrade(st, facility_id)
+		_facility_box.add_child(row)
+
+	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
+	_log_label.text = "记录：\n" + "\n".join(tail)
+
+
+func _status_color(status: String) -> Color:
+	if status == "completed":
+		return UiTheme.GREEN
+	if status == "active":
+		return UiTheme.GOLD
+	if status == "未解锁":
+		return UiTheme.MUTED
+	return UiTheme.TEXT
+
+
+func _on_upgrade_facility(facility_id: StringName) -> void:
+	var st: CycleStateData = GameState.get_cycle_state()
+	var def: Dictionary = FacilitySystem.get_definition(facility_id)
+	var cost := FacilitySystem.get_upgrade_cost(st, facility_id)
+	if FacilitySystem.upgrade(st, facility_id):
+		session.log_event("设施升级：%s → Lv.%d（花费 %d 金币）。" % [
+			str(def.get("name", facility_id)), FacilitySystem.get_level(st, facility_id), cost
+		])
+	else:
+		session.log_event("无法升级设施：%s（金币不足或已达上限）。" % str(def.get("name", facility_id)))
+	refresh()
+
+
+func _on_accept_quest(quest_id: StringName) -> void:
+	if QuestManager.accept_quest(quest_id):
+		session.log_event("接取委托：%s" % str(quest_id))
+	else:
+		session.log_event("无法接取委托：%s" % str(quest_id))
+	refresh()
+
+
+func _on_advance_day() -> void:
+	GameState.advance_days(1)
+	session.log_event("在据点休整一天。")
+	refresh()
+
+
+func _on_enter_dungeon() -> void:
+	session.current_node = -1
+	session.pending_boss_id = &""
+	session.log_event("进入迷宫，光照 %d，补给 %d。" % [session.light_system.light, session.get_supplies()])
+	navigate.emit(&"dungeon")
+
+
+func _on_cycle_summary() -> void:
+	navigate.emit(&"cycle")

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_6ew5o"]
+
+[resource]
+resource_name = "贯甲突刺"
+script = ExtResource("1_6ew5o")
+id = &"piercing_lunge"
+skill_name = "贯甲突刺"
+role_tag = &"vanguard_breaker"
+cp_cost = 30
+cp_gain_on_hit = 5
+delay_at = 15.0
+damage_ratio = 1.15
+stress_delta = 2
+shape = &"line"
+radius = 2
+notes = "雷恩战技 2：直线贯穿两格，边缘 65% 伤害并轻延迟。"

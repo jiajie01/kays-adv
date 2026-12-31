@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_7ufss"]
+
+[resource]
+resource_name = "猎风贯阵·S"
+script = ExtResource("1_7ufss")
+id = &"hunting_gale_scraft"
+skill_name = "猎风贯阵·S"
+kind = &"s_craft"
+role_tag = &"ranger_displacement"
+cp_cost = 100
+delay_at = 45.0
+allow_interrupt_queue = true
+damage_ratio = 1.85
+stress_delta = 8
+overload_stress = 12
+shape = &"line"
+radius = 3
+push_distance = -2
+stun = true
+notes = "希尔专属 S 技：三格直线贯穿，将命中目标拉拽 2 格并眩晕、重延迟 45 AT，瞬间打断读条并聚拢敌阵，附带 12 点过载压力。"

@@ -1,0 +1,146 @@
+class_name BossPhaseController
+extends RefCounted
+
+## T-20: pure-logic phase controller for the final boss (boss_abyss_warden).
+## Phase thresholds are driven by HP ratio:
+##   P1 (> 60%): no counter-interrupt.
+##   P2 (30% < hp <= 60%): counters a player S-Craft interrupt at most once per round.
+##   P3 (hp <= 30%): forced interrupt on phase entry; every player S-Craft interrupt
+##       is countered (no per-round cap) and boss attack power rises.
+## The controller never touches the scene tree; BattleScene calls it after each
+## resolved action and feeds the verdicts into ATQueue.request_s_craft_interrupt(..., true).
+
+const PHASE_TWO_RATIO: float = 0.6
+const PHASE_THREE_RATIO: float = 0.3
+const ATK_MULTIPLIER_P1: float = 1.0
+const ATK_MULTIPLIER_P2: float = 1.1
+const ATK_MULTIPLIER_P3: float = 1.25
+const COUNTER_DAMAGE_RATIO: float = 1.3
+
+const BOSS_ABYSS_WARDEN: Dictionary = {
+	"id": &"boss_abyss_warden",
+	"name": "终末守望者",
+	"title": "关底 Boss",
+	"hp": 180,
+	"max_hp": 180,
+	"atk": 14,
+	"speed": 11.0,
+	"cell": Vector2i(5, 1),
+}
+
+const BOSS_ABYSS_WARDEN_ADDS: Array[Dictionary] = [
+	{
+		"id": &"boss_add_1",
+		"name": "深渊侍从·甲",
+		"hp": 26,
+		"max_hp": 26,
+		"cp": 0,
+		"stress": 0,
+		"atk": 8,
+		"speed": 9.0,
+		"is_player": false,
+		"cell": Vector2i(5, 0),
+	},
+	{
+		"id": &"boss_add_2",
+		"name": "深渊侍从·乙",
+		"hp": 26,
+		"max_hp": 26,
+		"cp": 0,
+		"stress": 0,
+		"atk": 8,
+		"speed": 9.0,
+		"is_player": false,
+		"cell": Vector2i(5, 2),
+	},
+]
+
+var boss_id: StringName = &"boss_abyss_warden"
+var phase: int = 1
+var _counter_used_this_round: bool = false
+
+
+func _init(p_boss_id: StringName = &"boss_abyss_warden") -> void:
+	boss_id = p_boss_id
+
+
+static func get_boss_definition(id: StringName) -> Dictionary:
+	if id == &"boss_abyss_warden":
+		return BOSS_ABYSS_WARDEN.duplicate(true)
+	return {}
+
+
+static func get_boss_adds(id: StringName) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if id == &"boss_abyss_warden":
+		for add in BOSS_ABYSS_WARDEN_ADDS:
+			out.append(add.duplicate(true))
+	return out
+
+
+func phase_for_hp(hp: int, max_hp: int) -> int:
+	if max_hp <= 0:
+		return 1
+	var ratio := clampf(float(hp) / float(max_hp), 0.0, 1.0)
+	if ratio <= PHASE_THREE_RATIO:
+		return 3
+	if ratio <= PHASE_TWO_RATIO:
+		return 2
+	return 1
+
+
+func evaluate_phase(hp: int, max_hp: int) -> Dictionary:
+	var next_phase := phase_for_hp(hp, max_hp)
+	var changed := next_phase != phase
+	var entered_phase := phase
+	if changed:
+		phase = next_phase
+		entered_phase = phase
+		_counter_used_this_round = false
+	return {
+		"phase": phase,
+		"changed": changed,
+		"entered_phase": entered_phase,
+		"force_interrupt": changed and phase == 3,
+		"atk_multiplier": atk_multiplier(),
+	}
+
+
+func atk_multiplier() -> float:
+	match phase:
+		2:
+			return ATK_MULTIPLIER_P2
+		3:
+			return ATK_MULTIPLIER_P3
+		_:
+			return ATK_MULTIPLIER_P1
+
+
+func on_round_reset() -> void:
+	_counter_used_this_round = false
+
+
+func can_counter_interrupt() -> bool:
+	if phase <= 1:
+		return false
+	if phase >= 3:
+		return true
+	return not _counter_used_this_round
+
+
+func consume_counter_interrupt() -> bool:
+	if not can_counter_interrupt():
+		return false
+	if phase == 2:
+		_counter_used_this_round = true
+	return true
+
+
+## Returns a copy of a base attack spec scaled by the current phase (and counter bonus).
+func boss_attack_spec(base: Dictionary, is_counter: bool) -> Dictionary:
+	var spec := base.duplicate(true)
+	var ratio := atk_multiplier()
+	if is_counter:
+		ratio *= COUNTER_DAMAGE_RATIO
+	spec["damage_ratio"] = float(base.get("damage_ratio", 1.0)) * ratio
+	return spec

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_7ctdj"]
+
+[resource]
+resource_name = "铁壁反震"
+script = ExtResource("1_7ctdj")
+id = &"iron_wall_counter"
+skill_name = "铁壁反震"
+role_tag = &"vanguard_breaker"
+cp_cost = 25
+delay_at = 45.0
+damage_ratio = 1.05
+stress_delta = 4
+shape = &"cross"
+push_distance = 2
+notes = "雷恩战技 3：十字范围推 2 格，触发撞墙钝击与重延迟压制。"

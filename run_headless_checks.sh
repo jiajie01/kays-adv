@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-$SCRIPT_DIR}"
+LOG_DIR="${LOG_DIR:-$PROJECT_DIR/logs}"
+
+GODOT_BIN="${GODOT_BIN:-}"
+if [ -z "$GODOT_BIN" ]; then
+  if command -v godot4 >/dev/null 2>&1; then
+    GODOT_BIN="godot4"
+  elif command -v godot >/dev/null 2>&1; then
+    GODOT_BIN="godot"
+  else
+    echo "[ERROR] Cannot find godot4 or godot in PATH. Set GODOT_BIN=/path/to/godot4." >&2
+    exit 127
+  fi
+fi
+
+mkdir -p "$LOG_DIR" "$PROJECT_DIR/data/skills"
+
+IMPORT_SCRIPT="res://tools/import_skills.gd"
+COMBAT_TEST="res://tools/test_combat_headless.gd"
+CYCLE_TEST="res://tools/test_cycle_quest_headless.gd"
+DUNGEON_TEST="res://tools/test_dungeon_headless.gd"
+SCENES_TEST="res://tools/test_scenes_headless.gd"
+PLAYTHROUGH_TEST="res://tools/test_ui_playthrough_headless.gd"
+SAVE_TEST="res://tools/test_save_headless.gd"
+P1_FEEDBACK_TEST="res://tools/test_p1_feedback_headless.gd"
+P2_COMPANIONS_TEST="res://tools/test_p2_companions_headless.gd"
+T20_CONTENT_TEST="res://tools/test_t20_content_headless.gd"
+O04_DESIGN_TEST="res://tools/test_o04_design_headless.gd"
+O01_VISUAL_TEST="res://tools/test_o01_visual_headless.gd"
+
+IMPORT_LOG="$LOG_DIR/import_skills.log"
+COMBAT_LOG="$LOG_DIR/test_combat.log"
+CYCLE_LOG="$LOG_DIR/test_cycle_quest.log"
+DUNGEON_LOG="$LOG_DIR/test_dungeon.log"
+SCENES_LOG="$LOG_DIR/test_scenes.log"
+PLAYTHROUGH_LOG="$LOG_DIR/test_ui_playthrough.log"
+SAVE_LOG="$LOG_DIR/test_save.log"
+P1_FEEDBACK_LOG="$LOG_DIR/test_p1_feedback.log"
+P2_COMPANIONS_LOG="$LOG_DIR/test_p2_companions.log"
+T20_CONTENT_LOG="$LOG_DIR/test_t20_content.log"
+O04_DESIGN_LOG="$LOG_DIR/test_o04_design.log"
+O01_VISUAL_LOG="$LOG_DIR/test_o01_visual.log"
+
+run_step() {
+  local name="$1"
+  local script_res="$2"
+  local log_file="$3"
+  local start_ts end_ts elapsed code
+
+  start_ts=$(date +%s)
+  echo ">>> [$name] running ($GODOT_BIN --headless --path $PROJECT_DIR --script $script_res)"
+
+  "$GODOT_BIN" --headless --path "$PROJECT_DIR" --script "$script_res" >"$log_file" 2>&1
+  code=$?
+
+  end_ts=$(date +%s)
+  elapsed=$((end_ts - start_ts))
+
+  if [ "$code" -eq 0 ]; then
+    echo "<<< [$name] PASS (exit=0, ${elapsed}s) -> $log_file"
+  else
+    echo "<<< [$name] FAIL (exit=${code}, ${elapsed}s) -> $log_file"
+  fi
+  return "$code"
+}
+
+import_code=0
+combat_code=0
+cycle_code=0
+dungeon_code=0
+scenes_code=0
+playthrough_code=0
+save_code=0
+p1_feedback_code=0
+p2_companions_code=0
+t20_content_code=0
+o04_design_code=0
+o01_visual_code=0
+
+run_step "import_skills" "$IMPORT_SCRIPT" "$IMPORT_LOG" || import_code=$?
+run_step "test_combat" "$COMBAT_TEST" "$COMBAT_LOG" || combat_code=$?
+run_step "test_cycle_quest" "$CYCLE_TEST" "$CYCLE_LOG" || cycle_code=$?
+run_step "test_dungeon" "$DUNGEON_TEST" "$DUNGEON_LOG" || dungeon_code=$?
+run_step "test_scenes" "$SCENES_TEST" "$SCENES_LOG" || scenes_code=$?
+run_step "test_ui_playthrough" "$PLAYTHROUGH_TEST" "$PLAYTHROUGH_LOG" || playthrough_code=$?
+run_step "test_save" "$SAVE_TEST" "$SAVE_LOG" || save_code=$?
+run_step "test_p1_feedback" "$P1_FEEDBACK_TEST" "$P1_FEEDBACK_LOG" || p1_feedback_code=$?
+run_step "test_p2_companions" "$P2_COMPANIONS_TEST" "$P2_COMPANIONS_LOG" || p2_companions_code=$?
+run_step "test_t20_content" "$T20_CONTENT_TEST" "$T20_CONTENT_LOG" || t20_content_code=$?
+run_step "test_o04_design" "$O04_DESIGN_TEST" "$O04_DESIGN_LOG" || o04_design_code=$?
+run_step "test_o01_visual" "$O01_VISUAL_TEST" "$O01_VISUAL_LOG" || o01_visual_code=$?
+
+summary_code=0
+if [ "$import_code" -ne 0 ]; then summary_code=$((summary_code | 1)); fi
+if [ "$combat_code" -ne 0 ]; then summary_code=$((summary_code | 2)); fi
+if [ "$cycle_code" -ne 0 ]; then summary_code=$((summary_code | 4)); fi
+if [ "$dungeon_code" -ne 0 ]; then summary_code=$((summary_code | 8)); fi
+if [ "$scenes_code" -ne 0 ]; then summary_code=$((summary_code | 16)); fi
+if [ "$playthrough_code" -ne 0 ]; then summary_code=$((summary_code | 32)); fi
+if [ "$save_code" -ne 0 ]; then summary_code=$((summary_code | 64)); fi
+if [ "$p1_feedback_code" -ne 0 ]; then summary_code=$((summary_code | 128)); fi
+if [ "$p2_companions_code" -ne 0 ]; then summary_code=$((summary_code | 256)); fi
+if [ "$t20_content_code" -ne 0 ]; then summary_code=$((summary_code | 512)); fi
+if [ "$o04_design_code" -ne 0 ]; then summary_code=$((summary_code | 1024)); fi
+if [ "$o01_visual_code" -ne 0 ]; then summary_code=$((summary_code | 2048)); fi
+
+echo ""
+echo "=== Headless Checks Summary ==="
+printf "  %-18s exit=%d  log=%s\n" "import_skills" "$import_code" "$IMPORT_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_combat" "$combat_code" "$COMBAT_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_cycle_quest" "$cycle_code" "$CYCLE_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_dungeon" "$dungeon_code" "$DUNGEON_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_scenes" "$scenes_code" "$SCENES_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_ui_playthrough" "$playthrough_code" "$PLAYTHROUGH_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_save" "$save_code" "$SAVE_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_p1_feedback" "$p1_feedback_code" "$P1_FEEDBACK_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_p2_companions" "$p2_companions_code" "$P2_COMPANIONS_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_t20_content" "$t20_content_code" "$T20_CONTENT_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_o04_design" "$o04_design_code" "$O04_DESIGN_LOG"
+printf "  %-18s exit=%d  log=%s\n" "test_o01_visual" "$o01_visual_code" "$O01_VISUAL_LOG"
+echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual)"
+
+exit "$summary_code"

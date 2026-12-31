@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_8tth2"]
+
+[resource]
+resource_name = "破盾重击"
+script = ExtResource("1_8tth2")
+id = &"breaker_shield_bash"
+skill_name = "破盾重击"
+role_tag = &"vanguard_breaker"
+cp_cost = 20
+cp_gain_on_hit = 5
+delay_at = 25.0
+damage_ratio = 1.35
+stress_delta = 2
+push_distance = 1
+notes = "雷恩战技 1：单体 1.35 倍重击，轻推 1 格并回退 25 点 AT。"

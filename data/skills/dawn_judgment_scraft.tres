@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_dq6i0"]
+
+[resource]
+resource_name = "晓光断罪·S"
+script = ExtResource("1_dq6i0")
+id = &"dawn_judgment_scraft"
+skill_name = "晓光断罪·S"
+kind = &"s_craft"
+role_tag = &"vanguard_breaker"
+cp_cost = 100
+delay_at = 35.0
+interrupt_on_knockback_tiles = 1
+allow_interrupt_queue = true
+damage_ratio = 2.4
+stress_delta = 14
+overload_stress = 12
+shape = &"cone"
+radius = 2
+push_distance = 2
+stun = true
+notes = "雷恩专属 S 技（核心验证模板）：扇形必杀，消耗 100 CP 插队抢拍，重推 2 格并眩晕、延迟 35 AT，附带 12 点过载压力。"

@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/UnitView.gd" id="1_unit"]
+
+[node name="UnitView" type="Button"]
+custom_minimum_size = Vector2(120, 46)
+script = ExtResource("1_unit")

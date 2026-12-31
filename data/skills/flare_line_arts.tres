@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_dhnuc"]
+
+[resource]
+resource_name = "炎线导力"
+script = ExtResource("1_dhnuc")
+id = &"flare_line_arts"
+skill_name = "炎线导力"
+kind = &"arts"
+role_tag = &"line_arts"
+cp_cost = 25
+cp_gain_on_hit = 5
+delay_at = 10.0
+cast_time_at = 15.0
+damage_ratio = 1.25
+stress_delta = 3
+shape = &"line"
+radius = 3
+notes = "艾拉战技 2：三格直线导力贯穿，无友伤，适合打纵列。"

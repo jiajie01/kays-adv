@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_pfx3v"]
+
+[resource]
+resource_name = "破阵钩锁"
+script = ExtResource("1_pfx3v")
+id = &"gale_hook_break"
+skill_name = "破阵钩锁"
+role_tag = &"displacement_interrupt"
+cp_cost = 30
+cp_gain_on_hit = 10
+delay_at = 20.0
+damage_ratio = 0.9
+stress_delta = 4
+shape = &"line"
+radius = 2
+push_distance = -2
+notes = "希尔战技 1：负值表示拉拽（Pull）；拉动 >=2 格可打断敌方读条并触发撞墙/陷阱联动。"

@@ -1,0 +1,1184 @@
+extends Control
+
+signal navigate(screen_id: StringName)
+
+const SKILL_CATALOG_DIR := "res://data/skills"
+const SLOT_SCRAFT: int = -2
+const SLOT_BASIC: int = -1
+const HOVER_NONE: int = -99
+const BASIC_ATTACK: Dictionary = {
+	"cp_cost": 0,
+	"cp_gain_on_hit": 15,
+	"damage_ratio": 1.0,
+	"stress_delta": 0,
+	"overload_stress": 0,
+	"shape": &"single",
+	"radius": 1,
+	"push_distance": 0,
+	"delay_at": 0.0,
+	"stun": false,
+	"friendly_fire": false,
+}
+
+var session: GameSession
+var board: GridBoard
+var at_queue: ATQueue
+var resolver: CombatResolver
+var unit_states: Dictionary = {}
+var skills: Array[Dictionary] = []
+var s_craft: Dictionary = {}
+var _skill_catalog: Dictionary = {}
+var selected_skill_index: int = SLOT_BASIC  # -2 = S-Craft, -1 = basic attack, >=0 = battle skill
+var active_actor: StringName = &""
+var finished: bool = false
+var battle_result: Dictionary = {}
+
+var _banner_label: Label
+var _status_label: Label
+var _at_label: Label
+var _at_bar: ATBar
+var _roster_box: VBoxContainer
+var _roster_rows: Dictionary = {}
+var _skill_box: HBoxContainer
+var _attack_button: Button
+var _skill_buttons: Array[Button] = []
+var _guard_button: Button
+var _scraft_button: Button
+var _cell_views: Dictionary = {}
+var _log_text: String = ""
+var _log_label: Label
+var _preview_label: Label
+var _rng: RandomNumberGenerator
+
+# P1 read-only hover preview state
+var _hovered_skill_index: int = -99  # -99=none, -1=basic attack, >=0=skill
+var _hovered_cell: Vector2i = Vector2i(-1, -1)
+var _hover_at_tags: Dictionary = {}
+var _preview_aoe_cells: Array[Vector2i] = []
+var _preview_arrow: String = ""
+var _preview_wall_damage: int = 0
+var _preview_destination: Vector2i = Vector2i(-1, -1)
+
+# P1 T-18: combat feedback counters + FX layer
+var _fx_layer: Control
+var _shake_tween: Tween
+var _damage_fx_count: int = 0
+var _interrupt_fx_count: int = 0
+var _hitstop_count: int = 0
+var _shake_count: int = 0
+var _last_fx_event: Dictionary = {}
+
+# O-03: round tracking. A round ends once every alive unit has completed one
+# counted AT turn; S-Craft follow-up turns popped from the interrupt queue are
+# extra actions and do not shorten the round.
+var _round_acted: Dictionary = {}
+var _active_turn_counts_in_round: bool = true
+
+# T-20: final boss encounter state (null / empty for regular battles)
+var boss_phase: BossPhaseController = null
+var boss_id: StringName = &""
+var _boss_counter_turn: bool = false
+
+# O-04: light-derived combat environment (dungeon light modifiers snapshot)
+var _light_modifiers: Dictionary = {}
+var _crit_fx_count: int = 0
+var _back_attack_fx_count: int = 0
+
+
+func _ready() -> void:
+	_rng = RandomNumberGenerator.new()
+	_rng.randomize()
+	if not EventBus.is_connected("combat_event", Callable(self, "_on_combat_event")):
+		EventBus.combat_event.connect(Callable(self, "_on_combat_event"))
+	_setup_combat()
+	_build_ui()
+	_begin_turn()
+	_clear_target_preview()
+
+
+func reset_battle() -> void:
+	selected_skill_index = SLOT_BASIC
+	_hovered_skill_index = HOVER_NONE
+	_hover_at_tags.clear()
+	active_actor = &""
+	finished = false
+	battle_result = {}
+	_log_text = ""
+	_setup_combat()
+	_begin_turn()
+	_clear_target_preview()
+	_refresh_at_bar()
+
+
+func _setup_combat() -> void:
+	board = GridBoard.new(7, 3)
+	at_queue = ATQueue.new()
+	resolver = CombatResolver.new()
+	unit_states.clear()
+	skills.clear()
+	s_craft = {}
+	_round_acted.clear()
+	_active_turn_counts_in_round = true
+	boss_phase = null
+	boss_id = &""
+	_boss_counter_turn = false
+	_light_modifiers = {}
+	if session != null and session.light_system != null:
+		_light_modifiers = session.light_system.get_modifiers().duplicate()
+	_load_skill_catalog()
+
+	# O-04: forge facility adds party ATK (baseline Lv.1 = +0).
+	var forge_atk := int(FacilitySystem.get_effects(GameState.get_cycle_state()).get("forge_atk_bonus", 0))
+	for hero in session.roster:
+		var copy := hero.duplicate()
+		copy["atk"] = int(copy.get("atk", 10)) + forge_atk
+		unit_states[copy["id"]] = copy
+
+	var player_cells := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(1, 2), Vector2i(0, 1)]
+	var player_ids: Array[StringName] = [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]
+	for i in range(player_ids.size()):
+		var uid: StringName = player_ids[i]
+		board.place_unit(uid, player_cells[i])
+		at_queue.register_unit(uid, true, float(unit_states[uid]["speed"]))
+
+	var pending_boss: StringName = session.pending_boss_id if session != null else &""
+	if pending_boss != &"" and not BossPhaseController.get_boss_definition(pending_boss).is_empty():
+		_setup_boss_encounter(pending_boss)
+	else:
+		_setup_normal_encounter()
+
+	board.set_terrain(Vector2i(3, 0), GridBoard.TerrainType.COVER)
+	board.set_terrain(Vector2i(4, 2), GridBoard.TerrainType.HAZARD_SPIKE)
+	board.set_terrain(Vector2i(6, 0), GridBoard.TerrainType.WALL)
+
+
+func _setup_normal_encounter() -> void:
+	var enemies := [
+		{"id": &"enemy_1", "name": "哥布林斥候", "hp": 24, "max_hp": 24, "cp": 0, "stress": 0, "atk": 8, "speed": 10.0, "is_player": false},
+		{"id": &"enemy_2", "name": "哥布林矛兵", "hp": 30, "max_hp": 30, "cp": 0, "stress": 0, "atk": 10, "speed": 9.0, "is_player": false},
+		{"id": &"enemy_3", "name": "哥布林头目", "hp": 42, "max_hp": 42, "cp": 0, "stress": 0, "atk": 12, "speed": 8.0, "is_player": false},
+	]
+	for enemy in enemies:
+		unit_states[enemy["id"]] = enemy
+	board.place_unit(&"enemy_1", Vector2i(5, 0))
+	board.place_unit(&"enemy_2", Vector2i(5, 1))
+	board.place_unit(&"enemy_3", Vector2i(6, 2))
+	at_queue.register_unit(&"enemy_1", false, 10.0)
+	at_queue.register_unit(&"enemy_2", false, 9.0)
+	at_queue.register_unit(&"enemy_3", false, 8.0)
+
+
+## T-20: final boss encounter (boss + 2 adds), driven by BossPhaseController.
+func _setup_boss_encounter(p_boss_id: StringName) -> void:
+	boss_id = p_boss_id
+	boss_phase = BossPhaseController.new(p_boss_id)
+	var def := BossPhaseController.get_boss_definition(p_boss_id)
+	var boss_uid := StringName(str(def["id"]))
+	unit_states[boss_uid] = {
+		"id": boss_uid,
+		"name": str(def["name"]),
+		"hp": int(def["hp"]),
+		"max_hp": int(def["max_hp"]),
+		"cp": 0,
+		"stress": 0,
+		"atk": int(def["atk"]),
+		"speed": float(def["speed"]),
+		"is_player": false,
+	}
+	board.place_unit(boss_uid, def["cell"])
+	at_queue.register_unit(boss_uid, false, float(def["speed"]))
+	for add in BossPhaseController.get_boss_adds(p_boss_id):
+		var add_uid := StringName(str(add["id"]))
+		var add_cell: Vector2i = add["cell"]
+		var add_unit: Dictionary = add.duplicate(true)
+		add_unit.erase("cell")
+		unit_states[add_uid] = add_unit
+		board.place_unit(add_uid, add_cell)
+		at_queue.register_unit(add_uid, false, float(add_unit["speed"]))
+
+
+func _load_skill_catalog() -> void:
+	_skill_catalog.clear()
+	var dir := DirAccess.open(SKILL_CATALOG_DIR)
+	if dir == null:
+		return
+	for file in dir.get_files():
+		if not file.ends_with(".tres"):
+			continue
+		var res: SkillData = load("%s/%s" % [SKILL_CATALOG_DIR, file])
+		if res != null and res.id != &"":
+			_skill_catalog[res.id] = res.to_spec()
+
+
+func _sync_skills_for_actor() -> void:
+	var resolved: Array[Dictionary] = []
+	var actor: Dictionary = unit_states.get(active_actor, {})
+	for sid in actor.get("skill_ids", []):
+		var spec = _skill_catalog.get(StringName(str(sid)))
+		if spec != null:
+			resolved.append(spec)
+	skills = resolved
+	s_craft = {}
+	var scraft_id := StringName(str(actor.get("s_craft_id", "")))
+	if scraft_id != &"" and _skill_catalog.has(scraft_id):
+		s_craft = _skill_catalog[scraft_id]
+
+
+func _spec_for_slot(index: int) -> Dictionary:
+	if index == SLOT_SCRAFT:
+		return s_craft
+	if index < 0:
+		return BASIC_ATTACK
+	if index < skills.size():
+		return skills[index]
+	return {}
+
+
+func _init_skill_buttons() -> void:
+	if _skill_box == null:
+		return
+	_attack_button = UiBuilder.add_button(_skill_box, "普通攻击 (0 CP / +15 CP)", Callable(self, "_on_basic_attack_selected"), "primary")
+	_attack_button.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(-1))
+	_attack_button.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+	_skill_buttons.clear()
+	for i in range(3):
+		var btn := UiBuilder.add_button(_skill_box, "", Callable(self, "_on_skill_selected").bind(i))
+		UiTheme.style_button(btn, "normal", 13)
+		btn.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(i))
+		btn.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+		_skill_buttons.append(btn)
+
+
+func _build_ui() -> void:
+	var root := UiBuilder.make_root(self, 6)
+
+	var banner := UiTheme.make_header(root, "战术指挥 · 7×3 战场", UiTheme.GOLD, 19)
+	_banner_label = banner.get_child(0)
+	_status_label = UiBuilder.add_label(root, "", 13, UiTheme.MUTED)
+	_at_bar = ATBar.new()
+	root.add_child(_at_bar)
+	_at_label = _at_bar.summary_label
+	_preview_label = UiBuilder.add_label(root, "", 12, UiTheme.GOLD)
+
+	var unit_view: PackedScene = load("res://scenes/battle/UnitView.tscn")
+	for y in range(board.height):
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 4)
+		root.add_child(row)
+		for x in range(board.width):
+			var cell := Vector2i(x, y)
+			var view: Button = unit_view.instantiate()
+			view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			view.pressed.connect(Callable(self, "_on_cell_pressed").bind(cell))
+			view.cell_hovered.connect(Callable(self, "_on_cell_hover"))
+			view.cell_unhovered.connect(Callable(self, "_on_cell_unhover"))
+			row.add_child(view)
+			_cell_views[cell] = view
+
+	var command_panel := PanelContainer.new()
+	command_panel.add_theme_stylebox_override("panel", UiTheme.panel_box(false, UiTheme.BORDER))
+	var command_box := VBoxContainer.new()
+	command_box.add_theme_constant_override("separation", 4)
+	command_panel.add_child(command_box)
+	root.add_child(command_panel)
+
+	_skill_box = HBoxContainer.new()
+	_skill_box.add_theme_constant_override("separation", 4)
+	command_box.add_child(_skill_box)
+	_sync_skills_for_actor()
+	_init_skill_buttons()
+
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 4)
+	_guard_button = UiBuilder.add_button(actions, "防御蓄力 (+20 CP，推进 AT)", Callable(self, "_on_guard"), "ally")
+	_scraft_button = UiBuilder.add_button(actions, "S 技", Callable(self, "_on_scraft_selected"), "craft")
+	_scraft_button.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(SLOT_SCRAFT))
+	_scraft_button.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+	UiBuilder.add_button(actions, "撤退", Callable(self, "_on_retreat"), "danger")
+	command_box.add_child(actions)
+
+	# O-01: bottom dashboard fills the previously empty lower area of the battle screen.
+	var lower := HBoxContainer.new()
+	lower.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lower.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lower.add_theme_constant_override("separation", 8)
+	root.add_child(lower)
+
+	var roster_section := UiTheme.make_section(lower, "小队态势 / 敌方情报", UiTheme.CYAN)
+	_roster_box = VBoxContainer.new()
+	_roster_box.add_theme_constant_override("separation", 2)
+	_roster_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_section.add_child(_roster_box)
+
+	var log_section := UiTheme.make_section(lower, "战斗记录 / 战术提示", UiTheme.GOLD)
+	_log_label = UiBuilder.add_label(log_section, "", 13)
+	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	_fx_layer = Control.new()
+	_fx_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fx_layer)
+	_refresh_ui()
+
+
+func refresh() -> void:
+	_refresh_ui()
+
+
+func _refresh_ui() -> void:
+	if session == null or board == null:
+		return
+	var actor: Dictionary = unit_states.get(active_actor, {})
+	var actor_name := str(actor.get("name", "—"))
+	var role_text := str(actor.get("role_label", ""))
+	var role_prefix := "[%s] " % role_text if role_text != "" else ""
+	var light_tier := str(_light_modifiers.get("tier", "bright"))
+	var crit_pct := int(round(float(_light_modifiers.get("player_crit_bonus", 0.0)) * 100.0))
+	var enemy_stress_mult := float(_light_modifiers.get("enemy_stress_mult", 1.0))
+	if _banner_label != null:
+		var encounter := "终末守望者" if boss_id != &"" else "哥布林遭遇战"
+		var phase_note := ""
+		if boss_phase != null:
+			phase_note = " · P%d" % int(boss_phase.phase)
+		_banner_label.text = "战术指挥 · %s%s · 第 %d 轮" % [
+			encounter, phase_note, int(at_queue._round_index) if at_queue != null else 1
+		]
+	_status_label.text = "7×3 战斗网格 · 当前行动：%s%s（HP %d / CP %d / 压力 %d） · 光照 %s（暴击 %+d%% / 敌方压力 ×%.2f）" % [
+		role_prefix, actor_name, int(actor.get("hp", 0)), int(actor.get("cp", 0)), int(actor.get("stress", 0)),
+		light_tier, crit_pct, enemy_stress_mult
+	]
+
+	_refresh_at_bar()
+
+	for y in range(board.height):
+		for x in range(board.width):
+			var cell := Vector2i(x, y)
+			var view: Button = _cell_views.get(cell)
+			if view == null:
+				continue
+			var terrain := board.get_terrain(cell)
+			var uid := board.get_unit_at(cell)
+			var label := _terrain_glyph(terrain)
+			var hp_ratio := 1.0
+			var is_player := false
+			if uid != &"" and unit_states.has(uid):
+				var u: Dictionary = unit_states[uid]
+				var facing_glyph := _dir_glyph(CombatResolver.get_facing(u))
+				label = "%s%s\nHP%d CP%d" % [str(u.get("name", uid)), facing_glyph, int(u.get("hp", 0)), int(u.get("cp", 0))]
+				var max_hp := maxi(1, int(u.get("max_hp", 1)))
+				hp_ratio = float(int(u.get("hp", 0))) / float(max_hp)
+				is_player = bool(u.get("is_player", false))
+			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain)
+	_apply_target_preview()
+	_refresh_dashboard()
+
+	if _attack_button != null:
+		_attack_button.text = ("▶ " if selected_skill_index == SLOT_BASIC else "") + "普通攻击 (0 CP / +15 CP)"
+		_attack_button.disabled = finished or not bool(actor.get("is_player", false))
+	if _guard_button != null:
+		_guard_button.disabled = finished or not bool(actor.get("is_player", false))
+	if _scraft_button != null:
+		if s_craft.is_empty():
+			_scraft_button.text = "S 技：—"
+			_scraft_button.disabled = true
+		else:
+			var sc_cost := int(s_craft.get("cp_cost", 100))
+			var sc_prefix := "▶ " if selected_skill_index == SLOT_SCRAFT else ""
+			_scraft_button.text = "%sS 技：%s (%d CP 插队)" % [
+				sc_prefix, str(s_craft.get("name", s_craft.get("id", ""))), sc_cost
+			]
+			_scraft_button.disabled = finished or not bool(actor.get("is_player", false)) or int(actor.get("cp", 0)) < sc_cost
+	for i in range(_skill_buttons.size()):
+		var btn: Button = _skill_buttons[i]
+		if i >= skills.size():
+			btn.text = "—"
+			btn.disabled = true
+			continue
+		var spec: Dictionary = skills[i]
+		var cost := int(spec.get("cp_cost", 0))
+		var affordable := int(actor.get("cp", 0)) >= cost
+		var prefix := "▶ " if selected_skill_index == i else ""
+		btn.text = "%s%s (CP %d / %s)" % [
+			prefix, str(spec.get("name", spec.get("id", ""))), cost, str(spec.get("shape", ""))
+		]
+		btn.disabled = finished or not bool(actor.get("is_player", false)) or not affordable
+
+	_log_label.text = "选择行动后点击目标格；悬停技能可预览 AT 与范围影响。\n" + _log_text
+
+
+## O-01: compact HP/CP/stress dashboard filling the battle screen's lower area.
+func _refresh_dashboard() -> void:
+	if _roster_box == null or unit_states.is_empty():
+		return
+	var order: Array[StringName] = []
+	for uid in unit_states:
+		if bool(unit_states[uid].get("is_player", false)):
+			order.append(uid)
+	for uid in unit_states:
+		if not bool(unit_states[uid].get("is_player", false)):
+			order.append(uid)
+	order.sort_custom(func(a: StringName, b: StringName) -> bool:
+		var ua: Dictionary = unit_states[a]
+		var ub: Dictionary = unit_states[b]
+		if bool(ua.get("is_player", false)) != bool(ub.get("is_player", false)):
+			return bool(ua.get("is_player", false))
+		return int(ua.get("hp", 0)) > int(ub.get("hp", 0))
+	)
+	for uid in order:
+		var row: Dictionary = _roster_rows.get(uid, {})
+		if row.is_empty():
+			row = _create_roster_row(uid)
+			_roster_rows[uid] = row
+		var u: Dictionary = unit_states[uid]
+		var hp := int(u.get("hp", 0))
+		var max_hp := maxi(1, int(u.get("max_hp", 1)))
+		row["name"].text = "%s%s" % [str(u.get("name", uid)), " ▶" if uid == active_actor else ""]
+		row["stat"].text = "HP %d/%d · CP %d · 压 %d" % [
+			hp, max_hp, int(u.get("cp", 0)), int(u.get("stress", 0))
+		]
+		var bar: ProgressBar = row["bar"]
+		bar.value = clampf(float(hp) / float(max_hp), 0.0, 1.0) * 100.0
+		var fill := UiTheme.GREEN if bool(u.get("is_player", false)) else UiTheme.RED
+		if hp <= max_hp * 0.3:
+			fill = UiTheme.GOLD
+		UiTheme.style_progress(bar, fill)
+
+
+func _create_roster_row(uid: StringName) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	var is_player := bool(unit_states.get(uid, {}).get("is_player", false))
+	var name_label := UiBuilder.add_label(row, str(unit_states.get(uid, {}).get("name", uid)), 12,
+		UiTheme.CYAN if is_player else UiTheme.RED)
+	name_label.custom_minimum_size = Vector2(110, 0)
+	name_label.size_flags_horizontal = Control.SIZE_FILL
+	var bar := ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 100.0
+	bar.custom_minimum_size = Vector2(70, 8)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(bar)
+	var stat_label := UiBuilder.add_label(row, "", 11, UiTheme.MUTED)
+	stat_label.custom_minimum_size = Vector2(160, 0)
+	stat_label.size_flags_horizontal = Control.SIZE_FILL
+	_roster_box.add_child(row)
+	return {"name": name_label, "bar": bar, "stat": stat_label}
+
+
+## ---------- P1 T-16: AT bar hover preview (read-only) ----------
+
+func _refresh_at_bar() -> void:
+	if _at_bar == null or at_queue == null:
+		return
+	var order: Array[Dictionary] = at_queue.preview_order(8)
+	_hover_at_tags = _compute_hover_at_tags(order)
+	var names: Dictionary = {}
+	for uid in unit_states:
+		names[uid] = str(unit_states[uid].get("name", uid))
+	_at_bar.setup(order, names, _hover_at_tags, at_queue._round_index)
+
+
+func _current_preview_skill_index() -> int:
+	if _hovered_skill_index >= SLOT_SCRAFT:
+		return _hovered_skill_index
+	return selected_skill_index
+
+
+func _compute_hover_at_tags(order: Array[Dictionary]) -> Dictionary:
+	var tags: Dictionary = {}
+	if finished or active_actor == &"" or not bool(unit_states.get(active_actor, {}).get("is_player", false)):
+		return tags
+	var idx := _current_preview_skill_index()
+	var spec: Dictionary = _spec_for_slot(idx)
+	if spec.is_empty():
+		return tags
+	var actor: Dictionary = unit_states[active_actor]
+	if int(actor.get("cp", 0)) < int(spec.get("cp_cost", 0)):
+		return tags
+	var ally_only := bool(spec.get("ally_only", false))
+	var caster_is_player := bool(actor.get("is_player", false))
+	var allows_ally := bool(spec.get("friendly_fire", false))
+
+	var origin := board.get_unit_cell(active_actor)
+	var candidate_cells: Array[Vector2i] = []
+	if _hovered_cell.x >= 0 and board.is_in_bounds(_hovered_cell):
+		candidate_cells.append(_hovered_cell)
+	else:
+		for cell in board._occupants:
+			var occupant := board.get_unit_at(cell)
+			if occupant == &"" or not unit_states.has(occupant):
+				continue
+			if int(unit_states[occupant].get("hp", 0)) <= 0:
+				continue
+			var occupant_is_player := bool(unit_states[occupant].get("is_player", false))
+			if ally_only and occupant_is_player != caster_is_player:
+				continue
+			if occupant_is_player == caster_is_player and not allows_ally:
+				continue
+			candidate_cells.append(cell)
+
+	var affected: Dictionary = {}
+	var shape: StringName = spec.get("shape", &"single")
+	var radius := int(spec.get("radius", 1))
+	for c in candidate_cells:
+		for entry in board.get_aoe_cells(origin, c, shape, radius):
+			var uid := board.get_unit_at(entry["cell"])
+			if uid == &"" or not unit_states.has(uid) or int(unit_states[uid].get("hp", 0)) <= 0:
+				continue
+			if ally_only and bool(unit_states[uid].get("is_player", false)) != caster_is_player:
+				continue
+			affected[uid] = entry["cell"]
+
+	var delay_at := float(spec.get("delay_at", 0.0))
+	var stun := bool(spec.get("stun", false))
+	var sim := _build_preview_queue()
+	for uid in affected:
+		var snap: Dictionary = at_queue.get_entry_snapshot(uid)
+		var knock := _estimate_moved_tiles(uid, affected[uid], origin, spec)
+		var will_interrupt := bool(snap.get("is_casting", false)) and (stun or knock >= 2)
+		if delay_at > 0.0:
+			if sim.apply_delay(uid, delay_at):
+				_add_at_tag(tags, uid, "DELAY")
+			else:
+				_add_at_tag(tags, uid, "DELAY_CAPPED")
+		elif delay_at < 0.0:
+			sim.apply_haste_progress(uid, -delay_at)
+			_add_at_tag(tags, uid, "HASTE")
+		if float(spec.get("haste_speed_pct", 0.0)) > 0.0 and int(spec.get("haste_rounds", 0)) > 0:
+			sim.apply_haste_speed(uid, float(spec.get("haste_speed_pct", 0.0)), int(spec.get("haste_rounds", 0)))
+			_add_at_tag(tags, uid, "HASTE")
+		if will_interrupt:
+			sim.cancel_cast_if_needed(uid, knock, stun, &"preview")
+			_add_at_tag(tags, uid, "INTERRUPT")
+	if bool(spec.get("allow_interrupt_queue", false)):
+		if sim.request_s_craft_interrupt(active_actor):
+			_add_at_tag(tags, active_actor, "S-CRAFT")
+
+	# Reuse ATQueue.preview_order() on the hypothetical clone to detect order shifts.
+	var sim_order: Array[Dictionary] = sim.preview_order(8)
+	for i in range(mini(order.size(), sim_order.size())):
+		var baseline_uid := StringName(str(order[i]["unit_id"]))
+		var sim_uid := StringName(str(sim_order[i]["unit_id"]))
+		if not affected.has(baseline_uid) and not affected.has(sim_uid):
+			continue
+		if baseline_uid != sim_uid:
+			_add_at_tag(tags, baseline_uid, "DELAY")
+		if str(order[i]["tag"]) == "CAST" and str(sim_order[i]["tag"]) != "CAST":
+			_add_at_tag(tags, baseline_uid, "INTERRUPT")
+	return tags
+
+
+func _build_preview_queue() -> ATQueue:
+	var clone := ATQueue.new()
+	for uid in unit_states:
+		var u: Dictionary = unit_states[uid]
+		if int(u.get("hp", 0)) <= 0:
+			continue
+		var snap: Dictionary = at_queue.get_entry_snapshot(uid)
+		if snap.is_empty():
+			continue
+		clone.register_unit(uid, bool(u.get("is_player", false)), float(u.get("speed", 10.0)), float(snap["at_progress"]))
+		if bool(snap["is_casting"]):
+			clone.begin_cast(uid, snap["cast_skill_id"], snap["cast_target_cell"], float(snap["at_progress"]))
+		if bool(snap["s_craft_queued"]):
+			clone.request_s_craft_interrupt(uid)
+		clone.set_entry_buffs(
+			uid,
+			int(snap.get("delay_count", 0)),
+			float(snap.get("haste_speed_bonus", 0.0)),
+			int(snap.get("haste_rounds_left", 0))
+		)
+	return clone
+
+
+func _add_at_tag(tags: Dictionary, uid: StringName, tag: String) -> void:
+	if not tags.has(uid):
+		tags[uid] = [] as Array[String]
+	var list: Array[String] = tags[uid]
+	if not list.has(tag):
+		list.append(tag)
+
+
+func _on_skill_hover(index: int) -> void:
+	if finished:
+		return
+	_hovered_skill_index = index
+	_refresh_at_bar()
+	_apply_target_preview()
+
+
+func _on_skill_unhover() -> void:
+	_hovered_skill_index = -99
+	_refresh_at_bar()
+	_apply_target_preview()
+
+
+func _on_cell_hover(cell: Vector2i) -> void:
+	_hovered_cell = cell
+	_apply_target_preview()
+	_refresh_at_bar()
+
+
+func _on_cell_unhover(cell: Vector2i) -> void:
+	if _hovered_cell == cell:
+		_hovered_cell = Vector2i(-1, -1)
+	_apply_target_preview()
+	_refresh_at_bar()
+
+
+## ---------- P1 T-17: target cell preview (read-only GridBoard queries) ----------
+
+func _apply_target_preview() -> void:
+	_preview_aoe_cells.clear()
+	_preview_arrow = ""
+	_preview_wall_damage = 0
+	_preview_destination = Vector2i(-1, -1)
+	for cell in _cell_views:
+		(_cell_views[cell] as Button).clear_preview()
+	if _preview_label != null:
+		_preview_label.text = ""
+	if finished or active_actor == &"" or _hovered_cell.x < 0 or not board.is_in_bounds(_hovered_cell):
+		return
+	if not bool(unit_states.get(active_actor, {}).get("is_player", false)):
+		return
+
+	var idx := _current_preview_skill_index()
+	var spec: Dictionary = _spec_for_slot(idx)
+	if spec.is_empty():
+		return
+	var actor: Dictionary = unit_states[active_actor]
+	var origin := board.get_unit_cell(active_actor)
+	var actor_facing := CombatResolver.get_facing(actor)
+	var aoe: Array[Dictionary] = board.get_aoe_cells(
+		origin, _hovered_cell, spec.get("shape", &"single"), int(spec.get("radius", 1)), actor_facing
+	)
+	for entry in aoe:
+		var cell: Vector2i = entry["cell"]
+		_preview_aoe_cells.append(cell)
+		var view: Button = _cell_views.get(cell)
+		if view != null:
+			view.apply_preview(true)
+
+	var push_dist := int(spec.get("push_distance", 0))
+	var target_uid := board.get_unit_at(_hovered_cell)
+	var desc := "◎ 范围预览：%s | AoE %d 格" % [
+		str(spec.get("name", "普通攻击")), _preview_aoe_cells.size()
+	]
+	# O-04: facing-based back attack hint (hostile target only).
+	if target_uid != &"" and unit_states.has(target_uid) and target_uid != active_actor:
+		var target_is_player := bool(unit_states[target_uid].get("is_player", false))
+		if target_is_player != bool(actor.get("is_player", false)):
+			var to_attacker := Vector2i(signi(origin.x - _hovered_cell.x), signi(origin.y - _hovered_cell.y))
+			var target_facing := CombatResolver.get_facing(unit_states[target_uid])
+			if to_attacker != Vector2i.ZERO and (to_attacker.x * target_facing.x + to_attacker.y * target_facing.y) < 0:
+				desc += " | 背击 ×%.2f" % CombatResolver.BACK_ATTACK_MULT
+	if push_dist != 0 and target_uid != &"" and unit_states.has(target_uid):
+		var dir := Vector2i(signi(_hovered_cell.x - origin.x), signi(_hovered_cell.y - origin.y))
+		if dir == Vector2i.ZERO:
+			dir = Vector2i.RIGHT if bool(actor.get("is_player", false)) else Vector2i.LEFT
+		var mode: StringName = &"push" if push_dist > 0 else &"pull"
+		var est: Dictionary = _preview_displacement(target_uid, dir, absi(push_dist), mode)
+		var move_dir := dir if mode == &"push" else -dir
+		_preview_arrow = _dir_glyph(move_dir)
+		_preview_destination = est["final_cell"]
+		if bool(est["hit_wall"]):
+			_preview_wall_damage = int(round(float(actor.get("atk", 10)) * CombatResolver.COLLISION_DAMAGE_RATIO))
+		var target_view: Button = _cell_views.get(_hovered_cell)
+		if target_view != null:
+			var wall_hint := _preview_wall_damage if _preview_aoe_cells.has(_hovered_cell) else 0
+			target_view.apply_preview(_preview_aoe_cells.has(_hovered_cell), _preview_arrow, wall_hint)
+		var dest_view: Button = _cell_views.get(_preview_destination)
+		if dest_view != null and _preview_destination != _hovered_cell:
+			dest_view.apply_preview(false, "", 0, true)
+		desc += " | %s %s" % ["推" if mode == &"push" else "拉", _preview_arrow]
+		if _preview_wall_damage > 0:
+			desc += " | 撞墙预估钝击 -%d" % _preview_wall_damage
+		if est["collided_with"] != &"":
+			desc += " | 撞击 %s" % str(unit_states.get(est["collided_with"], {}).get("name", est["collided_with"]))
+	_preview_label.text = desc
+
+
+func _clear_target_preview() -> void:
+	_hovered_cell = Vector2i(-1, -1)
+	_preview_aoe_cells.clear()
+	_preview_arrow = ""
+	_preview_wall_damage = 0
+	_preview_destination = Vector2i(-1, -1)
+	for cell in _cell_views:
+		(_cell_views[cell] as Button).clear_preview()
+	if _preview_label != null:
+		_preview_label.text = ""
+
+
+## Pure read-only displacement estimation mirroring GridBoard.apply_displacement().
+func _preview_displacement(unit_id: StringName, step_dir: Vector2i, distance: int, mode: StringName) -> Dictionary:
+	var start := board.get_unit_cell(unit_id)
+	var report := {
+		"final_cell": start,
+		"moved_tiles": 0,
+		"hit_wall": false,
+		"collided_with": &"",
+	}
+	var dir := Vector2i(signi(step_dir.x), signi(step_dir.y))
+	if mode == &"pull":
+		dir = -dir
+	if start == Vector2i(-1, -1) or dir == Vector2i.ZERO or distance <= 0:
+		return report
+	var current := start
+	for _i in range(distance):
+		var next_cell := current + dir
+		if not board.is_in_bounds(next_cell) or board.get_terrain(next_cell) == GridBoard.TerrainType.WALL:
+			report["hit_wall"] = true
+			break
+		var blocker := board.get_unit_at(next_cell)
+		if blocker != &"" and blocker != unit_id:
+			report["collided_with"] = blocker
+			break
+		current = next_cell
+		report["moved_tiles"] += 1
+	report["final_cell"] = current
+	return report
+
+
+func _estimate_moved_tiles(unit_id: StringName, cell: Vector2i, origin: Vector2i, spec: Dictionary) -> int:
+	var push_dist := int(spec.get("push_distance", 0))
+	if push_dist == 0:
+		return 0
+	var dir := Vector2i(signi(cell.x - origin.x), signi(cell.y - origin.y))
+	if dir == Vector2i.ZERO:
+		dir = Vector2i.RIGHT if bool(unit_states.get(active_actor, {}).get("is_player", false)) else Vector2i.LEFT
+	var mode: StringName = &"push" if push_dist > 0 else &"pull"
+	return int(_preview_displacement(unit_id, dir, absi(push_dist), mode)["moved_tiles"])
+
+
+func _dir_glyph(dir: Vector2i) -> String:
+	if dir.x > 0 and dir.y > 0:
+		return "↘"
+	if dir.x < 0 and dir.y > 0:
+		return "↙"
+	if dir.x > 0 and dir.y < 0:
+		return "↗"
+	if dir.x < 0 and dir.y < 0:
+		return "↖"
+	if dir.x > 0:
+		return "→"
+	if dir.x < 0:
+		return "←"
+	if dir.y > 0:
+		return "↓"
+	if dir.y < 0:
+		return "↑"
+	return "·"
+
+
+## ---------- P1 T-18: hitstop / micro-shake / floating text / INTERRUPT! ----------
+
+func _on_combat_event(ev: Dictionary) -> void:
+	_last_fx_event = ev
+	var ev_type := StringName(str(ev.get("type", "")))
+	match ev_type:
+		&"damage":
+			_damage_fx_count += 1
+			_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "-%d" % int(ev.get("amount", 0)), Color(1.0, 0.35, 0.3), 17)
+			if bool(ev.get("back_attack", false)):
+				_back_attack_fx_count += 1
+				_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "背击!", Color(1.0, 0.62, 0.3), 15)
+			if bool(ev.get("crit", false)):
+				_crit_fx_count += 1
+				_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "CRIT!", Color(1.0, 0.88, 0.35), 16)
+			_trigger_hitstop(0.06, 3.0)
+		&"cast_interrupted":
+			_interrupt_fx_count += 1
+			_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "INTERRUPT!", Color(1.0, 0.78, 0.25), 18)
+			_spawn_banner("INTERRUPT!")
+			_trigger_hitstop(0.1, 6.0)
+
+
+func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int) -> void:
+	if _fx_layer == null or cell.x < 0 or not is_inside_tree():
+		return
+	var view: Button = _cell_views.get(cell)
+	if view == null:
+		return
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	label.add_theme_constant_override("outline_size", 3)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx_layer.add_child(label)
+	var start := view.get_global_rect().get_center() - Vector2(24.0, 10.0)
+	label.position = start
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(label, "position", start - Vector2(0.0, 36.0), 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "modulate:a", 0.0, 0.65).set_delay(0.2)
+	tween.chain().tween_callback(label.queue_free)
+
+
+func _spawn_banner(text: String) -> void:
+	if _fx_layer == null or not is_inside_tree():
+		return
+	var banner := Label.new()
+	banner.text = text
+	banner.add_theme_font_size_override("font_size", 28)
+	banner.add_theme_color_override("font_color", Color(1.0, 0.72, 0.2))
+	banner.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	banner.add_theme_constant_override("outline_size", 4)
+	banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	banner.offset_top = 70.0
+	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx_layer.add_child(banner)
+	var tween := create_tween()
+	tween.tween_property(banner, "modulate:a", 0.0, 0.85).set_delay(0.25)
+	tween.chain().tween_callback(banner.queue_free)
+
+
+func _trigger_hitstop(duration: float, amplitude: float) -> void:
+	_hitstop_count += 1
+	_shake_count += 1
+	if is_inside_tree():
+		call_deferred("_run_hitstop_shake", duration, amplitude)
+
+
+func _run_hitstop_shake(duration: float, amplitude: float) -> void:
+	if not is_inside_tree():
+		return
+	await get_tree().create_timer(duration).timeout
+	if not is_inside_tree():
+		return
+	if _shake_tween != null:
+		_shake_tween.kill()
+	var origin := Vector2.ZERO
+	_shake_tween = create_tween()
+	_shake_tween.tween_property(self, "position", origin + Vector2(amplitude, -amplitude * 0.4), 0.05)
+	_shake_tween.tween_property(self, "position", origin + Vector2(-amplitude * 0.8, amplitude * 0.3), 0.05)
+	_shake_tween.tween_property(self, "position", origin, 0.06)
+
+
+func _terrain_glyph(t: int) -> String:
+	match t:
+		GridBoard.TerrainType.WALL:
+			return "墙"
+		GridBoard.TerrainType.COVER:
+			return "掩体"
+		GridBoard.TerrainType.HAZARD_FIRE:
+			return "火焰"
+		GridBoard.TerrainType.HAZARD_SPIKE:
+			return "尖刺"
+		_:
+			return "·"
+
+
+func _begin_turn() -> void:
+	if finished:
+		return
+	var next := at_queue.advance_to_next_actor()
+	if next.is_empty():
+		_end_battle(false)
+		return
+	active_actor = StringName(str(next["unit_id"]))
+	var turn_type := str(next.get("type", "normal"))
+	_active_turn_counts_in_round = turn_type != "s_craft"
+	_boss_counter_turn = turn_type == "s_craft" and active_actor == boss_id
+	if not unit_states.has(active_actor) or int(unit_states[active_actor].get("hp", 0)) <= 0:
+		at_queue.set_alive(active_actor, false)
+		_begin_turn()
+		return
+	selected_skill_index = SLOT_BASIC
+	_hovered_skill_index = HOVER_NONE
+	_hover_at_tags.clear()
+	_sync_skills_for_actor()
+	if bool(unit_states[active_actor].get("is_player", false)):
+		_refresh_ui()
+	else:
+		_enemy_turn()
+
+
+func _enemy_turn() -> void:
+	var target_cell := Vector2i(-1, -1)
+	var best_dist := INF
+	var origin := board.get_unit_cell(active_actor)
+	for cell in board._occupants:
+		var uid := board.get_unit_at(cell)
+		if uid == &"" or not unit_states.has(uid):
+			continue
+		if not bool(unit_states[uid].get("is_player", false)):
+			continue
+		var dist := absi(cell.x - origin.x) + absi(cell.y - origin.y)
+		if dist < best_dist:
+			best_dist = dist
+			target_cell = cell
+	if target_cell.x >= 0:
+		var spec: Dictionary = BASIC_ATTACK
+		if active_actor == boss_id and boss_phase != null:
+			spec = boss_phase.boss_attack_spec(BASIC_ATTACK, _boss_counter_turn)
+			if _boss_counter_turn:
+				_append_log("%s 发动反制插队！" % str(unit_states[active_actor].get("name", active_actor)))
+			_boss_counter_turn = false
+		_execute_action(active_actor, spec, target_cell)
+	else:
+		_end_battle(true)
+
+
+func _on_skill_selected(index: int) -> void:
+	if index < 0 or index >= skills.size():
+		return
+	var actor: Dictionary = unit_states.get(active_actor, {})
+	if int(actor.get("cp", 0)) < int(skills[index].get("cp_cost", 0)):
+		_append_log("CP 不足，无法选择该技能。")
+		_refresh_ui()
+		return
+	selected_skill_index = index
+	_refresh_ui()
+
+
+func _on_basic_attack_selected() -> void:
+	selected_skill_index = SLOT_BASIC
+	_refresh_ui()
+
+
+func _on_scraft_selected() -> void:
+	if s_craft.is_empty():
+		return
+	if not bool(unit_states.get(active_actor, {}).get("is_player", false)):
+		return
+	var actor: Dictionary = unit_states[active_actor]
+	var cost := int(s_craft.get("cp_cost", 100))
+	if int(actor.get("cp", 0)) < cost:
+		_append_log("S 技「%s」需要 %d CP（当前 %d）。" % [
+			str(s_craft.get("name", "S 技")), cost, int(actor.get("cp", 0))
+		])
+		_refresh_ui()
+		return
+	selected_skill_index = SLOT_SCRAFT
+	_refresh_ui()
+
+
+func _on_guard() -> void:
+	if finished or active_actor == &"":
+		return
+	if not bool(unit_states.get(active_actor, {}).get("is_player", false)):
+		return
+	var actor: Dictionary = unit_states[active_actor]
+	actor["cp"] = mini(100, int(actor.get("cp", 0)) + 20)
+	_append_log("%s 防御蓄力，CP 恢复至 %d。" % [str(actor.get("name", active_actor)), int(actor["cp"])])
+	at_queue.consume_turn(active_actor)
+	if _count_side(true) == 0:
+		_end_battle(false)
+	elif _count_side(false) == 0:
+		_end_battle(true)
+	else:
+		_finish_turn_round_tracking()
+		_begin_turn()
+	_refresh_ui()
+
+
+func _on_cell_pressed(cell: Vector2i) -> void:
+	if finished or active_actor == &"":
+		return
+	if not bool(unit_states.get(active_actor, {}).get("is_player", false)):
+		return
+	var spec: Dictionary = _spec_for_slot(selected_skill_index)
+	if spec.is_empty():
+		return
+	_clear_target_preview()
+	_execute_action(active_actor, spec, cell)
+
+
+func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cell: Vector2i) -> void:
+	var used_s_craft_interrupt := false
+	if bool(skill_spec.get("allow_interrupt_queue", false)):
+		if int(unit_states[attacker_id].get("cp", 0)) < 100:
+			_append_log("S-Craft 需要 100 CP。")
+			return
+		if not at_queue.request_s_craft_interrupt(attacker_id):
+			_append_log("本回合插队次数已用尽。")
+			return
+		used_s_craft_interrupt = true
+
+	var outcome := resolver.resolve_action(attacker_id, skill_spec, target_cell, board, at_queue, unit_states, _rng, _light_modifiers)
+	if not bool(outcome["ok"]):
+		var reason := str(outcome.get("reason", ""))
+		if reason == "insufficient_cp":
+			reason = "CP 不足（需要 %d，当前 %d）" % [
+				int(skill_spec.get("cp_cost", 0)), int(unit_states[attacker_id].get("cp", 0))
+			]
+		_append_log("行动失败：%s" % reason)
+		_refresh_ui()
+		return
+
+	_clear_target_preview()
+	var events: Array[Dictionary] = outcome["events"]
+	for ev in events:
+		if ev.has("unit_id"):
+			ev["fx_cell"] = board.get_unit_cell(StringName(str(ev["unit_id"])))
+		elif ev.has("target_id"):
+			ev["fx_cell"] = board.get_unit_cell(StringName(str(ev["target_id"])))
+	for ev in events:
+		EventBus.combat_event.emit(ev)
+		if ev["type"] == &"downed":
+			var uid: StringName = ev["unit_id"]
+			board.remove_unit(uid)
+			at_queue.set_alive(uid, false)
+			_append_log("%s 倒下。" % str(unit_states[uid].get("name", uid)))
+		elif ev["type"] == &"damage":
+			var dmg_suffix := ""
+			if bool(ev.get("back_attack", false)):
+				dmg_suffix += "（背击）"
+			if bool(ev.get("crit", false)):
+				dmg_suffix += "（暴击）"
+			_append_log("%s 受到 %d 点伤害（HP %d）%s" % [
+				str(unit_states.get(ev["unit_id"], {}).get("name", ev["unit_id"])),
+				int(ev["amount"]), int(ev["hp"]), dmg_suffix
+			])
+		elif ev["type"] == &"delay_capped":
+			_append_log("%s 的延迟已达单场上限（%d 次），本次不再推迟 AT。" % [
+				str(unit_states.get(ev["target_id"], {}).get("name", ev["target_id"])),
+				ATQueue.MAX_DELAY_PER_TARGET
+			])
+		elif ev["type"] == &"cast_interrupted":
+			_append_log("%s 的读条被打断！" % str(unit_states.get(ev["target_id"], {}).get("name", ev["target_id"])))
+		elif ev["type"] == &"stress_break":
+			_append_log("%s 压力检定：%s" % [
+				str(unit_states.get(ev["unit_id"], {}).get("name", ev["unit_id"])),
+				str(ev["state"])
+			])
+
+	if boss_phase != null:
+		_update_boss_phase()
+		if used_s_craft_interrupt and attacker_id != boss_id:
+			_try_boss_counter_interrupt()
+
+	at_queue.consume_turn(attacker_id)
+	if _count_side(true) == 0:
+		_end_battle(false)
+	elif _count_side(false) == 0:
+		_end_battle(true)
+	else:
+		_finish_turn_round_tracking()
+		_begin_turn()
+
+
+func _count_side(is_player: bool) -> int:
+	var count := 0
+	for uid in unit_states:
+		var u: Dictionary = unit_states[uid]
+		if bool(u.get("is_player", false)) == is_player and int(u.get("hp", 0)) > 0:
+			count += 1
+	return count
+
+
+## O-03: closes the current round once every alive unit has finished one counted
+## AT turn, calling ATQueue.start_round_reset() so the 1-per-round S-Craft
+## interrupt cap and the round counter actually advance during play.
+func _finish_turn_round_tracking() -> void:
+	if not _active_turn_counts_in_round:
+		return
+	_round_acted[active_actor] = true
+	var alive := 0
+	var all_acted := true
+	for uid in unit_states:
+		if int(unit_states[uid].get("hp", 0)) <= 0:
+			continue
+		alive += 1
+		if not _round_acted.has(uid):
+			all_acted = false
+	if alive > 0 and all_acted:
+		_round_acted.clear()
+		at_queue.start_round_reset()
+		if boss_phase != null:
+			boss_phase.on_round_reset()
+
+
+## T-20: syncs the boss phase controller with the boss's current HP and applies
+## phase-entry effects (log, P3 forced interrupt).
+func _update_boss_phase() -> void:
+	if boss_phase == null or not unit_states.has(boss_id):
+		return
+	var boss_unit: Dictionary = unit_states[boss_id]
+	if int(boss_unit.get("hp", 0)) <= 0:
+		return
+	var res: Dictionary = boss_phase.evaluate_phase(int(boss_unit.get("hp", 0)), int(boss_unit.get("max_hp", 1)))
+	if not bool(res.get("changed", false)):
+		return
+	var entered := int(res.get("entered_phase", 1))
+	var bname := str(boss_unit.get("name", boss_id))
+	match entered:
+		2:
+			_append_log("%s 进入第 2 阶段：反制玩家的 S 技插队（每回合 1 次）。" % bname)
+		3:
+			_append_log("%s 进入第 3 阶段：终末反制！攻击提升并强制插队。" % bname)
+		_:
+			pass
+	if bool(res.get("force_interrupt", false)):
+		if at_queue.request_s_craft_interrupt(boss_id, true):
+			_append_log("%s 强制插队！" % bname)
+
+
+## T-20: after a player S-Craft interrupt resolves, the boss may counter-interrupt
+## by queueing itself with the boss override (ignores the team per-round cap).
+func _try_boss_counter_interrupt() -> void:
+	if boss_phase == null or boss_id == &"" or not unit_states.has(boss_id):
+		return
+	if int(unit_states[boss_id].get("hp", 0)) <= 0:
+		return
+	if not boss_phase.can_counter_interrupt():
+		return
+	if bool(at_queue.get_entry_snapshot(boss_id).get("s_craft_queued", false)):
+		boss_phase.consume_counter_interrupt()
+		return
+	if not at_queue.request_s_craft_interrupt(boss_id, true):
+		return
+	boss_phase.consume_counter_interrupt()
+	_append_log("%s 反制插队：立刻还击！" % str(unit_states[boss_id].get("name", boss_id)))
+
+
+func _end_battle(victory: bool) -> void:
+	if finished:
+		return
+	finished = true
+	battle_result = {"victory": victory, "rounds": at_queue._round_index}
+	if boss_id != &"":
+		battle_result["boss_id"] = boss_id
+	battle_result["light_tier"] = str(_light_modifiers.get("tier", "bright"))
+	var gold := 60 if victory else 10
+	GameState.get_cycle_state().gold += gold
+	_sync_roster_from_battle()
+	session.pending_boss_id = &""
+	session.log_event("战斗%s，获得 %d 金币。" % ["胜利" if victory else "失利", gold])
+	_append_log("战斗%s！返回迷宫走廊。" % ["胜利" if victory else "失利"])
+	EventBus.battle_ended.emit(battle_result)
+	_refresh_ui()
+	navigate.emit(&"dungeon")
+
+
+func _sync_roster_from_battle() -> void:
+	for hero in session.roster:
+		var uid: StringName = hero["id"]
+		if unit_states.has(uid):
+			hero["hp"] = int(unit_states[uid].get("hp", 0))
+			hero["cp"] = int(unit_states[uid].get("cp", 0))
+			hero["stress"] = int(unit_states[uid].get("stress", 0))
+
+
+func _append_log(line: String) -> void:
+	_log_text = line + "\n" + _log_text
+	if _log_text.length() > 1400:
+		_log_text = _log_text.substr(0, 1400)
+
+
+func _on_retreat() -> void:
+	finished = true
+	battle_result = {"victory": false, "retreated": true}
+	if boss_id != &"":
+		battle_result["boss_id"] = boss_id
+	battle_result["light_tier"] = str(_light_modifiers.get("tier", "bright"))
+	_sync_roster_from_battle()
+	session.pending_boss_id = &""
+	session.log_event("从战斗中撤退。")
+	EventBus.battle_ended.emit(battle_result)
+	navigate.emit(&"dungeon")

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CompanionData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/CompanionData.gd" id="1_aq6ig"]
+
+[resource]
+resource_name = "导力师 艾拉"
+script = ExtResource("1_aq6ig")
+id = &"hero_2"
+companion_name = "导力师 艾拉"
+role = &"arts_caster"
+role_label = "导力读条"
+skill_ids = PackedStringArray("astral_nova_cast", "flare_line_arts", "lunar_stress_wave")
+s_craft_id = &"starfall_judgment_scraft"
+cp = 40
+atk = 11
+speed = 13.0
+notes = "导力读条：菱形友伤阵、直线炎线与叠压范围术，吃聚怪与延迟窗口；S 技星陨天罚·S 大范围轰炸叠压。"

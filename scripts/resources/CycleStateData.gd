@@ -1,0 +1,24 @@
+class_name CycleStateData
+extends Resource
+
+# 跨轮回继承区（Meta Progression）
+@export var cycle_number: int = 1
+@export var unlocked_endings: Array[StringName] = []
+@export var permanent_flags: Array[StringName] = []
+@export var building_levels: Dictionary = {
+	"sanitarium": 1,
+	"guild_board": 1,
+	"forge": 1,
+}
+@export var hero_bond_levels: Dictionary = {}
+@export var legacy_tokens: int = 0
+@export var carried_item_ids: Array[StringName] = []
+
+# 当前轮回状态区（Cycle Local）
+@export var current_day: int = 1
+@export var doom_day_limit: int = 30
+@export var gold: int = 200
+@export var reputation: int = 0
+@export var world_flags: Array[StringName] = []
+@export var roster_runtime: Dictionary = {}
+@export var quest_states: Dictionary = {}

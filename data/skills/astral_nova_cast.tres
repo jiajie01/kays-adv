@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_k8qjb"]
+
+[resource]
+resource_name = "星辉导力阵"
+script = ExtResource("1_k8qjb")
+id = &"astral_nova_cast"
+skill_name = "星辉导力阵"
+kind = &"arts"
+role_tag = &"aoe_channeled_arts"
+cp_cost = 20
+cp_gain_on_hit = 5
+delay_at = 15.0
+cast_time_at = 25.0
+damage_ratio = 1.65
+shape = &"diamond"
+push_distance = 1
+friendly_fire = true
+notes = "艾拉战技 1：菱形 AoE 读条技（带友伤），需看红圈规避或先位移聚怪；受击或被拉推 >=2 格打断。"

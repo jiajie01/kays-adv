@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_vh3uf"]
+
+[resource]
+resource_name = "疾风抢拍"
+script = ExtResource("1_vh3uf")
+id = &"swift_reposition"
+skill_name = "疾风抢拍"
+role_tag = &"haste"
+cp_cost = 25
+delay_at = -35.0
+haste_speed_pct = 0.3
+haste_rounds = 2
+damage_ratio = 0.0
+friendly_fire = true
+ally_only = true
+notes = "希尔战技 3：对自身或队友零伤害释放，拉升 35 点 AT 进度并提升 30% 推进速度（持续 2 回合）（Haste 抢拍）。"
