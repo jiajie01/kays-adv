@@ -21,6 +21,7 @@ func _run_tests() -> void:
 	_test_save_sync()
 	_test_art_assets()
 	await _test_live_ui()
+	await _test_lighting_live()
 	print("=== V4-13 Intercity Main Line Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for msg in _failures:
@@ -44,6 +45,11 @@ func _assert_true(cond: bool, label: String) -> void:
 
 func _assert_false(cond: bool, label: String) -> void:
 	_assert_true(not cond, label)
+
+
+func _read_text(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f.get_as_text() if f != null else ""
 
 
 func _test_route_templates() -> void:
@@ -429,5 +435,84 @@ func _test_live_ui() -> void:
 	_assert_true(bounty_row_btn != null and not bounty_row_btn.disabled, "V4-13 city_a bounty button enabled")
 	_assert_true(smuggler_btn != null and smuggler_btn.disabled, "V4-13 city_a blocks the city_b bounty")
 
+	main.queue_free()
+	await process_frame
+
+
+## V4-20: light-tier darkness vignette + torch halo wiring (soft load, linear filter).
+func _test_lighting_live() -> void:
+	var map_src := _read_text("res://scripts/ui/DungeonMap.gd")
+	_assert_true(map_src.contains("res://assets/dungeon/lighting/"),
+		"V4-20 DungeonMap references the lighting asset directory")
+	_assert_true(map_src.contains("_refresh_lighting_overlay"),
+		"V4-20 DungeonMap refreshes lighting overlays by tier")
+
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var session: GameSession = main.get("session")
+	var screens: Dictionary = main.get("screens")
+	var dungeon: Control = screens[&"dungeon"]
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	await process_frame
+
+	var vignette: TextureRect = dungeon.get("_vignette_rect")
+	_assert_true(vignette != null, "V4-20 dungeon screen owns the darkness vignette")
+	if vignette == null:
+		main.queue_free()
+		return
+	_assert_eq(String(vignette.name), "DarknessVignette", "V4-20 vignette node named DarknessVignette")
+	_assert_true(vignette.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR,
+		"V4-20 vignette uses linear texture filtering")
+	_assert_true(vignette.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"V4-20 vignette never blocks dungeon clicks")
+	var d_rect: Rect2 = dungeon.get_global_rect()
+	var v_rect: Rect2 = vignette.get_global_rect()
+	_assert_true(v_rect.size.x >= d_rect.size.x - 2.0 and v_rect.size.y >= d_rect.size.y - 2.0,
+		"V4-20 vignette covers the whole dungeon screen")
+
+	var ls: LightSystem = session.light_system
+	var prev_light := int(ls.light)
+	var prev_supplies := int(ls.supplies)
+	var prev_torch := bool(ls.torch_lit)
+
+	# bright tier: vignette fully transparent.
+	ls.light = 90
+	ls.torch_lit = false
+	dungeon.call("refresh")
+	await process_frame
+	_assert_true(absf(vignette.modulate.a - 0.0) < 0.01, "V4-20 bright tier keeps the vignette invisible")
+
+	# dim tier: mid vignette.
+	ls.light = 50
+	dungeon.call("refresh")
+	await process_frame
+	_assert_true(absf(vignette.modulate.a - 0.32) < 0.01, "V4-20 dim tier dims the screen by 0.32")
+
+	# dark tier + lit torch: strong vignette and the halo glows over the banner.
+	ls.light = 20
+	ls.torch_lit = true
+	dungeon.call("refresh")
+	await process_frame
+	_assert_true(absf(vignette.modulate.a - 0.62) < 0.01, "V4-20 dark tier dims the screen by 0.62")
+	var halo: TextureRect = dungeon.get("_torch_halo_rect")
+	_assert_true(halo != null and halo.visible, "V4-20 torch halo glows in a lit dark corridor")
+	if halo != null:
+		_assert_true(halo.material != null and (halo.material as CanvasItemMaterial).blend_mode == CanvasItemMaterial.BLEND_MODE_ADD,
+			"V4-20 torch halo uses additive blending")
+		_assert_true(halo.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR,
+			"V4-20 torch halo uses linear texture filtering")
+
+	# bright tier hides the halo even when the torch is lit.
+	ls.light = 90
+	dungeon.call("refresh")
+	await process_frame
+	_assert_true(halo == null or not halo.visible, "V4-20 torch halo hides in bright corridors")
+
+	ls.light = prev_light
+	ls.supplies = prev_supplies
+	ls.torch_lit = prev_torch
+	dungeon.call("refresh")
 	main.queue_free()
 	await process_frame

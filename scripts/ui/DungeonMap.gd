@@ -36,6 +36,12 @@ var _light_bar: ProgressBar
 var _risk_label: Label
 var _party_strip: PartySpriteStrip
 var _bg_banner: TextureRect
+
+## V4-20 batch2 art wiring: light-tier darkness vignette + torch halo (soft load, linear filter).
+const LIGHTING_DIR := "res://assets/dungeon/lighting/"
+const VIGNETTE_ALPHA := {"bright": 0.0, "dim": 0.32, "dark": 0.62}
+var _vignette_rect: TextureRect
+var _torch_halo_rect: TextureRect
 var _party_portrait_row: HBoxContainer
 var _side_preview_row: HBoxContainer
 var _side_preview: TextureRect
@@ -127,8 +133,51 @@ func _ready() -> void:
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# V4-09: keep the log strip inside the 720px viewport when every line is filled.
 	_log_label.max_lines_visible = 5
+	_setup_lighting_overlays()
 	reset_march_feedback()
 	refresh()
+
+
+## V4-20: full-screen darkness vignette above the whole dungeon screen; the torch halo
+## overlays the node background banner. Both soft-load (missing files simply stay dark-free).
+func _setup_lighting_overlays() -> void:
+	var vignette_path := LIGHTING_DIR + "darkness_vignette.png"
+	if ResourceLoader.exists(vignette_path):
+		_vignette_rect = TextureRect.new()
+		_vignette_rect.name = "DarknessVignette"
+		_vignette_rect.texture = load(vignette_path) as Texture2D
+		_vignette_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_vignette_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		_vignette_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_vignette_rect.modulate.a = 0.0
+		add_child(_vignette_rect)
+	var halo_path := LIGHTING_DIR + "torch_halo.png"
+	if ResourceLoader.exists(halo_path) and _bg_banner != null:
+		_torch_halo_rect = TextureRect.new()
+		_torch_halo_rect.name = "TorchHalo"
+		_torch_halo_rect.texture = load(halo_path) as Texture2D
+		_torch_halo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_torch_halo_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		_torch_halo_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_torch_halo_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var halo_mat := CanvasItemMaterial.new()
+		halo_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		_torch_halo_rect.material = halo_mat
+		_torch_halo_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_torch_halo_rect.visible = false
+		_bg_banner.add_child(_torch_halo_rect)
+
+
+## Light tier drives the vignette alpha; a lit torch adds the halo glow in dim/dark corridors.
+func _refresh_lighting_overlay(mods: Dictionary) -> void:
+	if _vignette_rect == null:
+		return
+	var tier := str(mods.get("tier", "bright"))
+	_vignette_rect.modulate.a = float(VIGNETTE_ALPHA.get(tier, 0.0))
+	if _torch_halo_rect != null:
+		_torch_halo_rect.visible = bool(session.light_system.torch_lit) and tier != "bright"
 
 
 ## Active town follows the town node underfoot first, then stationed town id.
@@ -203,6 +252,7 @@ func refresh() -> void:
 	_light_bar.value = clampf(float(ls.light) / float(LightSystem.MAX_LIGHT), 0.0, 1.0) * 100.0
 	UiTheme.style_progress(_light_bar,
 		UiTheme.GREEN if str(mods["tier"]) == "bright" else (UiTheme.GOLD if str(mods["tier"]) == "dim" else UiTheme.RED))
+	_refresh_lighting_overlay(mods)
 	_risk_label.text = "光照 %d / %d · 档位 %s · 遇敌倍率 ×%.2f · 火把 %s" % [
 		ls.light, LightSystem.MAX_LIGHT, str(mods["tier"]),
 		float(mods["encounter_rate_mult"]),
