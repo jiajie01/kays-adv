@@ -41,6 +41,15 @@ var _side_preview_row: HBoxContainer
 var _side_preview: TextureRect
 var _side_preview_label: Label
 var _inspected_node_index: int = -1
+## Pure presentation march/parallax feedback (no extra scene nodes).
+const PARALLAX_SCALE_FROM: Vector2 = Vector2(1.06, 1.03)
+const PARALLAX_DURATION: float = 0.32
+const PARALLAX_OFFSET_CYCLE: PackedFloat32Array = [-6.0, -2.0, 2.0, 6.0]
+var _parallax_steps: int = 0
+var _parallax_offset_x: float = 0.0
+var _pause_bubble_count: int = 0
+var _pause_bubble_text: String = ""
+var _parallax_tween: Tween = null
 
 
 func _ready() -> void:
@@ -118,7 +127,22 @@ func _ready() -> void:
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# V4-09: keep the log strip inside the 720px viewport when every line is filled.
 	_log_label.max_lines_visible = 5
+	reset_march_feedback()
 	refresh()
+
+
+## Active town follows the town node underfoot first, then stationed town id.
+func _active_town_id() -> StringName:
+	if session == null:
+		return &""
+	var cur := session.current_node_info()
+	if StringName(str(cur.get("kind", ""))) == &"town":
+		var node_town := StringName(str(cur.get("town_id", "")))
+		if RouteTemplates.is_valid_town(node_town):
+			return node_town
+	if RouteTemplates.is_valid_town(session.current_town_id):
+		return session.current_town_id
+	return &""
 
 
 func refresh() -> void:
@@ -126,7 +150,12 @@ func refresh() -> void:
 		return
 	var ls: LightSystem = session.light_system
 	var mods: Dictionary = ls.get_modifiers()
-	_status_label.text = "迷宫走廊 · %s · 第 %d 天 / 光照 %d (%s) / 补给 %d / 火把 %s / 遇敌×%.2f" % [
+	var active_town := _active_town_id()
+	var is_intercity := str(RouteTemplates.get_template(session.route_id).get("structure", "")) == "intercity"
+	var status_town_suffix := ""
+	if is_intercity and RouteTemplates.is_valid_town(active_town):
+		status_town_suffix = " · 当前城邦 %s" % RouteTemplates.town_label(active_town)
+	_status_label.text = ("迷宫走廊 · %s · 第 %d 天 / 光照 %d (%s) / 补给 %d / 火把 %s / 遇敌×%.2f" % [
 		RouteTemplates.route_label(session.route_id),
 		int(GameState.get_cycle_state().current_day),
 		ls.light,
@@ -134,18 +163,31 @@ func refresh() -> void:
 		ls.supplies,
 		"已点燃" if ls.torch_lit else "未点燃",
 		float(mods["encounter_rate_mult"]),
-	]
+	]) + status_town_suffix
 	if _route_info_label != null:
 		var tpl := RouteTemplates.get_template(session.route_id)
 		var town_suffix := ""
-		if RouteTemplates.is_valid_town(session.current_town_id):
-			town_suffix = " · 当前城邦 %s" % RouteTemplates.town_label(session.current_town_id)
-		_route_info_label.text = "当前路线：%s（推荐委托 %s）%s" % [
-			str(tpl.get("name", session.route_id)),
-			QuestManager.get_quest_title(StringName(str(tpl.get("recommended_quest", "")))),
-			town_suffix,
+		if RouteTemplates.is_valid_town(active_town):
+			var town_phase := "当前城邦"
+			var cur_node := session.current_node_info()
+			if StringName(str(cur_node.get("kind", ""))) == &"town":
+				if bool(cur_node.get("departure", false)) and session.expedition_active:
+					town_phase = "出发城邦"
+				elif bool(cur_node.get("arrival", false)) and not session.expedition_active:
+					town_phase = "抵达城邦"
+			town_suffix = " · %s %s" % [town_phase, RouteTemplates.town_label(active_town)]
+		var rec_quest := StringName(str(tpl.get("recommended_quest", &"")))
+		var quest_note := ("推荐委托 %s" % QuestManager.get_quest_title(rec_quest)) if rec_quest != &"" else "双城委托主线"
+		_route_info_label.text = "当前路线：%s（%s）%s" % [
+			str(tpl.get("name", session.route_id)), quest_note, town_suffix,
 		]
-		_route_info_label.tooltip_text = str(tpl.get("description", ""))
+		var tip := str(tpl.get("description", ""))
+		if RouteTemplates.is_valid_town(active_town):
+			var board_names: Array[String] = []
+			for qid_var in (RouteTemplates.town_info(active_town).get("quest_ids", []) as Array):
+				board_names.append(QuestManager.get_quest_title(StringName(str(qid_var))))
+			tip += "\n本地委托板（%s）：%s" % [RouteTemplates.town_label(active_town), "、".join(board_names)]
+		_route_info_label.tooltip_text = tip
 	_refresh_route_picker()
 	_refresh_item_box()
 	var parts: Array[String] = []
@@ -176,6 +218,9 @@ func refresh() -> void:
 
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 4))
 	_log_label.text = "记录：\n" + "\n".join(tail)
+	if (_parallax_tween == null or not _parallax_tween.is_valid()) and _bg_banner != null:
+		_bg_banner.scale = Vector2.ONE
+		_bg_banner.modulate = Color.WHITE
 
 
 ## V4-08: manual route picker (locked while mid-expedition to prevent node rewind).
@@ -198,6 +243,7 @@ func _on_select_route(route_id: StringName) -> void:
 	if session == null or not session.set_route(route_id):
 		return
 	_inspected_node_index = -1
+	reset_march_feedback()
 	route_changed.emit(route_id)
 	refresh()
 
@@ -294,6 +340,8 @@ func _refresh_bg_banner() -> void:
 		_bg_banner.tooltip_text = "当前场景：%s" % RouteTemplates.node_bg_key(node)
 	else:
 		_bg_banner.tooltip_text = ""
+	if not _pause_bubble_text.is_empty():
+		_bg_banner.tooltip_text = (_bg_banner.tooltip_text + "\n" if not _bg_banner.tooltip_text.is_empty() else "") + _pause_bubble_text
 
 
 ## R-04: static portrait strip (hero_1 + mingyue.png) beside the route info.
@@ -426,10 +474,16 @@ func _refresh_side_preview() -> void:
 	_side_preview.texture = tex
 	_side_preview.tooltip_text = "洞穴支线预览背景：%s" % bg_key
 	var lock_tag := "暂锁" if bool(branch.get("locked", false)) else "开放"
-	_side_preview_label.text = "洞穴支线预览：%s（%s）· %s" % [
-		str(branch.get("label", "洞穴支线")), lock_tag, str(branch.get("unlock_hint", ""))
+	var preview: Dictionary = branch.get("cave_preview", {}) if branch.get("cave_preview") is Dictionary else {}
+	var rec_sup := maxi(0, int(preview.get("recommended_supplies", 0)))
+	_side_preview_label.text = "洞穴支线预览：%s（%s）· %s · 建议补给%d（暂未开放）" % [
+		str(branch.get("label", "洞穴支线")), lock_tag, str(branch.get("unlock_hint", "")), rec_sup,
 	]
-	_side_preview_label.tooltip_text = _side_preview_label.text
+	_side_preview_label.tooltip_text = "%s\n遭遇预览：%s\n解锁条件：%s" % [
+		_side_preview_label.text,
+		str(preview.get("encounter_hint", "洞穴遭遇占位预览")),
+		str(preview.get("unlock_condition", branch.get("unlock_hint", ""))),
+	]
 	_side_preview_row.visible = true
 
 
@@ -439,10 +493,62 @@ func _on_route_card_pressed(index: int) -> void:
 		return
 	_inspected_node_index = index
 	if index != session.current_node + 1:
-		session.log_event("只能从当前节点继续前进（下一节点为第 %d 格）。" % (session.current_node + 2))
+		_trigger_pause_bubble("只能从当前节点继续前进（下一节点为第 %d 格）。" % (session.current_node + 2))
 		refresh()
 		return
 	_on_advance()
+
+
+## ---------- Pure presentation march parallax & pause bubble feedback ----------
+
+
+func reset_march_feedback() -> void:
+	if _parallax_tween != null and _parallax_tween.is_valid():
+		_parallax_tween.kill()
+	_parallax_tween = null
+	_parallax_steps = 0
+	_parallax_offset_x = 0.0
+	_pause_bubble_count = 0
+	_pause_bubble_text = ""
+	if _bg_banner != null:
+		_bg_banner.scale = Vector2.ONE
+		_bg_banner.modulate = Color.WHITE
+		_bg_banner.pivot_offset = Vector2.ZERO
+
+
+func _play_forest_parallax() -> void:
+	if session == null or session.route_id != RouteTemplates.TWIN_CITY_ROUTE_ID:
+		return
+	_parallax_steps += 1
+	_parallax_offset_x = PARALLAX_OFFSET_CYCLE[(_parallax_steps - 1) % PARALLAX_OFFSET_CYCLE.size()]
+	if _bg_banner == null or not _bg_banner.is_inside_tree():
+		return
+	if _parallax_tween != null and _parallax_tween.is_valid():
+		_parallax_tween.kill()
+	_bg_banner.pivot_offset = Vector2(_bg_banner.size.x * 0.5, _bg_banner.size.y * 0.5)
+	_bg_banner.scale = PARALLAX_SCALE_FROM
+	_bg_banner.modulate = Color(1.12, 1.12, 1.02, 1.0)
+	_parallax_tween = _bg_banner.create_tween().set_parallel(true)
+	_parallax_tween.tween_property(_bg_banner, "scale", Vector2.ONE, PARALLAX_DURATION)
+	_parallax_tween.tween_property(_bg_banner, "modulate", Color.WHITE, PARALLAX_DURATION)
+
+
+func _trigger_pause_bubble(reason: String) -> void:
+	_pause_bubble_count += 1
+	_pause_bubble_text = "行军暂停 · " + reason
+	if session != null:
+		session.log_event(_pause_bubble_text)
+
+
+func march_feedback_state() -> Dictionary:
+	return {
+		"parallax_steps": _parallax_steps,
+		"parallax_offset_x": _parallax_offset_x,
+		"pause_bubble_count": _pause_bubble_count,
+		"pause_bubble_text": _pause_bubble_text,
+		"log_label_text": _log_label.text if _log_label != null else "",
+		"banner_scale": _bg_banner.scale if _bg_banner != null else Vector2.ONE,
+	}
 
 
 ## V4-13: brief march flash on the departed card (pure presentation tween).
@@ -466,6 +572,7 @@ func _on_advance() -> void:
 		if card_idx >= 0 and card_idx < _route_box.get_child_count():
 			departed_card = _route_box.get_child(card_idx) as Control
 	session.current_node += 1
+	_play_forest_parallax()
 	if departed_card != null:
 		_play_party_move(departed_card)
 	session.log_event("前进至节点 %d，光照 %d（%s）。" % [
@@ -487,6 +594,8 @@ func _on_advance() -> void:
 		session.log_event("途经「%s」消耗补给 %d（%d → %d）。" % [
 			str(node.get("label", "")), toll, before_supplies, session.get_supplies()
 		])
+		if before_supplies < toll:
+			_trigger_pause_bubble("补给不足（需 %d，余 %d），队伍低速前行。" % [toll, before_supplies])
 
 	match node["kind"]:
 		&"town":
@@ -499,6 +608,7 @@ func _on_advance() -> void:
 			else:
 				session.expedition_active = false
 				session.log_event("抵达%s，进城休整并查看当地委托。" % RouteTemplates.town_label(session.current_town_id))
+				_trigger_pause_bubble("抵达%s，本段行军结束，进城整备。" % RouteTemplates.town_label(session.current_town_id))
 				navigate.emit(&"town")
 		&"crossroad":
 			# V4-13: the cave side branch is data-reserved but locked for now.
@@ -507,6 +617,7 @@ func _on_advance() -> void:
 				session.log_event("岔路空地：「%s」暂未开放（%s）。" % [
 					str(branch.get("label", "支线")), str(branch.get("unlock_hint", ""))
 				])
+				_trigger_pause_bubble("岔路「%s」暂未开放，队伍原地待命。" % str(branch.get("label", "洞穴支线")))
 			else:
 				session.log_event("在岔路空地稍作休整。")
 		&"battle":
@@ -604,6 +715,7 @@ func _on_torch() -> void:
 		session.log_event("点燃火把，光照恢复至 %d。" % session.light_system.light)
 	else:
 		session.log_event("无法点火把（补给不足或光照已满）。")
+		_trigger_pause_bubble("火把未点燃（补给不足或光照已满）。")
 	refresh()
 
 

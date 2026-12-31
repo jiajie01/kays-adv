@@ -12,18 +12,21 @@ var shake_count: int = 0
 var last_fx_event: Dictionary = {}
 # V4-12: typed floating-text palette (colour + base offset per kind) and per-cell stagger slots.
 const FLOAT_KINDS: Dictionary = {
-	&"damage": {"color": Color(1.0, 0.40, 0.36), "size": 17, "offset": Vector2(0.0, -2.0)},
-	&"crit": {"color": Color(1.0, 0.88, 0.35), "size": 16, "offset": Vector2(16.0, -16.0)},
-	&"back": {"color": Color(1.0, 0.62, 0.30), "size": 15, "offset": Vector2(-16.0, -14.0)},
-	&"wall": {"color": Color(1.0, 0.70, 0.26), "size": 16, "offset": Vector2(26.0, -8.0)},
-	&"interrupt": {"color": Color(1.0, 0.86, 0.38), "size": 18, "offset": Vector2(-10.0, -18.0)},
-	&"supply": {"color": Color(0.55, 0.87, 1.0), "size": 14, "offset": Vector2(10.0, 14.0)},
+	&"damage": {"color": Color(1.0, 0.38, 0.36), "size": 18, "offset": Vector2(-4.0, -2.0)},
+	&"crit": {"color": Color(1.0, 0.90, 0.28), "size": 23, "offset": Vector2(22.0, -24.0), "outline": Color(0.45, 0.23, 0.02, 0.96), "outline_size": 6},
+	&"back": {"color": Color(1.0, 0.45, 0.16), "size": 16, "offset": Vector2(-28.0, -12.0)},
+	&"wall": {"color": Color(0.84, 0.72, 0.42), "size": 16, "offset": Vector2(28.0, -6.0)},
+	&"interrupt": {"color": Color(0.90, 0.48, 1.0), "size": 19, "offset": Vector2(-12.0, -20.0), "outline": Color(0.22, 0.05, 0.30, 0.95), "outline_size": 4},
+	&"supply": {"color": Color(0.45, 0.88, 1.0), "size": 15, "offset": Vector2(14.0, 14.0)},
+	&"heal": {"color": Color(0.48, 0.95, 0.60), "size": 16, "offset": Vector2(-6.0, -22.0), "outline": Color(0.03, 0.20, 0.09, 0.95), "outline_size": 4},
 }
 const FLOAT_STAGGER: Array[Vector2] = [
 	Vector2(0, 0), Vector2(22, -12), Vector2(-20, -8), Vector2(12, 16)
 ]
 var last_float_kind: StringName = &""
 var float_kind_counts: Dictionary = {}
+var float_lane_last_offset: Vector2 = Vector2.ZERO
+var last_float_lane: int = 0
 # Hitstop / shake / float-text orchestration state (presentation only)
 var hitstop_batch_running: bool = false
 var hitstop_active: bool = false
@@ -48,6 +51,8 @@ var _duck_tween: Tween
 var _duck_player: AudioStreamPlayer
 var _duck_base_db: float = 0.0
 var _duck_restore_pending: bool = false
+var _duck_seq: int = 0
+var last_duck_delegated: bool = false
 var _edge_flash_panel: Panel
 var _edge_flash_tween: Tween
 
@@ -125,9 +130,26 @@ func duck_bgm(duration: float = 0.35, amount_db: float = 10.0) -> void:
 	duck_count += 1
 	last_duck_amount_db = amount_db
 	is_ducking = true
+	_duck_seq += 1
+	var seq := _duck_seq
 	if not is_inside_tree():
 		return
 	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("duck_bgm"):
+		last_duck_delegated = true
+		if _duck_tween != null and _duck_tween.is_valid():
+			_duck_tween.kill()
+		_duck_tween = null
+		_duck_restore_pending = false
+		am.call("duck_bgm", duration, amount_db)
+		var tree := get_tree()
+		if tree != null:
+			tree.create_timer(maxf(0.05, duration) + 0.06).timeout.connect(func() -> void:
+				if seq == _duck_seq:
+					is_ducking = false
+			)
+		return
+	last_duck_delegated = false
 	if am == null:
 		return
 	var player := am.get("_bgm_player") as AudioStreamPlayer
@@ -155,6 +177,7 @@ func duck_bgm(duration: float = 0.35, amount_db: float = 10.0) -> void:
 
 
 func _stop_bgm_duck() -> void:
+	_duck_seq += 1
 	if _duck_tween != null and _duck_tween.is_valid():
 		_duck_tween.kill()
 	_duck_tween = null
@@ -162,6 +185,10 @@ func _stop_bgm_duck() -> void:
 		_duck_player.volume_db = _duck_base_db
 	_duck_restore_pending = false
 	is_ducking = false
+	if is_inside_tree():
+		var am := get_node_or_null("/root/AudioManager")
+		if am != null and am.has_method("stop_bgm_duck"):
+			am.call("stop_bgm_duck")
 
 
 func get_ducking_state() -> Dictionary:
@@ -265,6 +292,14 @@ func at_safe_bottom_local() -> float:
 	return bottom + 4.0
 
 
+static func lane_offset_for(lane: int) -> Vector2:
+	var l := maxi(0, lane)
+	var slot := l % FLOAT_STAGGER.size()
+	var row := l / FLOAT_STAGGER.size()
+	var fan_x := float((l * 2) % 5 - 2) * 6.0
+	return FLOAT_STAGGER[slot] + Vector2(fan_x, -16.0 * float(row))
+
+
 func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int, kind: StringName = &"damage") -> void:
 	if cell.x < 0 or not is_inside_tree():
 		return
@@ -275,14 +310,15 @@ func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int
 		kind = &"damage"
 	last_float_kind = kind
 	float_kind_counts[kind] = int(float_kind_counts.get(kind, 0)) + 1
+	var kind_style: Dictionary = FLOAT_KINDS[kind]
 	var label := Label.new()
 	label.text = text
 	label.set_meta("float_kind", kind)
 	label.set_meta("float_cell", cell)
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
-	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
-	label.add_theme_constant_override("outline_size", 3)
+	label.add_theme_color_override("font_outline_color", kind_style.get("outline", Color(0.0, 0.0, 0.0, 0.92)))
+	label.add_theme_constant_override("outline_size", int(kind_style.get("outline_size", 4)))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(label)
 	var label_size := label.get_minimum_size()
@@ -296,18 +332,42 @@ func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int
 	for child in get_children():
 		if child is Label and child.has_meta("float_cell") and child.get_meta("float_cell") == cell:
 			lane += 1
-	var kind_style: Dictionary = FLOAT_KINDS[kind]
-	var lane_slot := lane % FLOAT_STAGGER.size()
-	var lane_row := lane / FLOAT_STAGGER.size()
-	var stagger: Vector2 = kind_style["offset"] + FLOAT_STAGGER[lane_slot] + Vector2(0.0, -14.0 * float(lane_row))
+	var stagger: Vector2 = kind_style["offset"] + lane_offset_for(lane)
 	var safe_bottom := at_safe_bottom_local()
 	var start := cell_origin + Vector2(28.0 + stagger.x - label_size.x * 0.5, 4.0 + stagger.y)
 	start.x = clampf(start.x, 4.0, maxf(4.0, size.x - label_size.x - 4.0))
 	start.y = clampf(start.y, safe_bottom, maxf(safe_bottom, size.y - label_size.y - 4.0))
+	var others: Array[Control] = []
+	for child in get_children():
+		if child is Label and child.has_meta("float_kind") and child != label:
+			others.append(child as Control)
+	for pass_i in range(10):
+		var moved := false
+		for other in others:
+			if not is_instance_valid(other):
+				continue
+			var a := Rect2(start - Vector2(2, 1), label_size + Vector2(4, 2))
+			var b := Rect2(other.position, other.size)
+			if a.intersects(b):
+				var dir := (a.get_center() - b.get_center())
+				if dir.length_squared() < 1.0:
+					dir = Vector2(1.0 if (lane + pass_i) % 2 == 0 else -1.0, -0.5)
+				dir = dir.normalized()
+				start += dir * 18.0
+				start.x = clampf(start.x, 4.0, maxf(4.0, size.x - label_size.x - 4.0))
+				start.y = clampf(start.y, safe_bottom, maxf(safe_bottom, size.y - label_size.y - 4.0))
+				moved = true
+		if not moved:
+			break
 	label.position = start
+	label.set_meta("float_lane", lane)
+	label.set_meta("float_lane_offset", stagger)
+	float_lane_last_offset = stagger
+	last_float_lane = lane
 	float_text_spawn_count += 1
 	last_float_text_cell = cell
 	var end_pos := start - Vector2(0.0, minf(30.0, maxf(4.0, start.y - safe_bottom)))
+	end_pos.y = maxf(safe_bottom, end_pos.y)
 	var tween := create_tween()
 	tween.set_parallel(true)
 	tween.tween_property(label, "position", end_pos, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)

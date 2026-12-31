@@ -232,6 +232,12 @@ func get_shadow_ground_point() -> Vector2:
 	return foot_anchor + SHADOW_GROUND_OFFSET
 
 
+func get_shadow_global_position() -> Vector2:
+	if _shadow != null and is_instance_valid(_shadow):
+		return _shadow.get_global_transform() * Vector2.ZERO
+	return get_global_transform() * get_shadow_ground_point()
+
+
 func sync_shadow_to_ground() -> void:
 	_ensure_nodes()
 	foot_anchor = _clamp_point(foot_anchor)

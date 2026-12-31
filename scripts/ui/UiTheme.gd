@@ -24,6 +24,123 @@ const BATTLE_PANEL_ALT := Color(0.112, 0.146, 0.216, 0.90)
 const BATTLE_PANEL_DEEP := Color(0.058, 0.078, 0.122, 0.84)
 const BATTLE_EDGE := Color(0.33, 0.42, 0.57, 0.80)
 const BATTLE_EDGE_SOFT := Color(0.25, 0.32, 0.44, 0.70)
+const BATTLE_CRIMSON_EDGE := Color(0.62, 0.24, 0.30, 0.88)
+const BATTLE_COMMAND_EDGE := Color(0.34, 0.78, 0.92, 0.90)
+
+# Scene mood palettes: warm amber stronghold / cold cyan abyss / crimson-cyan tactics.
+const TONE_NEUTRAL := &"neutral"
+const TONE_TOWN := &"town"
+const TONE_DUNGEON := &"dungeon"
+const TONE_BATTLE := &"battle"
+
+const TOWN_HEADER_BG := Color(0.20, 0.135, 0.068, 0.98)
+const TOWN_SECTION_BG := Color(0.128, 0.092, 0.066, 0.96)
+const TOWN_BUTTON_BG := Color(0.17, 0.122, 0.078, 0.96)
+const TOWN_EDGE := Color(0.80, 0.58, 0.25, 0.95)
+
+const DUNGEON_HEADER_BG := Color(0.042, 0.16, 0.24, 0.98)
+const DUNGEON_SECTION_BG := Color(0.044, 0.122, 0.188, 0.96)
+const DUNGEON_BUTTON_BG := Color(0.052, 0.145, 0.212, 0.96)
+const DUNGEON_EDGE := Color(0.26, 0.70, 0.86, 0.95)
+
+
+static func scene_tone_for(node: Node) -> StringName:
+	var cur := node
+	var hops := 0
+	while cur != null and hops < 16:
+		var scr := cur.get_script() as Script
+		if scr != null:
+			match scr.resource_path.get_file().to_lower():
+				"townhub.gd":
+					return TONE_TOWN
+				"dungeonmap.gd":
+					return TONE_DUNGEON
+				"battlescene.gd":
+					return TONE_BATTLE
+				"campview.gd":
+					return &"camp"
+		cur = cur.get_parent()
+		hops += 1
+	return TONE_NEUTRAL
+
+
+static func scene_tone_palette(tone: StringName) -> Dictionary:
+	if tone == TONE_TOWN:
+		return {
+			"tone": TONE_TOWN,
+			"accent": GOLD,
+			"header_bg": TOWN_HEADER_BG,
+			"section_bg": TOWN_SECTION_BG,
+			"section_edge": TOWN_EDGE.darkened(0.35),
+			"button_bg": TOWN_BUTTON_BG,
+			"button_edge": TOWN_EDGE,
+			"backdrop_border": TOWN_EDGE.darkened(0.35),
+		}
+	if tone == TONE_DUNGEON:
+		return {
+			"tone": TONE_DUNGEON,
+			"accent": CYAN,
+			"header_bg": DUNGEON_HEADER_BG,
+			"section_bg": DUNGEON_SECTION_BG,
+			"section_edge": DUNGEON_EDGE.darkened(0.3),
+			"button_bg": DUNGEON_BUTTON_BG,
+			"button_edge": DUNGEON_EDGE,
+			"backdrop_border": DUNGEON_EDGE.darkened(0.4),
+		}
+	return {"tone": TONE_NEUTRAL, "accent": BORDER_LIGHT}
+
+
+static func _apply_backdrop_tone(node: Node, tone: StringName) -> void:
+	if tone != TONE_TOWN and tone != TONE_DUNGEON:
+		return
+	var wanted := "townhub.gd" if tone == TONE_TOWN else "dungeonmap.gd"
+	var cur := node
+	var hops := 0
+	while cur != null and hops < 16:
+		var scr := cur.get_script() as Script
+		if scr != null and scr.resource_path.get_file().to_lower() == wanted:
+			if cur.get_child_count() > 0 and cur.get_child(0) is PanelContainer:
+				var backdrop := cur.get_child(0) as PanelContainer
+				var sb := backdrop.get_theme_stylebox("panel") as StyleBoxFlat
+				if sb != null and sb.bg_color == BG:
+					var dup := sb.duplicate() as StyleBoxFlat
+					dup.border_color = scene_tone_palette(tone)["backdrop_border"]
+					backdrop.add_theme_stylebox_override("panel", dup)
+			return
+		cur = cur.get_parent()
+		hops += 1
+
+
+static func apply_scene_button_tone(button: Button, kind: String = "normal") -> void:
+	if button == null:
+		return
+	var tone := scene_tone_for(button)
+	button.set_meta("scene_tone", tone)
+	if tone != TONE_TOWN and tone != TONE_DUNGEON:
+		return
+	var pal := scene_tone_palette(tone)
+	_apply_backdrop_tone(button, tone)
+	for st in ["normal", "hover", "pressed"]:
+		var sb := button.get_theme_stylebox(st) as StyleBoxFlat
+		if sb == null:
+			continue
+		var dup := sb.duplicate() as StyleBoxFlat
+		if kind == "normal":
+			dup.bg_color = (pal["button_bg"] as Color).lightened(0.06 if st == "hover" else 0.0)
+			dup.border_color = (pal["button_edge"] as Color) if st != "hover" else (pal["button_edge"] as Color).lightened(0.2)
+		else:
+			dup.bg_color = sb.bg_color.lerp(pal["button_bg"], 0.28 if st == "normal" else 0.16)
+		button.add_theme_stylebox_override(st, dup)
+
+
+static func style_battle_backdrop(backdrop: PanelContainer) -> void:
+	if backdrop == null:
+		return
+	var sb := backdrop.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null and sb.bg_color == BG:
+		var dup := sb.duplicate() as StyleBoxFlat
+		dup.border_color = BATTLE_CRIMSON_EDGE
+		backdrop.add_theme_stylebox_override("panel", dup)
 
 
 static func make_style(
@@ -82,6 +199,13 @@ static func style_button(button: Button, kind: String = "normal", font_size: int
 	button.add_theme_color_override("font_pressed_color", GOLD)
 	button.add_theme_color_override("font_disabled_color", MUTED.darkened(0.2))
 	button.add_theme_font_size_override("font_size", font_size)
+	if not button.has_meta("ui_scene_tone_hook"):
+		button.set_meta("ui_scene_tone_hook", true)
+		button.tree_entered.connect(func() -> void:
+			apply_scene_button_tone(button, kind)
+		)
+	if button.is_inside_tree():
+		apply_scene_button_tone(button, kind)
 
 
 static func style_label(label: Label, size: int = 15, color: Color = TEXT) -> void:
@@ -96,10 +220,18 @@ static func style_progress(bar: ProgressBar, fill: Color) -> void:
 
 
 static func make_header(parent: Control, title: String, accent: Color = GOLD, font_size: int = 19) -> PanelContainer:
+	var tone := scene_tone_for(parent)
+	var bg := Color(0.11, 0.15, 0.24, 0.98)
+	var edge := accent
+	if tone == TONE_TOWN:
+		bg = TOWN_HEADER_BG
+		edge = GOLD
+	elif tone == TONE_DUNGEON:
+		bg = DUNGEON_HEADER_BG
+		edge = CYAN
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", make_style(
-		Color(0.11, 0.15, 0.24, 0.98), accent, 2, 10, 9
-	))
+	panel.set_meta("scene_tone", tone)
+	panel.add_theme_stylebox_override("panel", make_style(bg, edge, 2, 10, 9))
 	var label := Label.new()
 	label.text = title
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -107,14 +239,21 @@ static func make_header(parent: Control, title: String, accent: Color = GOLD, fo
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(label)
 	parent.add_child(panel)
+	_apply_backdrop_tone(panel, tone)
 	return panel
 
 
 static func make_section(parent: Control, title: String, accent: Color = CYAN) -> VBoxContainer:
+	var tone := scene_tone_for(parent)
 	var panel := PanelContainer.new()
+	panel.set_meta("scene_tone", tone)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", panel_box(false, BORDER))
+	if tone == TONE_TOWN or tone == TONE_DUNGEON:
+		var pal := scene_tone_palette(tone)
+		panel.add_theme_stylebox_override("panel", make_style(pal["section_bg"], pal["section_edge"], 1, 10, 8))
+	else:
+		panel.add_theme_stylebox_override("panel", panel_box(false, BORDER))
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
 	panel.add_child(box)

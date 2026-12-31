@@ -22,6 +22,13 @@ const EXIT_NODE_INDEX: int = 6
 const TWIN_CITY_ROUTE_ID: StringName = &"twin_city_road"
 const DEFAULT_TOWN_ID: StringName = &"city_a"
 const MAX_NODE_SUPPLIES: int = 3
+## Mirrors the QuestData ids built in GameSession._init_quest_templates (kept
+## local so pure template validation never instantiates UI session state).
+const KNOWN_QUEST_IDS: PackedStringArray = [
+	&"bounty_goblin_chief", &"crisis_village_siege", &"survey_ruins", &"bond_campfire",
+	&"followup_ruin_echo", &"crisis_ruin_breach", &"bounty_smuggler_ring", &"crisis_smuggler_uprising",
+	&"main_abyss_gate", &"main_warden_showdown",
+]
 const TOWNS: Dictionary = {
 	&"city_a": {
 		"id": &"city_a",
@@ -106,7 +113,13 @@ const TEMPLATES: Dictionary = {
 			{"id": &"crossroad_clearing", "kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
 				"supplies": 1,
 				"side_branch": {"id": &"cave_detour", "label": "洞穴支线", "bg": "bg_cave",
-					"preview_bg": "bg_cave", "locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）"},
+					"preview_bg": "bg_cave", "locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）",
+					"cave_preview": {
+						"encounter_ids": [&"goblin_patrol", &"crag_skirmishers"],
+						"encounter_hint": "穴居哥布林巡逻与崖径斥候游袭（占位预览）",
+						"recommended_supplies": 4,
+						"unlock_condition": "洞穴支线后续版本开放，当前保持暂锁",
+					}},
 				"omen": "岔路深处有洞穴入口（支线暂锁）"},
 			{"id": &"forest_ambush_2", "kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
 				"supplies": 1, "encounter_id": &"crag_skirmishers",
@@ -172,11 +185,14 @@ static func node_bg_key(node: Dictionary) -> String:
 
 
 ## Pure validation used by headless gate tests; returns &"" on success.
-static func validate(route_id: StringName) -> StringName:
-	if not is_valid_route(route_id):
-		return &"unknown_route"
+## template_override lets tests validate tampered deep copies without mutating TEMPLATES.
+static func validate(route_id: StringName, template_override: Dictionary = {}) -> StringName:
 	var tpl := get_template(route_id)
-	if str(tpl.get("id", "")) != String(route_id):
+	if not template_override.is_empty():
+		tpl = template_override.duplicate(true)
+	elif not is_valid_route(route_id):
+		return &"unknown_route"
+	if tpl.is_empty() or str(tpl.get("id", "")) != String(route_id):
 		return &"route_id_mismatch"
 	if str(tpl.get("name", "")).is_empty() or str(tpl.get("description", "")).is_empty():
 		return &"missing_route_text"
@@ -203,16 +219,24 @@ static func validate(route_id: StringName) -> StringName:
 ## V4-13: intercity line validation — town endpoints, per-node bg/supplies and
 ## encounter ids are checked; the reserved side_branch stays data-only.
 static func _validate_intercity(tpl: Dictionary) -> StringName:
+	var town_reason := validate_towns(TOWNS)
+	if town_reason != &"":
+		return town_reason
 	var nodes: Array = tpl.get("nodes", [])
 	if nodes.size() < 3:
 		return &"invalid_intercity_node_count"
+	var seen_ids: Dictionary = {}
 	for node in nodes:
 		if not (node is Dictionary):
 			return &"invalid_node_entry"
 		var d := node as Dictionary
 		var kind := StringName(str(d.get("kind", "")))
-		if str(d.get("id", "")).is_empty():
+		var nid := str(d.get("id", ""))
+		if nid.is_empty():
 			return &"invalid_node_id"
+		if seen_ids.has(nid):
+			return &"duplicate_node_id"
+		seen_ids[nid] = true
 		if not NODE_KINDS.has(kind) or str(d.get("label", "")).is_empty():
 			return &"invalid_node_kind_or_label"
 		if str(d.get("bg", "")).is_empty():
@@ -223,14 +247,83 @@ static func _validate_intercity(tpl: Dictionary) -> StringName:
 			var eid := StringName(str(d["encounter_id"]))
 			if eid == &"" or not EncounterTable.list_ids().has(eid):
 				return &"invalid_node_encounter"
-		if d.has("side_branch") and not (d["side_branch"] is Dictionary):
+		if kind == &"crossroad" and not d.has("side_branch"):
 			return &"invalid_side_branch"
+		if d.has("side_branch"):
+			var branch_reason := _validate_side_branch(d["side_branch"])
+			if branch_reason != &"":
+				return branch_reason
 	var first := nodes[0] as Dictionary
 	var last := nodes[nodes.size() - 1] as Dictionary
 	if StringName(str(first.get("kind", ""))) != &"town" or not is_valid_town(StringName(str(first.get("town_id", "")))):
 		return &"intercity_missing_departure_town"
 	if StringName(str(last.get("kind", ""))) != &"town" or not is_valid_town(StringName(str(last.get("town_id", "")))):
 		return &"intercity_missing_arrival_town"
+	for node in nodes:
+		var d2 := node as Dictionary
+		if StringName(str(d2.get("kind", ""))) == &"town" and not is_valid_town(StringName(str(d2.get("town_id", "")))):
+			return &"invalid_node_town"
+	return &""
+
+
+static func _validate_side_branch(raw: Variant) -> StringName:
+	if not (raw is Dictionary):
+		return &"invalid_side_branch"
+	var branch := raw as Dictionary
+	if str(branch.get("id", "")).is_empty() or str(branch.get("label", "")).is_empty():
+		return &"invalid_side_branch"
+	if not (branch.get("locked") is bool):
+		return &"invalid_side_branch"
+	if str(branch.get("unlock_hint", "")).is_empty():
+		return &"invalid_side_branch"
+	if branch.has("cave_preview"):
+		if not (branch["cave_preview"] is Dictionary):
+			return &"invalid_cave_preview"
+		var preview := branch["cave_preview"] as Dictionary
+		if preview.has("recommended_supplies"):
+			var rec_sup = preview["recommended_supplies"]
+			if not (rec_sup is int or rec_sup is float) or int(rec_sup) < 0:
+				return &"invalid_cave_preview"
+		if preview.has("encounter_ids"):
+			if not (preview["encounter_ids"] is Array):
+				return &"invalid_cave_preview"
+			for eid_var in preview["encounter_ids"]:
+				if not EncounterTable.list_ids().has(StringName(str(eid_var))):
+					return &"invalid_cave_preview"
+	return &""
+
+
+## Validates town registry metadata and quest board ownership (non-empty, unique
+## per town, disjoint across towns, and resolvable against known QuestData ids).
+static func validate_towns(towns: Dictionary) -> StringName:
+	if towns.is_empty():
+		return &"empty_town_registry"
+	var used_quests: Dictionary = {}
+	for key in towns.keys():
+		var town_id := StringName(str(key))
+		if not (towns[key] is Dictionary):
+			return &"invalid_town_entry"
+		var info := towns[key] as Dictionary
+		if str(info.get("id", "")) != String(town_id):
+			return &"town_id_mismatch"
+		if str(info.get("name", "")).is_empty() or str(info.get("description", "")).is_empty():
+			return &"missing_town_text"
+		if str(info.get("bg", "")).is_empty():
+			return &"invalid_town_bg"
+		var qids_var = info.get("quest_ids", null)
+		if not (qids_var is Array) or (qids_var as Array).is_empty():
+			return &"invalid_town_quests"
+		var local_seen: Dictionary = {}
+		for q_var in (qids_var as Array):
+			var qid := StringName(str(q_var))
+			if qid == &"" or not KNOWN_QUEST_IDS.has(str(qid)):
+				return &"unknown_town_quest"
+			if local_seen.has(qid):
+				return &"duplicate_town_quest"
+			if used_quests.has(qid):
+				return &"town_quest_overlap"
+			local_seen[qid] = true
+			used_quests[qid] = town_id
 	return &""
 
 
@@ -250,6 +343,25 @@ static func town_info(town_id: StringName) -> Dictionary:
 static func town_label(town_id: StringName) -> String:
 	var info := town_info(town_id)
 	return str(info.get("name", str(town_id)))
+
+
+## Read-only cave side-branch preview payload (always deep-copied, stays locked
+## by template data; callers mutating the result never touch TEMPLATES).
+static func side_branch_info(route_id: StringName, node_index: int = 2) -> Dictionary:
+	var tpl := get_template(route_id)
+	if tpl.is_empty():
+		return {}
+	var nodes: Array = tpl.get("nodes", [])
+	if node_index < 0 or node_index >= nodes.size() or not (nodes[node_index] is Dictionary):
+		return {}
+	var node := nodes[node_index] as Dictionary
+	if StringName(str(node.get("kind", ""))) != &"crossroad" or not (node.get("side_branch") is Dictionary):
+		return {}
+	var branch := (node["side_branch"] as Dictionary).duplicate(true)
+	branch["route_id"] = route_id
+	branch["node_index"] = node_index
+	branch["node_id"] = str(node.get("id", ""))
+	return branch
 
 
 ## R-01: per-node supply toll (0 for town endpoints; forest/crossroad nodes cost

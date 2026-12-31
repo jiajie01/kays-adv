@@ -359,12 +359,13 @@ func _build_ui() -> void:
 	# Keep the opaque themed backdrop at child index 0 (behind FxLayer from .tscn).
 	if root.get_parent() != null and root.get_parent().get_parent() is Control:
 		move_child(root.get_parent().get_parent(), 0)
+		UiTheme.style_battle_backdrop(root.get_parent().get_parent() as PanelContainer)
 
 	# V4-12: layout = slim top HUD (banner + actor status) / thin AT timeline /
 	# enlarged centre grid / compact bottom skill bar + roster. The battle log is
 	# collapsed behind a toggle so no debug text wall competes with the board.
 	var top_panel := PanelContainer.new()
-	top_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.GOLD.darkened(0.35), false, 1))
+	top_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.BATTLE_CRIMSON_EDGE, false, 1))
 	root.add_child(top_panel)
 	var top_row := HBoxContainer.new()
 	top_row.add_theme_constant_override("separation", 12)
@@ -417,7 +418,7 @@ func _build_ui() -> void:
 			_cell_views[cell] = view
 
 	var command_panel := PanelContainer.new()
-	command_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.BATTLE_EDGE, true, 1))
+	command_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.BATTLE_COMMAND_EDGE, true, 1))
 	var command_box := VBoxContainer.new()
 	command_box.add_theme_constant_override("separation", 4)
 	command_panel.add_child(command_box)

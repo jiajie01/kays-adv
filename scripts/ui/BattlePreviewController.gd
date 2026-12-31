@@ -94,9 +94,12 @@ func refresh_at_bar() -> void:
 	var order: Array[Dictionary] = queue.preview_order(8)
 	hover_at_tags = compute_hover_at_tags(order)
 	var names: Dictionary = {}
+	var casting_uids: Array[StringName] = []
 	for uid in _unit_states():
 		names[uid] = str(_unit_states()[uid].get("name", uid))
-	bar.setup(order, names, hover_at_tags, int(queue.get("_round_index")), _active_actor())
+		if bool(queue.get_entry_snapshot(StringName(str(uid))).get("is_casting", false)):
+			casting_uids.append(StringName(str(uid)))
+	bar.setup(order, names, hover_at_tags, int(queue.get("_round_index")), _active_actor(), casting_uids)
 
 
 func current_preview_skill_index() -> int:

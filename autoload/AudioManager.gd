@@ -17,6 +17,9 @@ const DEFAULT_SFX_VOLUME: float = 0.8
 const DEFAULT_BGM_VOLUME: float = 0.45
 const HEAVY_DAMAGE_THRESHOLD: int = 16
 const MAX_SFX_PLAYERS: int = 6
+const BGM_FADE_IN_SEC: float = 0.25
+const BGM_FADE_DROP_DB: float = 24.0
+const BGM_DUCK_DEFAULT_COOLDOWN: float = 0.25
 
 const SFX_IDS: Array[StringName] = [
 	&"ui_click",
@@ -77,6 +80,13 @@ var _sfx_cursor: int = 0
 var _streams: Dictionary = {}
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _bgm_player: AudioStreamPlayer = null
+var _bgm_fade_tween: Tween = null
+var _bgm_duck_tween: Tween = null
+var _bgm_duck_count: int = 0
+var _bgm_duck_throttled: int = 0
+var _bgm_duck_until_msec: int = 0
+var _bgm_duck_ready_msec: int = 0
+var last_bgm_duck_amount_db: float = 0.0
 
 
 func _ready() -> void:
@@ -193,6 +203,9 @@ func has_bgm_player() -> bool:
 func set_muted(value: bool) -> void:
 	_muted = value
 	if _muted:
+		_kill_bgm_tweens()
+		_bgm_duck_until_msec = 0
+		_bgm_duck_ready_msec = 0
 		_stop_all_players()
 	else:
 		_apply_volumes()
@@ -214,6 +227,7 @@ func set_sfx_volume(value: float) -> void:
 
 func set_bgm_volume(value: float) -> void:
 	_bgm_volume = clampf(value, 0.0, 1.0)
+	_cancel_duck_tween()
 	_apply_volumes()
 	_save_settings()
 
@@ -258,9 +272,96 @@ func reset_runtime_state() -> void:
 	_triggered.clear()
 	_actual_plays = 0
 	_bgm_actual_plays = 0
+	_kill_bgm_tweens()
+	_bgm_duck_until_msec = 0
+	_bgm_duck_ready_msec = 0
+	_bgm_duck_count = 0
+	_bgm_duck_throttled = 0
+	last_bgm_duck_amount_db = 0.0
+	if _bgm_player != null and is_instance_valid(_bgm_player) and not _muted:
+		_bgm_player.volume_db = _bgm_target_db()
+
+
+## BGM ducking with cooldown throttle: always presses down from the target volume
+## derived from _bgm_volume (never from an already-lowered player volume), so
+## rapid crits / interrupts cannot stack restore tweens or cause downward drift.
+func duck_bgm(duration: float = 0.35, amount_db: float = 10.0, cooldown: float = 0.25) -> bool:
+	var now := Time.get_ticks_msec()
+	if now < _bgm_duck_ready_msec:
+		_bgm_duck_throttled += 1
+		return false
+	var dur := clampf(duration, 0.05, 2.0)
+	var amt := clampf(absf(amount_db), 0.0, 30.0)
+	_bgm_duck_ready_msec = now + maxi(0, int(round(maxf(0.0, cooldown) * 1000.0)))
+	_bgm_duck_until_msec = now + int(round(dur * 1000.0))
+	_bgm_duck_count += 1
+	last_bgm_duck_amount_db = amt
+	if _muted or is_headless():
+		return true
+	if _bgm_player == null or not is_instance_valid(_bgm_player):
+		return true
+	_cancel_duck_tween()
+	if _bgm_fade_tween != null and _bgm_fade_tween.is_valid():
+		_bgm_fade_tween.kill()
+	_bgm_fade_tween = null
+	var base_db := _bgm_target_db()
+	_bgm_player.volume_db = maxf(-80.0, base_db - amt)
+	var hold := minf(0.05, dur * 0.25)
+	_bgm_duck_tween = create_tween()
+	_bgm_duck_tween.tween_interval(hold)
+	_bgm_duck_tween.tween_property(_bgm_player, "volume_db", base_db, maxf(0.05, dur - hold)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	return true
+
+
+func stop_bgm_duck() -> void:
+	_cancel_duck_tween()
+	_bgm_duck_until_msec = 0
+	_bgm_duck_ready_msec = 0
+	if _bgm_player != null and is_instance_valid(_bgm_player) and not _muted:
+		_bgm_player.volume_db = _bgm_target_db()
+
+
+func is_bgm_ducking() -> bool:
+	return not _muted and Time.get_ticks_msec() < _bgm_duck_until_msec
+
+
+func bgm_target_db() -> float:
+	return _bgm_target_db()
+
+
+func bgm_duck_count() -> int:
+	return _bgm_duck_count
+
+
+func bgm_duck_throttled_count() -> int:
+	return _bgm_duck_throttled
+
+
+func _bgm_target_db() -> float:
+	return _volume_to_db(_bgm_volume)
+
+
+func _cancel_duck_tween() -> void:
+	if _bgm_duck_tween != null and _bgm_duck_tween.is_valid():
+		_bgm_duck_tween.kill()
+	_bgm_duck_tween = null
+	if _bgm_duck_count > 0:
+		_bgm_duck_until_msec = 0
+
+
+func _kill_bgm_tweens() -> void:
+	_cancel_duck_tween()
+	if _bgm_fade_tween != null and _bgm_fade_tween.is_valid():
+		_bgm_fade_tween.kill()
+	_bgm_fade_tween = null
 
 
 func _play_bgm_internal(id: StringName) -> void:
+	if is_headless():
+		return
+	_kill_bgm_tweens()
+	_bgm_duck_until_msec = 0
+	_bgm_duck_ready_msec = 0
 	if _bgm_player == null:
 		_bgm_player = AudioStreamPlayer.new()
 		_bgm_player.name = "BgmPlayer"
@@ -268,11 +369,16 @@ func _play_bgm_internal(id: StringName) -> void:
 	var stream := _load_stream(id, true)
 	if stream == null:
 		return
+	var target_db := _bgm_target_db()
+	var start_db := maxf(-80.0, target_db - BGM_FADE_DROP_DB) if not _muted else target_db
 	_bgm_player.stop()
 	_bgm_player.stream = stream
-	_bgm_player.volume_db = _volume_to_db(_bgm_volume)
+	_bgm_player.volume_db = start_db
 	_bgm_player.play()
 	_bgm_actual_plays += 1
+	if is_inside_tree() and not _muted and BGM_FADE_IN_SEC > 0.0:
+		_bgm_fade_tween = create_tween()
+		_bgm_fade_tween.tween_property(_bgm_player, "volume_db", target_db, BGM_FADE_IN_SEC).set_trans(Tween.TRANS_LINEAR)
 
 
 func _acquire_sfx_player() -> AudioStreamPlayer:
@@ -321,7 +427,7 @@ func _apply_volumes() -> void:
 	for p in _sfx_players:
 		p.volume_db = _volume_to_db(_sfx_volume)
 	if _bgm_player != null:
-		_bgm_player.volume_db = _volume_to_db(_bgm_volume)
+		_bgm_player.volume_db = _bgm_target_db()
 
 
 func _stop_all_players() -> void:

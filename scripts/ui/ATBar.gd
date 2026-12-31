@@ -18,6 +18,8 @@ const TAG_COLORS := {
 	"DELAY_CAPPED": Color(0.72, 0.68, 0.62),
 	"HASTE": Color(0.45, 1.0, 0.68),
 }
+const CAST_ACCENT := Color(0.84, 0.60, 1.0)
+const UPCOMING_ACCENT := Color(0.58, 0.94, 1.0)
 
 var summary_label: Label
 var highlight_label: Label
@@ -27,6 +29,7 @@ var _slot_panels: Array[PanelContainer] = []
 var _slot_labels: Array[Label] = []
 var _last_tags: Dictionary = {}
 var _active_uid: StringName = &""
+var _casting_uids: Array[StringName] = []
 
 
 func _init() -> void:
@@ -63,10 +66,12 @@ func setup(
 	unit_names: Dictionary,
 	tags: Dictionary = {},
 	round_index: int = 1,
-	active_uid: StringName = &""
+	active_uid: StringName = &"",
+	casting_uids: Array[StringName] = []
 ) -> void:
 	_last_tags = tags
 	_active_uid = active_uid
+	_casting_uids = casting_uids.duplicate()
 	var names: Array[String] = []
 	for item in order:
 		var uid: StringName = StringName(str(item["unit_id"]))
@@ -79,6 +84,8 @@ func setup(
 	_slot_panels.clear()
 	_slot_labels.clear()
 
+	var marked_active := false
+	var marked_upcoming := false
 	for i in range(order.size()):
 		if i > 0:
 			var arrow := Label.new()
@@ -88,26 +95,54 @@ func setup(
 			arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_slots_box.add_child(arrow)
 
-		var uid: StringName = StringName(str(order[i]["unit_id"]))
+		var item: Dictionary = order[i]
+		var uid: StringName = StringName(str(item["unit_id"]))
+		var tag_str := str(item.get("tag", ""))
 		var slot_tags: Array[String] = _tags_for(uid)
-		var is_active := uid == active_uid
+		var is_active := uid == active_uid and not marked_active
+		if is_active:
+			marked_active = true
+		var is_casting := tag_str == "CAST" or bool(item.get("is_casting", false))
+		var is_upcoming := not is_active and not marked_upcoming
+		if is_upcoming:
+			marked_upcoming = true
+		var is_delayed_or_interrupted := slot_tags.has("DELAY") or slot_tags.has("DELAY_CAPPED") or slot_tags.has("INTERRUPT")
 		var panel := PanelContainer.new()
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.set_meta("unit_id", uid)
 		panel.set_meta("active", is_active)
 		panel.set_meta("at_tags", slot_tags)
-		panel.set_meta("delayed_or_interrupted", slot_tags.has("DELAY") or slot_tags.has("DELAY_CAPPED") or slot_tags.has("INTERRUPT"))
+		panel.set_meta("delayed_or_interrupted", is_delayed_or_interrupted)
+		panel.set_meta("casting", is_casting)
+		panel.set_meta("caster_unit", is_casting or casting_uids.has(uid))
+		panel.set_meta("upcoming", is_upcoming)
+		var border_col := UiTheme.BATTLE_EDGE
+		if is_active:
+			border_col = UiTheme.GOLD
+		elif not slot_tags.is_empty():
+			border_col = _border_color(slot_tags)
+		elif is_casting:
+			border_col = CAST_ACCENT
+		elif is_upcoming or is_delayed_or_interrupted:
+			border_col = UPCOMING_ACCENT if is_upcoming else _border_color(slot_tags)
 		panel.add_theme_stylebox_override("panel", UiTheme.battle_slot_box(
-			UiTheme.GOLD if (is_active and slot_tags.is_empty()) else _border_color(slot_tags),
-			is_active or not slot_tags.is_empty()
+			border_col, is_active or is_casting or is_upcoming or not slot_tags.is_empty()
 		))
 
 		var label := Label.new()
 		label.set_meta("unit_id", uid)
-		label.text = ("▶ " if is_active else "") + str(unit_names.get(uid, uid)) + _cast_mark(str(order[i].get("tag", ""))) + _suffix(slot_tags)
+		label.text = ("▶ " if is_active else "") + str(unit_names.get(uid, uid)) + _cast_mark(tag_str) + _suffix(slot_tags)
 		label.add_theme_font_size_override("font_size", 11)
-		label.add_theme_color_override("font_color",
-			UiTheme.GOLD if (is_active and slot_tags.is_empty()) else _text_color(slot_tags))
+		var label_col := UiTheme.TEXT
+		if is_active:
+			label_col = UiTheme.GOLD
+		elif not slot_tags.is_empty():
+			label_col = _text_color(slot_tags)
+		elif is_casting:
+			label_col = CAST_ACCENT
+		elif is_upcoming:
+			label_col = UPCOMING_ACCENT
+		label.add_theme_color_override("font_color", label_col)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.add_child(label)
 		_slots_box.add_child(panel)
@@ -136,6 +171,30 @@ func get_slot_texts() -> Array[String]:
 	var out: Array[String] = []
 	for label in _slot_labels:
 		out.append(label.text)
+	return out
+
+
+func get_casting_slots() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for i in range(_slot_panels.size()):
+		if bool(_slot_panels[i].get_meta("casting", false)):
+			out.append({"unit_id": _slot_panels[i].get_meta("unit_id", &""), "text": _slot_labels[i].text, "index": i})
+	return out
+
+
+func get_slot_states() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for i in range(_slot_panels.size()):
+		var p := _slot_panels[i]
+		out.append({
+			"unit_id": p.get_meta("unit_id", &""),
+			"active": bool(p.get_meta("active", false)),
+			"casting": bool(p.get_meta("casting", false)),
+			"caster_unit": bool(p.get_meta("caster_unit", false)),
+			"upcoming": bool(p.get_meta("upcoming", false)),
+			"delayed_or_interrupted": bool(p.get_meta("delayed_or_interrupted", false)),
+			"text": _slot_labels[i].text,
+		})
 	return out
 
 

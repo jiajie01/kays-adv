@@ -111,12 +111,43 @@ func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_
 	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != eff_job or pixel_stage.archetype != eff_arch or pixel_stage.apology_mode != eff_apology or _bound_apology != eff_apology
 	pixel_stage.set_unit(unit_id, is_player, p_job_id, p_archetype, eff_apology)
 	pixel_stage.set_flip(facing.x < 0 if facing != Vector2i.ZERO else not is_player)
+	pixel_stage.set_foot_anchor(CELL_FOOT_ANCHOR)
 	pixel_stage.sync_shadow_to_ground()
 	if changed and pixel_stage.anim_state != &"idle":
 		pixel_stage.play_state(&"idle", true)
 	_bound_unit_id = unit_id
 	_bound_archetype = eff_arch
 	_bound_apology = eff_apology
+
+
+func foot_anchor_offset() -> Vector2:
+	if pixel_stage == null:
+		return CELL_FOOT_ANCHOR
+	return pixel_stage.position + pixel_stage.get_foot_anchor()
+
+
+func anchor_shadow_report() -> Dictionary:
+	if pixel_stage == null:
+		return {"has_sprite": false}
+	var foot_local := foot_anchor_offset()
+	var foot_global := pixel_stage.get_foot_global_position()
+	var shadow_global := pixel_stage.get_shadow_global_position()
+	var spr := pixel_stage.get_sprite_node()
+	var center_to_foot := Vector2((PixelUnitSprite.FOOT_X - PixelUnitSprite.FRAME_W * 0.5) * pixel_stage.pixel_scale, (PixelUnitSprite.FEET_Y - PixelUnitSprite.FRAME_H * 0.5) * pixel_stage.pixel_scale)
+	var spr_foot_local := (spr.position + center_to_foot) if spr != null else Vector2.ZERO
+	return {
+		"has_sprite": pixel_stage.has_unit_sprite(),
+		"foot_local": foot_local,
+		"foot_global": foot_global,
+		"shadow_global": shadow_global,
+		"foot_minus_expected_y": foot_local.y - (pixel_stage.position.y + CELL_FOOT_ANCHOR.y),
+		"shadow_minus_foot_y": shadow_global.y - foot_global.y,
+		"sprite_foot_minus_anchor_x": (spr_foot_local.x - pixel_stage.get_foot_anchor().x) if spr != null else 0.0,
+		"sprite_foot_minus_anchor_y": (spr_foot_local.y - pixel_stage.get_foot_anchor().y) if spr != null else 0.0,
+		"anim_state": pixel_stage.anim_state,
+		"flip_h": pixel_stage.flip_h,
+		"apology_mode": pixel_stage.apology_mode,
+	}
 
 
 func reset_unit_visual() -> void:
@@ -134,6 +165,7 @@ func play_unit_state(state: StringName, force_restart: bool = true, hide_after: 
 	if pixel_stage == null or not pixel_stage.has_unit_sprite():
 		return
 	pixel_stage.play_state(state, force_restart, hide_after)
+	pixel_stage.sync_shadow_to_ground()
 	if _run_return_tween != null and _run_return_tween.is_valid():
 		_run_return_tween.kill()
 		_run_return_tween = null

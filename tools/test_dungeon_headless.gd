@@ -5,12 +5,23 @@ var _failures: Array[String] = []
 
 
 func _initialize() -> void:
+	call_deferred("_run_all_tests")
+
+
+func _run_all_tests() -> void:
 	_test_light_decay_and_tiers()
 	_test_torch_consumes_supply()
 	_test_hidden_event_determinism()
 	_test_camp_rest_and_supply_guard()
 	_test_v306_facility_and_inheritance_curve()
 	_test_route_sidecar_snapshot()
+
+	var baseline_passed := _passed
+	_test_town_board_and_route_validation_v2()
+	_test_side_branch_placeholder_v2()
+	_test_sidecar_boundary_and_restore_v2()
+	await _test_dungeon_map_march_feedback_v2()
+	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
 
 	print("=== Dungeon Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -274,3 +285,494 @@ func _test_route_sidecar_snapshot() -> void:
 
 	if owns_sm:
 		sm.free()
+
+
+## ---------- RouteV2: town boards, validation, side branch & sidecar v2 boundaries ----------
+
+
+func _test_town_board_and_route_validation_v2() -> void:
+	var probe_session := GameSession.new()
+	var template_ids: Array[String] = []
+	for tpl in probe_session.quest_templates:
+		template_ids.append(String(tpl.id))
+	_assert_eq(template_ids.size(), RouteTemplates.KNOWN_QUEST_IDS.size(),
+		"RouteV2 KNOWN_QUEST_IDS size matches GameSession QuestData template count")
+	var known_all_match := true
+	for tid in template_ids:
+		if not RouteTemplates.KNOWN_QUEST_IDS.has(tid):
+			known_all_match = false
+	_assert_true(known_all_match, "RouteV2 KNOWN_QUEST_IDS covers every QuestData template id")
+	_assert_eq(RouteTemplates.validate_towns(RouteTemplates.TOWNS), &"", "RouteV2 default TOWNS pass validate_towns")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "RouteV2 twin_city_road passes enhanced validate")
+
+	var seen_boards: Dictionary = {}
+	for town_id in [&"city_a", &"city_b"]:
+		var info := RouteTemplates.town_info(town_id)
+		var qids: Array = info.get("quest_ids", [])
+		_assert_true(qids.size() > 0, "RouteV2 %s quest board non-empty" % str(town_id))
+		_assert_false(str(info.get("bg", "")).is_empty(), "RouteV2 %s bg non-empty" % str(town_id))
+		_assert_true(ResourceLoader.exists("res://assets/dungeon/backgrounds/%s.png" % str(info.get("bg", ""))),
+			"RouteV2 %s bg asset exists" % str(town_id))
+		var local_seen: Dictionary = {}
+		var all_registered := true
+		for q_var in qids:
+			var qid_str := str(q_var)
+			if not template_ids.has(qid_str) or local_seen.has(qid_str):
+				all_registered = false
+			local_seen[qid_str] = true
+		_assert_true(all_registered, "RouteV2 %s quest_ids all exist as unique QuestData templates" % str(town_id))
+		seen_boards[town_id] = local_seen
+	var disjoint := true
+	for qid in (seen_boards[&"city_a"] as Dictionary).keys():
+		if (seen_boards[&"city_b"] as Dictionary).has(qid):
+			disjoint = false
+	_assert_true(disjoint, "RouteV2 city_a and city_b quest boards have disjoint ownership")
+
+	var base_tpl := RouteTemplates.get_template(&"twin_city_road")
+	var bad_dep: Dictionary = base_tpl.duplicate(true)
+	(bad_dep["nodes"] as Array)[0]["town_id"] = &"city_mars"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_dep), &"intercity_missing_departure_town",
+		"RouteV2 unregistered departure town rejected on override copy")
+	var bad_arr: Dictionary = base_tpl.duplicate(true)
+	(bad_arr["nodes"] as Array)[4]["town_id"] = &"city_mars"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_arr), &"intercity_missing_arrival_town",
+		"RouteV2 unregistered arrival town rejected on override copy")
+	var bad_mid: Dictionary = base_tpl.duplicate(true)
+	var extra_town: Dictionary = ((bad_mid["nodes"] as Array)[0] as Dictionary).duplicate(true)
+	extra_town["id"] = &"rogue_town_node"
+	extra_town["town_id"] = &"city_mars"
+	extra_town.erase("departure")
+	(bad_mid["nodes"] as Array).insert(2, extra_town)
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_mid), &"invalid_node_town",
+		"RouteV2 interior town node with unknown town_id rejected")
+	var dup_id: Dictionary = base_tpl.duplicate(true)
+	(dup_id["nodes"] as Array)[1]["id"] = (dup_id["nodes"] as Array)[0]["id"]
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", dup_id), &"duplicate_node_id",
+		"RouteV2 duplicate intercity node id rejected")
+
+	var bad_sb_type: Dictionary = base_tpl.duplicate(true)
+	(bad_sb_type["nodes"] as Array)[2]["side_branch"] = "not_a_dict"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_sb_type), &"invalid_side_branch",
+		"RouteV2 non-dictionary side_branch rejected")
+	var bad_sb_lock: Dictionary = base_tpl.duplicate(true)
+	((bad_sb_lock["nodes"] as Array)[2]["side_branch"] as Dictionary)["locked"] = "true"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_sb_lock), &"invalid_side_branch",
+		"RouteV2 non-bool side_branch.locked rejected")
+	var missing_sb: Dictionary = base_tpl.duplicate(true)
+	(missing_sb["nodes"] as Array)[2].erase("side_branch")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", missing_sb), &"invalid_side_branch",
+		"RouteV2 crossroad without side_branch rejected")
+	var bad_preview: Dictionary = base_tpl.duplicate(true)
+	((((bad_preview["nodes"] as Array)[2]) as Dictionary)["side_branch"] as Dictionary)["cave_preview"]["recommended_supplies"] = -3
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_preview), &"invalid_cave_preview",
+		"RouteV2 negative cave_preview recommended_supplies rejected")
+	var bad_preview_enc: Dictionary = base_tpl.duplicate(true)
+	((((bad_preview_enc["nodes"] as Array)[2]) as Dictionary)["side_branch"] as Dictionary)["cave_preview"]["encounter_ids"] = ["no_such_encounter"]
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_preview_enc), &"invalid_cave_preview",
+		"RouteV2 cave_preview unknown encounter id rejected")
+	var wrong_id: Dictionary = base_tpl.duplicate(true)
+	wrong_id["id"] = "wrong_route_id"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", wrong_id), &"route_id_mismatch",
+		"RouteV2 override template id mismatch rejected")
+	_assert_eq(RouteTemplates.validate(&"nonexistent_route_v2"), &"unknown_route",
+		"RouteV2 unknown route still returns unknown_route")
+
+	var towns_dup: Dictionary = RouteTemplates.TOWNS.duplicate(true)
+	towns_dup["city_a"]["quest_ids"] = [&"bounty_goblin_chief", &"bounty_goblin_chief"]
+	_assert_eq(RouteTemplates.validate_towns(towns_dup), &"duplicate_town_quest",
+		"RouteV2 duplicate quest inside one town board rejected")
+	var towns_empty_q: Dictionary = RouteTemplates.TOWNS.duplicate(true)
+	towns_empty_q["city_b"]["quest_ids"] = []
+	_assert_eq(RouteTemplates.validate_towns(towns_empty_q), &"invalid_town_quests",
+		"RouteV2 empty town quest_ids rejected")
+	var towns_unknown_q: Dictionary = RouteTemplates.TOWNS.duplicate(true)
+	towns_unknown_q["city_a"]["quest_ids"] = [&"quest_does_not_exist"]
+	_assert_eq(RouteTemplates.validate_towns(towns_unknown_q), &"unknown_town_quest",
+		"RouteV2 unregistered quest_id rejected")
+	var towns_overlap: Dictionary = RouteTemplates.TOWNS.duplicate(true)
+	towns_overlap["city_b"]["quest_ids"] = [&"bounty_goblin_chief"]
+	_assert_eq(RouteTemplates.validate_towns(towns_overlap), &"town_quest_overlap",
+		"RouteV2 cross-town duplicate quest ownership rejected")
+	var towns_bg: Dictionary = RouteTemplates.TOWNS.duplicate(true)
+	towns_bg["city_a"]["bg"] = ""
+	_assert_eq(RouteTemplates.validate_towns(towns_bg), &"invalid_town_bg",
+		"RouteV2 blank town bg rejected")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "RouteV2 override tampering never mutates TEMPLATES")
+	_assert_eq(RouteTemplates.validate_towns(RouteTemplates.TOWNS), &"", "RouteV2 TOWNS const untouched after tamper tests")
+
+
+func _test_side_branch_placeholder_v2() -> void:
+	var nodes := RouteTemplates.nodes_for(&"twin_city_road")
+	_assert_eq(nodes.size(), 5, "RouteV2 twin_city_road still has 5 nodes")
+	_assert_eq(RouteTemplates.ROUTE_ORDER.size(), 4, "RouteV2 ROUTE_ORDER still has 4 routes")
+	var raw_branch: Dictionary = nodes[2].get("side_branch", {})
+	_assert_eq(StringName(str(raw_branch.get("id", ""))), &"cave_detour", "RouteV2 cave side branch id unchanged")
+	_assert_true(bool(raw_branch.get("locked", false)), "RouteV2 side_branch stays locked by default")
+
+	var info := RouteTemplates.side_branch_info(&"twin_city_road")
+	_assert_false(info.is_empty(), "RouteV2 side_branch_info default returns branch data")
+	_assert_true(bool(info.get("locked", false)), "RouteV2 side_branch_info reports locked=true")
+	_assert_eq(StringName(str(info.get("id", ""))), &"cave_detour", "RouteV2 side_branch_info id cave_detour")
+	_assert_eq(StringName(str(info.get("route_id", ""))), &"twin_city_road", "RouteV2 side_branch_info stamps route_id")
+	_assert_eq(int(info.get("node_index", -1)), 2, "RouteV2 side_branch_info stamps node_index 2")
+	_assert_eq(str(info.get("node_id", "")), "crossroad_clearing", "RouteV2 side_branch_info stamps crossroad node_id")
+	var preview: Dictionary = info.get("cave_preview", {})
+	_assert_true(not preview.is_empty(), "RouteV2 cave_preview metadata present")
+	_assert_true(int(preview.get("recommended_supplies", 0)) > 0, "RouteV2 cave_preview recommends positive supplies")
+	_assert_false(str(preview.get("encounter_hint", "")).is_empty(), "RouteV2 cave_preview encounter hint non-empty")
+	_assert_false(str(preview.get("unlock_condition", "")).is_empty(), "RouteV2 cave_preview unlock condition non-empty")
+	var enc_ok := true
+	for eid_var in (preview.get("encounter_ids", []) as Array):
+		if not EncounterTable.list_ids().has(StringName(str(eid_var))):
+			enc_ok = false
+	_assert_true(enc_ok and (preview.get("encounter_ids", []) as Array).size() > 0,
+		"RouteV2 cave_preview encounter ids all registered in EncounterTable")
+
+	info["locked"] = false
+	info["label"] = "MUTATED_BRANCH"
+	preview["recommended_supplies"] = 999
+	(preview["encounter_ids"] as Array).append(&"mutated_enc")
+	var fresh := RouteTemplates.side_branch_info(&"twin_city_road", 2)
+	_assert_true(bool(fresh.get("locked", false)) and str(fresh.get("label", "")) == "洞穴支线",
+		"RouteV2 mutating side_branch_info result never mutates template")
+	_assert_eq(int((fresh.get("cave_preview", {}) as Dictionary).get("recommended_supplies", 0)), 4,
+		"RouteV2 nested cave_preview is deep-copied")
+	_assert_eq((fresh.get("cave_preview", {}) as Dictionary).get("encounter_ids", []).size(), 2,
+		"RouteV2 nested cave_preview encounter_ids array is deep-copied")
+	_assert_true(RouteTemplates.side_branch_info(&"twin_city_road", 1).is_empty(),
+		"RouteV2 side_branch_info non-crossroad node returns empty dict")
+	_assert_true(RouteTemplates.side_branch_info(&"twin_city_road", 99).is_empty(),
+		"RouteV2 side_branch_info out-of-bounds index returns empty dict")
+	_assert_true(RouteTemplates.side_branch_info(&"unknown_route", 2).is_empty(),
+		"RouteV2 side_branch_info unknown route returns empty dict")
+
+
+func _test_sidecar_boundary_and_restore_v2() -> void:
+	var sm: Node = root.get_node_or_null("SaveManager")
+	if sm == null:
+		sm = load("res://autoload/SaveManager.gd").new() as Node
+		root.add_child(sm)
+	_assert_true(sm != null, "RouteV2 SaveManager available")
+	if sm == null:
+		return
+	var gs: Node = root.get_node_or_null("GameState")
+	var prev_state: CycleStateData = gs.call("get_cycle_state") if gs != null else null
+
+	var session := GameSession.new()
+	_assert_true(session.set_route(&"twin_city_road"), "RouteV2 sidecar session selects twin_city_road")
+	session.current_node = 2
+	session.current_town_id = &"city_b"
+	session.set_supplies(11)
+	session.light_system.light = 72
+	session.roster[0]["hp"] = 21
+	session.roster[0]["cp"] = 44
+	session.roster[0]["stress"] = 17
+	var snap: Dictionary = sm.call("capture_session_snapshot", session)
+	_assert_eq(int(snap.get("snapshot_version", 0)), 2, "RouteV2 snapshot exposes snapshot_version 2")
+	_assert_eq(int(snap.get("version", 0)), 1, "RouteV2 snapshot keeps legacy version 1 for compatibility")
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", snap)), &"",
+		"RouteV2 canonical capture passes sidecar Meta isolation check")
+	var summary: Dictionary = sm.call("sidecar_summary", snap)
+	_assert_true(bool(summary.get("valid", false)), "RouteV2 sidecar_summary marks canonical snapshot valid")
+	_assert_true((summary.get("forbidden_keys", []) as Array).is_empty(), "RouteV2 canonical summary has no forbidden Meta keys")
+	for meta_key in ["talent_points", "unlocked_talents", "legacy_tokens", "legacy_progress", "building_levels",
+			"hero_bond_levels", "carried_item_ids", "cycle_number", "gold", "world_flags", "quest_states", "current_day"]:
+		_assert_false(snap.has(meta_key), "RouteV2 sidecar excludes Meta key %s" % meta_key)
+
+	# Pure in-memory boundary & conflict cases.
+	var neg_sup: Dictionary = snap.duplicate(true)
+	neg_sup["supplies"] = -42
+	var neg_target := GameSession.new()
+	_assert_true(bool(sm.call("apply_session_snapshot", neg_target, neg_sup)), "RouteV2 negative supplies snapshot applies")
+	_assert_eq(neg_target.get_supplies(), 0, "RouteV2 negative supplies clamped to 0")
+
+	var high_sup: Dictionary = snap.duplicate(true)
+	high_sup["supplies"] = 999
+	var high_target := GameSession.new()
+	sm.call("apply_session_snapshot", high_target, high_sup)
+	_assert_eq(high_target.get_supplies(), 999, "RouteV2 supplies above STARTING_SUPPLIES not wrongly capped")
+
+	var dark_snap: Dictionary = snap.duplicate(true)
+	dark_snap["light"] = -25
+	var dark_target := GameSession.new()
+	sm.call("apply_session_snapshot", dark_target, dark_snap)
+	_assert_eq(int(dark_target.light_system.light), 0, "RouteV2 negative light clamped to 0")
+	dark_snap["light"] = 240
+	sm.call("apply_session_snapshot", dark_target, dark_snap)
+	_assert_eq(int(dark_target.light_system.light), 100, "RouteV2 over-max light clamped to LightSystem.MAX_LIGHT (100)")
+
+	var route_conflict: Dictionary = snap.duplicate(true)
+	route_conflict["route_id"] = "twin_city_road"
+	route_conflict["current_route_id"] = "standard_patrol"
+	_assert_eq(StringName(sm.call("resolve_snapshot_route_id", route_conflict)), &"twin_city_road",
+		"RouteV2 route_id priority over current_route_id in conflict helper")
+	var rc_target := GameSession.new()
+	sm.call("apply_session_snapshot", rc_target, route_conflict)
+	_assert_eq(rc_target.route_id, &"twin_city_road", "RouteV2 apply honors route_id on conflict")
+
+	route_conflict["route_id"] = "standard_patrol"
+	route_conflict["current_route_id"] = "twin_city_road"
+	_assert_eq(StringName(sm.call("resolve_snapshot_route_id", route_conflict)), &"standard_patrol",
+		"RouteV2 route_id priority holds for legacy route value too")
+	var alias_only: Dictionary = snap.duplicate(true)
+	alias_only["route_id"] = "broken_route"
+	alias_only["current_route_id"] = "twin_city_road"
+	_assert_eq(StringName(sm.call("resolve_snapshot_route_id", alias_only)), &"twin_city_road",
+		"RouteV2 invalid route_id falls back to valid current_route_id")
+
+	var huge_node: Dictionary = snap.duplicate(true)
+	huge_node["current_node"] = 999
+	huge_node["current_node_id"] = ""
+	var huge_target := GameSession.new()
+	sm.call("apply_session_snapshot", huge_target, huge_node)
+	_assert_eq(huge_target.current_node, huge_target.dungeon_nodes.size() - 1,
+		"RouteV2 oversized current_node clamps to last node when current_node_id empty")
+
+	# Isolation checker negative cases (pure dictionary copies).
+	var leak_meta: Dictionary = snap.duplicate(true)
+	leak_meta["talent_points"] = 5
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", leak_meta)), &"forbidden_meta_field",
+		"RouteV2 isolation validator rejects talent_points leak")
+	var leak_gold: Dictionary = snap.duplicate(true)
+	leak_gold["gold"] = 100
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", leak_gold)), &"forbidden_meta_field",
+		"RouteV2 isolation validator rejects gold leak")
+	var miss_sup: Dictionary = snap.duplicate(true)
+	miss_sup.erase("supplies")
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", miss_sup)), &"missing_supplies",
+		"RouteV2 isolation validator flags missing supplies")
+	leak_meta["supplies_missing_too"] = true
+	miss_sup["talent_points"] = 1
+	var miss_summary: Dictionary = sm.call("sidecar_summary", miss_sup)
+	_assert_false(bool(miss_summary.get("valid", true)), "RouteV2 sidecar_summary invalid for missing supplies")
+	_assert_true((miss_summary.get("missing_keys", []) as Array).has("supplies"),
+		"RouteV2 sidecar_summary lists missing supplies key")
+	var miss_light: Dictionary = snap.duplicate(true)
+	miss_light.erase("light")
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", miss_light)), &"missing_light",
+		"RouteV2 isolation validator flags missing light")
+	var miss_route: Dictionary = snap.duplicate(true)
+	miss_route.erase("route_id")
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", miss_route)), &"missing_route_id",
+		"RouteV2 isolation validator flags missing route_id")
+	var miss_pos: Dictionary = snap.duplicate(true)
+	miss_pos["current_node"] = null
+	miss_pos["current_node_id"] = ""
+	_assert_eq(StringName(sm.call("validate_sidecar_isolation", miss_pos)), &"missing_position",
+		"RouteV2 isolation validator flags missing position")
+
+	# Dual-file save/load roundtrip on an isolated custom path.
+	var st := CycleStateData.new()
+	st.talent_points = 5
+	st.legacy_tokens = 3
+	st.gold = 777
+	st.building_levels = {"sanitarium": 2, "guild_board": 2, "forge": 1}
+	st.hero_bond_levels = {"hero_1": 4}
+	st.carried_item_ids = [&"abyss_amulet"]
+	var tmp_tres := "user://test_dungeon_route_sidecar_v2_%d.tres" % OS.get_process_id()
+	var tmp_json := str(sm.call("session_snapshot_path", tmp_tres))
+	var save_res: Dictionary = sm.call("save_session_game", session, st, tmp_tres)
+	_assert_true(bool(save_res.get("ok", false)), "RouteV2 save_session_game writes custom .tres + sidecar")
+
+	var tres_text := ""
+	if FileAccess.file_exists(tmp_tres):
+		var tf := FileAccess.open(tmp_tres, FileAccess.READ)
+		if tf != null:
+			tres_text = tf.get_as_text()
+			tf.close()
+	_assert_true(not tres_text.is_empty(), "RouteV2 custom main .tres file non-empty")
+	_assert_false(tres_text.contains("\"supplies\"") or tres_text.contains("supplies ="),
+		"RouteV2 main .tres text never serializes supplies")
+	_assert_false(tres_text.contains("current_node") or tres_text.contains("current_route_id") or tres_text.contains("\"route_id\""),
+		"RouteV2 main .tres text never serializes route/node sidecar fields")
+	_assert_true(tres_text.contains("talent_points") and tres_text.contains("building_levels"),
+		"RouteV2 main .tres text still carries CycleStateData Meta fields")
+
+	var loaded_session := GameSession.new()
+	loaded_session.set_route(&"standard_patrol", true)
+	loaded_session.set_supplies(1)
+	loaded_session.light_system.light = 12
+	loaded_session.current_node = 5
+	var load_res: Dictionary = sm.call("load_session_game", loaded_session, tmp_tres)
+	_assert_true(bool(load_res.get("ok", false)) and bool(load_res.get("session_restored", false)),
+		"RouteV2 load_session_game restores .tres and .session.json")
+	_assert_eq(loaded_session.get_supplies(), 11, "RouteV2 disk roundtrip restores supplies 11")
+	_assert_eq(int(loaded_session.light_system.light), 72, "RouteV2 disk roundtrip restores light 72")
+	_assert_eq(loaded_session.route_id, &"twin_city_road", "RouteV2 disk roundtrip restores route_id")
+	_assert_eq(loaded_session.current_node, 2, "RouteV2 disk roundtrip restores current_node")
+	_assert_eq(loaded_session.current_town_id, &"city_b", "RouteV2 disk roundtrip restores current_town_id")
+	var recapped: Dictionary = sm.call("capture_session_snapshot", loaded_session)
+	_assert_eq(str(recapped.get("current_route_id", "")), "twin_city_road", "RouteV2 restored current_route_id alias consistent")
+	_assert_eq(str(recapped.get("current_node_id", "")), "crossroad_clearing", "RouteV2 restored current_node_id consistent")
+
+	# Corrupted sidecar JSON falls back to .tres-only success without partial apply.
+	var corrupt_f := FileAccess.open(tmp_json, FileAccess.WRITE)
+	corrupt_f.store_string("{broken_sidecar_json")
+	corrupt_f.close()
+	var fallback_session := GameSession.new()
+	fallback_session.set_supplies(7)
+	fallback_session.light_system.light = 55
+	var corrupt_res: Dictionary = sm.call("load_session_game", fallback_session, tmp_tres)
+	_assert_true(bool(corrupt_res.get("ok", false)), "RouteV2 corrupt sidecar never blocks valid .tres load")
+	_assert_false(bool(corrupt_res.get("session_restored", true)), "RouteV2 corrupt sidecar reports session_restored=false")
+	_assert_eq(StringName(corrupt_res.get("warning", &"")), &"invalid_sidecar", "RouteV2 corrupt sidecar warns invalid_sidecar")
+	_assert_eq(fallback_session.get_supplies(), 7, "RouteV2 corrupt sidecar leaves session supplies unmutated")
+	_assert_eq(int(fallback_session.light_system.light), 55, "RouteV2 corrupt sidecar leaves session light unmutated")
+
+	# Malformed JSON types (string/object instead of numbers) never throw or poison fields.
+	var type_bad: Dictionary = snap.duplicate(true)
+	type_bad["light"] = {"bad": 1}
+	type_bad["supplies"] = [1, 2]
+	type_bad["current_node"] = {}
+	var type_target := GameSession.new()
+	var type_ok: bool = bool(sm.call("apply_session_snapshot", type_target, type_bad))
+	_assert_true(type_ok and int(type_target.light_system.light) >= 0 and type_target.get_supplies() >= 0,
+		"RouteV2 malformed non-numeric JSON field types fall back safely")
+
+	for p in [tmp_tres, tmp_json]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_assert_false(FileAccess.file_exists(tmp_tres) or FileAccess.file_exists(tmp_json),
+		"RouteV2 custom sidecar test files cleaned up")
+	if gs != null and prev_state != null:
+		gs.call("set_cycle_state", prev_state)
+
+
+func _collect_visible_controls(node: Node, out: Array[Control]) -> void:
+	if node is Control and (node as Control).visible:
+		out.append(node as Control)
+	for child in node.get_children():
+		_collect_visible_controls(child, out)
+
+
+func _dungeon_overflow(map_ctrl: Control) -> Array[String]:
+	var bounds := Rect2(Vector2.ZERO, Vector2(1280, 720))
+	var ctrls: Array[Control] = []
+	_collect_visible_controls(map_ctrl, ctrls)
+	var over: Array[String] = []
+	for c in ctrls:
+		if not (c is Button or c is Label):
+			continue
+		var r := c.get_global_rect()
+		if r.size.x <= 0.0 or r.size.y <= 0.0:
+			continue
+		if not bounds.encloses(r):
+			over.append("%s '%s' %s" % [c.get_class(), str(c.get("text")), str(r)])
+	return over
+
+
+func _test_dungeon_map_march_feedback_v2() -> void:
+	var ui_session := GameSession.new()
+	ui_session.set_route(&"twin_city_road", true)
+	ui_session.current_town_id = &"city_a"
+	ui_session.set_supplies(6)
+	var map_ctrl: Control = load("res://scripts/ui/DungeonMap.gd").new()
+	map_ctrl.set("session", ui_session)
+	root.add_child(map_ctrl)
+	map_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_ctrl.size = Vector2(1280, 720)
+	await process_frame
+
+	var scene_child_count := root.get_child_count()
+	var map_child_count := map_ctrl.get_child_count()
+	_assert_true(map_child_count >= 1 and map_ctrl.get_child(0) is PanelContainer,
+		"RouteV2 DungeonMap has UiBuilder backdrop as first child")
+	var route_info := map_ctrl.get("_route_info_label") as Label
+	_assert_true(route_info.text.contains("双城官道") and route_info.text.contains("城邦A·晨风哨站"),
+		"RouteV2 pre-departure route info shows route and city_a name")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "RouteV2 DungeonMap initial layout fits 1280x720")
+
+	map_ctrl.call("_on_route_card_pressed", 0)
+	await process_frame
+	var state: Dictionary = map_ctrl.call("march_feedback_state")
+	_assert_eq(ui_session.current_node, 0, "RouteV2 march step 0 reaches departure node")
+	_assert_eq(StringName(ui_session.current_town_id), &"city_a", "RouteV2 departure stays in city_a")
+	_assert_true(route_info.text.contains("出发城邦") and route_info.text.contains("城邦A·晨风哨站"),
+		"RouteV2 departure route info names departure town")
+	_assert_eq(int(state.get("parallax_steps", 0)), 1, "RouteV2 intercity march increments parallax step counter")
+	var banner := map_ctrl.get("_bg_banner") as TextureRect
+	_assert_true(banner.scale.x >= 0.99 and banner.scale.x <= 1.2, "RouteV2 banner parallax scale stays subtle and bounded")
+	_assert_eq(root.get_child_count(), scene_child_count, "RouteV2 march adds zero top-level scene nodes")
+
+	# Refused non-next card click -> pause bubble, no advance.
+	map_ctrl.call("_on_route_card_pressed", 0)
+	await process_frame
+	state = map_ctrl.call("march_feedback_state")
+	var log_label := map_ctrl.get("_log_label") as Label
+	_assert_eq(ui_session.current_node, 0, "RouteV2 non-next card click stays on current node")
+	_assert_eq(int(state.get("pause_bubble_count", 0)), 1, "RouteV2 non-next card click records pause bubble")
+	_assert_true(str(state.get("pause_bubble_text", "")).contains("行军暂停") and str(state.get("pause_bubble_text", "")).contains("只能"),
+		"RouteV2 pause bubble text names pause and only-next rule")
+	_assert_true(log_label.text.contains("行军暂停"), "RouteV2 existing _log_label surfaces pause bubble without new nodes")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "RouteV2 layout fits after pause bubble")
+
+	map_ctrl.call("_on_route_card_pressed", 1)
+	await process_frame
+	_assert_eq(ui_session.current_node, 1, "RouteV2 march reaches forest battle node 1")
+	_assert_eq(int(map_ctrl.get("_parallax_steps")), 2, "RouteV2 parallax counter tracks second march step")
+
+	# Locked crossroad arrival: stays at main-line node 2, logs 暂未开放 + pause bubble.
+	map_ctrl.call("_on_route_card_pressed", 2)
+	await process_frame
+	_assert_eq(ui_session.current_node, 2, "RouteV2 crossroad arrival advances only to main-line crossroad")
+	var joined_log := " ".join(ui_session.event_log)
+	_assert_true(joined_log.contains("暂未开放") and joined_log.contains("洞穴支线"),
+		"RouteV2 crossroad keeps 暂未开放 cave announcement contract")
+	_assert_true(log_label.text.contains("行军暂停"), "RouteV2 crossroad pause bubble visible in existing log label")
+	var side_row := map_ctrl.get("_side_preview_row") as HBoxContainer
+	var side_label := map_ctrl.get("_side_preview_label") as Label
+	_assert_true(side_row.visible, "RouteV2 side branch preview row visible at crossroad")
+	_assert_true(side_label.text.contains("暂锁") and side_label.text.contains("暂未开放") and side_label.text.contains("建议补给"),
+		"RouteV2 side preview label carries locked/read-only placeholder details")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "RouteV2 crossroad preview layout fits 1280x720")
+	_assert_eq(map_ctrl.get("_route_box").get_child_count(), 9, "RouteV2 5-card intercity route keeps 9 card/link children")
+
+	var pauses_before: int = int(map_ctrl.get("_pause_bubble_count"))
+	map_ctrl.call("_on_route_card_pressed", 2)
+	await process_frame
+	_assert_eq(ui_session.current_node, 2, "RouteV2 clicking crossroad card while on crossroad does not detour/advance")
+	_assert_eq(int(map_ctrl.get("_pause_bubble_count")), pauses_before + 1, "RouteV2 refused crossroad re-click increments pause count")
+
+	# Supply shortage torch pause bubble.
+	ui_session.set_supplies(0)
+	map_ctrl.call("_on_torch")
+	await process_frame
+	_assert_true(str(map_ctrl.get("_pause_bubble_text")).contains("行军暂停") and str(map_ctrl.get("_pause_bubble_text")).contains("补给不足"),
+		"RouteV2 torch with 0 supplies reports pause bubble with supply reason")
+	_assert_eq(ui_session.get_supplies(), 0, "RouteV2 failed torch keeps supplies non-negative at 0")
+
+	# Finish to city_b arrival and return-to-dungeon text consistency.
+	ui_session.set_supplies(5)
+	map_ctrl.call("_on_route_card_pressed", 3)
+	await process_frame
+	map_ctrl.call("_on_route_card_pressed", 4)
+	await process_frame
+	_assert_eq(ui_session.current_node, 4, "RouteV2 reaches city_b arrival node 4")
+	_assert_eq(StringName(ui_session.current_town_id), &"city_b", "RouteV2 arrival updates current_town_id to city_b")
+	_assert_false(ui_session.expedition_active, "RouteV2 city_b arrival ends expedition_active")
+	_assert_true(route_info.text.contains("抵达城邦") and route_info.text.contains("城邦B·灰岩城"),
+		"RouteV2 arrival route info names city_b")
+	map_ctrl.call("refresh")
+	await process_frame
+	_assert_true(route_info.text.contains("城邦B·灰岩城") and str(map_ctrl.get("_status_label").text).contains("灰岩城"),
+		"RouteV2 returning/refreshing at city_b keeps header and info consistent with city_b")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "RouteV2 city_b arrival layout fits 1280x720")
+
+	# Explicit reset & route switch reset counters and banner transform.
+	map_ctrl.call("reset_march_feedback")
+	state = map_ctrl.call("march_feedback_state")
+	_assert_eq(int(state.get("parallax_steps", -1)), 0, "RouteV2 reset_march_feedback clears parallax steps")
+	_assert_eq(int(state.get("pause_bubble_count", -1)), 0, "RouteV2 reset_march_feedback clears pause bubble count")
+	_assert_eq(banner.scale, Vector2.ONE, "RouteV2 reset_march_feedback restores banner scale")
+	ui_session.set_supplies(6)
+	map_ctrl.call("_on_select_route", &"standard_patrol")
+	await process_frame
+	_assert_eq(ui_session.route_id, &"standard_patrol", "RouteV2 route switch after arrival succeeds")
+	_assert_eq(int(map_ctrl.get("_parallax_steps")), 0, "RouteV2 route switch resets parallax counter")
+	_assert_eq((map_ctrl.get("_route_box") as HBoxContainer).get_child_count(), 13,
+		"RouteV2 standard route keeps 13 card/link children")
+	_assert_eq(root.get_child_count(), scene_child_count, "RouteV2 full march lifecycle creates no stray root nodes")
+	_assert_eq(map_ctrl.get_child_count(), map_child_count, "RouteV2 DungeonMap direct child count unchanged by feedback")
+
+	map_ctrl.queue_free()
+	await process_frame

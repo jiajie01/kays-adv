@@ -7,6 +7,16 @@ const SAVE_PATH: String = "user://save_slot_1.tres"
 const CORRUPT_BACKUP_NAME: String = "save_slot_1.corrupt.bak"
 const SESSION_SIDECAR_SUFFIX: String = ".session.json"
 const SESSION_SNAPSHOT_VERSION: int = 1
+const SESSION_SIDECAR_SCHEMA_VERSION: int = 2
+## CycleStateData @export names (+ legacy aliases) that must never live in the
+## runtime sidecar; route/light/supplies/roster snapshot fields are Cycle Local.
+const SIDECAR_FORBIDDEN_META_KEYS: PackedStringArray = [
+	"cycle_number", "unlocked_endings", "permanent_flags", "building_levels",
+	"hero_bond_levels", "legacy_tokens", "legacy_progress", "carried_item_ids",
+	"protagonist_job_id", "talent_points", "unlocked_talents", "talents",
+	"current_day", "doom_day_limit", "gold", "reputation", "world_flags",
+	"roster_runtime", "quest_states",
+]
 
 signal save_finished(ok: bool, path: String, reason: StringName)
 signal load_finished(ok: bool, reason: StringName)
@@ -177,6 +187,7 @@ func capture_session_snapshot(session) -> Dictionary:
 				current_node_id_str = str(node_index)
 	return {
 		"version": SESSION_SNAPSHOT_VERSION,
+		"snapshot_version": SESSION_SIDECAR_SCHEMA_VERSION,
 		"roster": roster_rows,
 		"light": int(session.light_system.light),
 		"supplies": int(session.light_system.supplies),
@@ -208,10 +219,77 @@ func capture_session_snapshot(session) -> Dictionary:
 	}
 
 
+static func _safe_int(value: Variant, fallback: int) -> int:
+	if value is int or value is float:
+		return int(value)
+	if value is String and (value as String).is_valid_int():
+		return int(value)
+	return fallback
+
+
+## Route conflict priority (unchanged): a valid route_id wins over
+## current_route_id; current_route_id is the fallback when route_id is missing
+## or unknown; unknown values yield &"" and leave session.route_id untouched.
+static func resolve_snapshot_route_id(snap: Dictionary) -> StringName:
+	var snap_route := StringName(str(snap.get("route_id", "")))
+	if RouteTemplates.is_valid_route(snap_route):
+		return snap_route
+	var alias_route := StringName(str(snap.get("current_route_id", "")))
+	if RouteTemplates.is_valid_route(alias_route):
+		return alias_route
+	return &""
+
+
+## Read-only Meta/Cycle Local isolation check for canonical sidecar dictionaries.
+## Returns &"" on success, or a StringName reason describing the first violation.
+static func validate_sidecar_isolation(snap: Dictionary) -> StringName:
+	if snap.is_empty():
+		return &"empty_sidecar"
+	for key in SIDECAR_FORBIDDEN_META_KEYS:
+		if snap.has(key):
+			return &"forbidden_meta_field"
+	if snap.get("supplies") == null:
+		return &"missing_supplies"
+	if snap.get("light") == null:
+		return &"missing_light"
+	if not snap.has("route_id"):
+		return &"missing_route_id"
+	if not (snap.get("roster") is Array):
+		return &"missing_roster"
+	if snap.get("current_node") == null and str(snap.get("current_node_id", "")).is_empty():
+		return &"missing_position"
+	if resolve_snapshot_route_id(snap) == &"":
+		return &"invalid_sidecar_route"
+	return &""
+
+
+static func sidecar_summary(snap: Dictionary) -> Dictionary:
+	var forbidden: Array[String] = []
+	var missing: Array[String] = []
+	for key in SIDECAR_FORBIDDEN_META_KEYS:
+		if snap.has(key):
+			forbidden.append(key)
+	for req in ["supplies", "light", "route_id", "roster"]:
+		if not snap.has(req):
+			missing.append(req)
+	if snap.get("current_node") == null and str(snap.get("current_node_id", "")).is_empty():
+		missing.append("current_node")
+	return {
+		"valid": validate_sidecar_isolation(snap) == &"",
+		"reason": validate_sidecar_isolation(snap),
+		"forbidden_keys": forbidden,
+		"missing_keys": missing,
+		"route_id": str(resolve_snapshot_route_id(snap)),
+		"supplies": maxi(0, _safe_int(snap.get("supplies"), 0)),
+		"light": clampi(_safe_int(snap.get("light"), 0), 0, LightSystem.MAX_LIGHT),
+		"snapshot_version": int(snap.get("snapshot_version", 1)),
+	}
+
+
 func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	if session == null or snap.is_empty():
 		return false
-	if int(snap.get("version", 0)) != SESSION_SNAPSHOT_VERSION:
+	if _safe_int(snap.get("version", 0), 0) != SESSION_SNAPSHOT_VERSION:
 		return false
 	if not (snap.get("roster") is Array):
 		return false
@@ -241,17 +319,15 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 				break
 
 	var ls = session.light_system
-	ls.light = clampi(int(snap["light"]), 0, LightSystem.MAX_LIGHT)
-	ls.supplies = maxi(0, int(snap["supplies"]))
-	ls.steps = maxi(0, int(snap.get("steps", 0)))
+	ls.light = clampi(_safe_int(snap["light"], ls.light), 0, LightSystem.MAX_LIGHT)
+	# Supplies have no upper cap (market/quest bonuses may exceed STARTING_SUPPLIES),
+	# only the non-negative floor; light stays clamped to 0..LightSystem.MAX_LIGHT.
+	ls.supplies = maxi(0, _safe_int(snap["supplies"], ls.supplies))
+	ls.steps = maxi(0, _safe_int(snap.get("steps", 0), 0))
 	ls.torch_lit = bool(snap.get("torch_lit", false))
 	# V4-08: restore route template before clamping current_node to its node count.
-	var snap_route := StringName(str(snap.get("route_id", "")))
-	if not RouteTemplates.is_valid_route(snap_route):
-		var alias_route := StringName(str(snap.get("current_route_id", "")))
-		if RouteTemplates.is_valid_route(alias_route):
-			snap_route = alias_route
-	if RouteTemplates.is_valid_route(snap_route):
+	var snap_route := resolve_snapshot_route_id(snap)
+	if snap_route != &"":
 		session.route_id = snap_route
 		session.dungeon_nodes = RouteTemplates.nodes_for(snap_route)
 	# V4-13: restore the stationed town (legacy sidecars without the field keep city A).
@@ -280,7 +356,7 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 			var mval = raw_market[mk]
 			if mval is int or mval is float:
 				session.market_purchases[mkey] = maxi(0, int(mval))
-	var restored_node := int(snap.get("current_node", session.current_node))
+	var restored_node := _safe_int(snap.get("current_node", session.current_node), session.current_node)
 	var snap_node_id := str(snap.get("current_node_id", ""))
 	if not snap_node_id.is_empty():
 		for i in range(session.dungeon_nodes.size()):
@@ -288,8 +364,8 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 				restored_node = i
 				break
 	session.current_node = clampi(restored_node, -1, maxi(-1, session.dungeon_nodes.size() - 1))
-	session.battles_won = maxi(0, int(snap.get("battles_won", 0)))
-	session.retreats = maxi(0, int(snap.get("retreats", 0)))
+	session.battles_won = maxi(0, _safe_int(snap.get("battles_won", 0), 0))
+	session.retreats = maxi(0, _safe_int(snap.get("retreats", 0), 0))
 	session.pending_boss_id = StringName(str(snap.get("pending_boss_id", "")))
 	session.pending_encounter_id = StringName(str(snap.get("pending_encounter_id", "")))
 	# V3-06: restore anti-farming / expedition economy fields (optional for legacy saves).
@@ -302,8 +378,8 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 		session.cleared_battle_loot.clear()
 		for k2 in (snap["cleared_battle_loot"] as Dictionary).keys():
 			session.cleared_battle_loot[str(k2)] = bool(snap["cleared_battle_loot"][k2])
-	session.run_gold_earned = maxi(0, int(snap.get("run_gold_earned", 0)))
-	session.economy_cycle_number = maxi(1, int(snap.get("economy_cycle_number", session.economy_cycle_number)))
+	session.run_gold_earned = maxi(0, _safe_int(snap.get("run_gold_earned", 0), 0))
+	session.economy_cycle_number = maxi(1, _safe_int(snap.get("economy_cycle_number", session.economy_cycle_number), session.economy_cycle_number))
 	return true
 
 
