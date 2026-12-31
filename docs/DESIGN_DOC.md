@@ -383,7 +383,8 @@ res://
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd / test_v410_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（22 步；位掩码见脚本尾部说明）
+├── run_headless_checks.sh          # 一键无头门禁（22 步；位掩码见脚本尾部说明）
+└── run_game.sh / run_game.cmd      # 一键启动真机窗口（Git Bash / Windows 双击；GODOT_BIN 可覆盖）
 ```
 
 ---
