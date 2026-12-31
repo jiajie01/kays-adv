@@ -19,6 +19,9 @@ const ECHO_HASTE_AT: float = 2.0
 const ECHO_BOND_LEVEL: int = 3
 ## 营地扎营时放大的降压收益（溟月在队且补给充足）。
 const CAMP_STRESS_BONUS: int = 4
+## V4-03P (V4-03 residual #2): 溟月在队且补给充足时，营地休整额外回复 10% 最大 HP
+## （潮汐汤勺分饭）。仅叠加到 CampResolver 的 camp_heal_bonus，不改 HEAL_RATIO。
+const CAMP_HEAL_BONUS: float = 0.15
 
 ## 示弱 / 认错态：承伤容错下降与行动条补偿。
 const WEAK_ROUNDS: int = 2
@@ -123,6 +126,7 @@ static func camp_bonuses_for(roster: Array, supplies: int, base_bonuses: Diction
 	if not roster_has_tide_sorceress(roster):
 		return out
 	out["camp_stress_bonus"] = int(out.get("camp_stress_bonus", 0)) + CAMP_STRESS_BONUS
+	out["camp_heal_bonus"] = float(out.get("camp_heal_bonus", 0.0)) + CAMP_HEAL_BONUS
 	return out
 
 

@@ -171,7 +171,7 @@
 
 - **补给字段语义**：`supplies_cost` 为施放消耗的队伍补给数；`supply_style` 为 `strict`（不足禁止）/ `optional`（不足时按 `supply_fallback` 内的标量覆盖项降格，`supplies_cost` 归 0）/ `overdraft`（不足时仍可强开，扣除余粮并标记透支）；`ally_stress_relief` 为结算后对全体存活友方的固定降压。技能校验 / 降格 / 透支 / 认错飘字全部位于 `TideResonanceSystem` 与 `BattleScene` / `CampView` 表现调律层，`SkillData.to_spec()` 与 `tools/import_skills.gd` 负责导出与 schema 校验。
 - **美术接入**：`assets/battle/heroes/hero_2.png` 为 `256×320` RGBA 帧表（`64×64` 单格、`4 列×5 行`、脚底锚点 `(32,54)`），**正式 5 行动作帧（含潮汐汤勺杖）已接入**：由 `MINGYUE_NANOBANANA_PROMPTS.md` 出图（纯绿幕 `#00FF00`）后经绿幕软抠图 + 缩放管线导出（站立高约 46px）——待机行左手提裙右手立持汤勺杖、小跑行提勺、施法行「前舀甩水波 → 高举汤勺搅漩涡」、防御行「汤勺横挡胸前 + 潮汐护膜」、受击/倒地行「抱勺站立受击 → 失衡 → 与汤勺杖一同水平平躺」；`PixelUnitSprite.sheet_path_for(&"hero_2")` 自动选择该表，仍预留「撒娇待机 / 慌张认错（抱空勺）」状态反馈扩展位（`hero_2_apology.png`）。
-- **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（1 人单人队与凯 + 溟月双人队均可正常探索、扎营、战斗、转职与存读档；未来追加任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
+- **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（V4-03P 起站位由 `PartyFormation` 按职介/生命排前排后排，溟月在后排）（1 人单人队与凯 + 溟月双人队均可正常探索、扎营、战斗、转职与存读档；未来追加任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
 - **以后逐个加回新角色的步骤**：① 为新角色起一个不冲突的同伴 ID（如 `hero_3`，主角始终占 `hero_1`），在 `skills` 中配 3 个新战技 + 1 个专属 S 技（不同同伴间战技/S 技不重复，S 技需 `cp_cost=100`、`allow_interrupt_queue=true`、`overload_stress>0`）；② 在 `companions` 追加一项（含 `skill_ids`/`s_craft_id`/`max_hp`/`atk`/`speed` 等）；③ 将新角色的 256×320 透明立绘放到 `assets/battle/heroes/<同伴id>.png`（如 `hero_3.png`，运行时自动按 ID 选表）；④ 运行 `tools/import_skills.gd` 重新导出 `.tres`。无需改动 `BattleScene` 等战斗代码。
 - **自动清理孤儿 `.tres`**：`import_skills.gd` 在全部 schema 校验通过后，会对比本次导出的技能 ID 与同伴 ID 列表，自动删除 `data/skills/` 与 `data/skills/companions/` 下已不再出现在 JSON 中的残留 `.tres`（校验失败时不会删除任何文件），因此从 JSON 删除角色后重跑导表即可彻底清干净资源。
 
@@ -217,10 +217,35 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
   - **初始 2 天赋点**：通用 `tal_root_hp + tal_root_atk` 或职业分支（战士 `tal_war_hp + tal_war_atk` = +12 HP / +3 ATK、法师 `tal_mag_atk + tal_mag_spd`、弓手 `tal_arc_crit + tal_arc_spd`）下矩阵仍全部 100%，剩余血量 32~83%。
   - **残血容错（Boss、无天赋）**：双人 75% HP 入场 98~100%（余 11~12%）；65% 入场 95% / 100% / 0%（弓手对 Boss 极脆）；55% 入场仅 23~25%（战/法）。单人残血入场明显吃亏（战士 75% / 65% 仅 13%，法师 75% 100% / 65% 3%，弓手 75% 100% / 65% 25%）。
   - **整轮通关（走廊 → 营地休整 25% → 哨所 → 密室 → Boss，60 种子）**：无天赋 1 人 0~3%、双人 3~10%（自限挑战）；带 2 个初始通用天赋 1 人三职业 **100%**（余 15~29%）、双人法师 98% / 弓手 22% / 战士 2%；带 2 个职业分支天赋（`runs=40`）6 种编成 **95~100%**（双人战士 +3 ATK 跨过整数伤害阈值后由 2% → 100%，余 6%；双人法师/弓手余 12~13%，但补给耗尽且触发 3 次左右溟月认错态）。
-- **遗留风险（超出 V4-03 可改文件范围，建议后续批次处理）**：
-  1. **战斗无中途回复 + 阵亡雪球**：营地固定回复 25% 最大 HP，据点休整不回 HP，阵亡队员仅能靠营地回到 25% HP（0 HP → 8 HP）。溟月仅 32 HP 且固定站 (1,1) 成为敌方最近目标，双人整轮极易在走廊/哨所被集火倒地，导致「双人队（基准档）整轮比 1 人凯（容错档）更难」的体验倒挂。建议在后续批次从营地复活/更高回复、同伴站位、或下调 V4-02 基准普通遭遇伤害（并同步调整 `test_v402_encounters` 基准断言）方向处理。
-  2. **整数伤害阈值敏感**：`roundi` 取整使倍率在阈值附近出现断崖（如 0.58 / 0.64 时单人弓手对崖径游击从 100% 跌到 8%）；本次取 `0.60`（24→14、30→18、42→25、投石手 20→12，弓手基础普攻 12 可一击清 12 HP 投石手）为稳定点。后续再调数值前请先跑 `tools/balance_sim.gd` 复核。
-  3. **战斗情报栏残留行**：`BattleScene._refresh_dashboard()` 原先不会清理上一场战斗遗留的情报行（走廊敌人 `enemy_1..3` 在 Boss 战仍显示）。V4-03 顺手修复：按当前 `unit_states` 清理过期行并按参战顺序（我方在前、敌方按 HP 降序）重排。
+- **遗留风险（V4-03 记录；溟月站位/保护与整数阈值已在 2.7 的 V4-03P 补丁处理）**：
+  1. **战斗无中途回复 + 阵亡雪球（未变，仍是整轮主因）**：营地仅一次（哨所之前）且固定回复 25% 最大 HP，据点休整不回 HP，阵亡队员仅能靠营地回到 25% HP（0 HP → 8 HP）。2.7 已消除「溟月被集火」与「阵亡角色占位」两条放大因素，但双人基准档的凯（尤其弓手 36~46 HP）仍可能在哨所后以约 40% HP 进 Boss，整轮偏难主要由本条导致；后续从营地复活/更高回复、Boss 前恢复点或路线模板（V4-08）方向处理。
+  2. **整数伤害阈值敏感（已在 2.7 处理）**：`roundi` 取整曾使倍率在阈值附近出现断崖（如 0.58 / 0.64 时单人弓手对崖径游击从 100% 跌到 8%）；V4-03 取 `0.60` 为稳定点，V4-03P 改为 `CombatResolver.roll_damage` 小数进位后倍率差异按累计伤害连续生效，不再依赖整数稳定点。
+  3. **战斗情报栏残留行（V4-03 已修）**：`BattleScene._refresh_dashboard()` 原先不会清理上一场战斗遗留的情报行（走廊敌人 `enemy_1..3` 在 Boss 战仍显示）。V4-03 顺手修复：按当前 `unit_states` 清理过期行并按参战顺序（我方在前、敌方按 HP 降序）重排。
+
+### 2.7 编队保护、阵亡离场与伤害进位（V4-03P 补丁：V4-03 遗留 #2 / #3 收尾）
+
+**#2 溟月站位与队友保护**
+- **编队纯逻辑 `scripts/combat/PartyFormation.gd`**（`RefCounted`，无战斗数学）：`BACKLINE_ROLES = [tide_sorceress, caster, support, healer, ranged]`，`is_backline(hero)`（显式 `formation_row: "back" / "front"` 可覆盖角色）；`placement_order(roster)` 先排前线（`max_hp` 高者优先、原顺序破平）再排后排；`assign_cells(roster)` 单人队沿用 `(1,0)`（保持 V4-03 单人证据与弓手直线几何），2 人及以上 前排 `(1,1)→(1,0)→(1,2)`、后排 `(0,1)→(0,0)→(0,2)`、溢出 x=2 列，互不重复；最终仍由 `GridBoard.place_unit` 校验地形并在被挡时回退扫描 x<3。双人队 = 凯 `(1,1)` 前排 + 溟月 `(0,1)` 后排。
+- **敌方目标规则 `PartyFormation.pick_enemy_target(origin, player_cells, unit_states)`**（`BattleScene._enemy_turn` 与 `balance_sim` 共用）：只选存活玩家（`hp > 0`）；曼哈顿最近；同距离优先 `max_hp` 更高者（前排承伤位）。四组遭遇中每个敌人到凯的距离严格小于到溟月（测试逐遭遇断言），因此凯存活时溟月不承受任何单体攻击；`_enemy_turn` 在无存活目标时判负（此前误判为胜利）。
+- **阵亡角色不再占位**：`BattleScene.reset_battle` 摆位跳过 `hp <= 0` 的主角/同伴（不 `place_unit`、不注册 AT，仍保留在 `unit_states` 供情报栏显示 0 HP），避免上一场倒地的角色在下一场以尸体占住最近格、让敌方单体攻击全部打空（模拟器同步修复；这是本轮查到的真实漏洞）。`_sync_roster_from_battle` 照常回写 HP，营地/新轮回可复活。
+- **溟月天赋「潮汐共鸣池」补强**：`TideResonanceSystem.camp_bonuses_for` 在溟月在队且补给充足（≥3）时除 `camp_stress_bonus +4` 外新增 `camp_heal_bonus +0.15`（`CAMP_HEAL_BONUS`）：营地休整回复 25%→40% 最大 HP，与疗养院设施加成叠加；补给不足或无溟月时不生效。`CampResolver.HEAL_RATIO` 核心常量不动。
+
+**#3 整数伤害阈值：小数进位**
+- `CombatResolver.roll_damage(target, raw)`（V4-03P）：对每个目标在战斗局部 `unit_states` 字典累积 `dmg_carry`，`dmg = floor(raw + carry + 0.5)`，回写 `carry = raw + carry - dmg`。首击与旧 `int(round(raw))` 完全一致；N 击总伤害 = `round(sum(raw))`，小数不再每击被抹平。旧 P2×1.08 与 P3×1.18 普通一击都取整为 9（10 击 90 vs 90）；现 10 击分别为 86（8/9 交替）与 94，倍率差异完整保留，调参不再出现「改 0.02 胜率断崖」。
+- 仅主命中走进位；碰撞（`COLLISION_DAMAGE_RATIO`）与地形（火 0.25 / 尖刺 0.2）维持原取整。`dmg_carry` 不写存档/不回落 roster，每场 `reset_battle` 重新生成 `unit_states` 即清零。`TideResonanceSystem.amplify_weak_damage` 仍在事件层后处理。
+
+**门禁**
+- `test_v403_balance_headless.gd` 152→**209** 断言：新增 `_test_party_formation`（职介分类/显式覆盖/三人队/单人保留 (1,0)/逆序输入/四遭遇距离严格更近/目标选择 tie-break 与阵亡跳过）、`_test_damage_carry`（首击、10 击 8.64/9.44 总额 86/94 与 +8 差、零伤、目标隔离、真实 resolver 10 连击）、`_test_v404_formation_and_resilience`（实机 BattleScene 站位、`_enemy_turn` 只打凯、营地 +15%、阵亡角色离场与 AT 不入队）。
+- 同步：`test_p2_companions` 营地叠加期望 0.1→0.25 并补 3 条潮汐营地回血断言（533→537）、F5/F7 目标格改为动态取溟月格；`test_o04_design` 营地界面 30%→45% 与朝向格动态；`test_o01_visual` 英雄格/闪白目标动态。
+
+**复核证据（`tools/balance_sim.gd`，已镜像编队/目标规则/阵亡离场并修正尸体偏差）**
+- 满血矩阵（40 种子，无天赋）：1 人三职业 × 4 普通遭遇 + Boss、2 人三职业 × 5 场仍 **30/30 全部 100% 胜率**；余血 单人普通 15~72% / 单人 Boss 23~30% / 双人普通 45~74% / 双人 Boss 36~46%；带 2 点通用天赋全部 100%，余血 42~78%，无碾压。
+- 整轮 `mode=run`（60 种子，无天赋 / 2 通用天赋；40 种子，2 职业分支天赋）：
+  - 无天赋：单人 0~10%；双人 战士 98% / 法师 0% / 弓手 0%。
+  - 通用天赋：单人三职业 100%；双人 战士 97% / 法师 85% / 弓手 0%。
+  - 职业分支天赋：单人三职业 100%；双人 战士 100% / 法师 33% / 弓手 0%。
+  - 双人弓手整轮仍偏弱：根因已不是溟月被集火（溟月不再挨单体攻击且通常存活到 Boss），而是凯（弓手 46 HP）在「单营地（哨所之前）→ 哨所 → 密室 → Boss」路线中带约 40% HP 进 Boss；单独测试 `hp_start >= 0.60` 时双人弓手 Boss 胜率 100%。这属于 2.6 风险 #1（无中途回复 / Boss 前无恢复点），留待后续批次；模拟器贪心 AI 在临近阈值时也会放大波动。
+- 实机截图：`downloads/v403p_duo_formation.png`（溟月 (0,1) 后排、凯 (1,1) 前排）、`downloads/v403p_down_hero_off_board.png`（凯 0 HP 离场仅情报栏显示 0/44，溟月照常在 (0,1)）。
 
 ---
 
@@ -262,12 +287,12 @@ res://
 ├── data/encounters/encounters.json # V4-02 普通遭遇配置表（敌人 + 地形）
 ├── scripts/
 │   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd
-│   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd（纯 RefCounted）
+│   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd / PartyFormation.gd（纯 RefCounted）
 │   └── dungeon/                    # LightSystem.gd / CampResolver.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / test_combat_headless.gd / test_cycle_quest_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（14 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（15 步；位掩码见脚本尾部说明）
 ```
 
 ---

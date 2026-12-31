@@ -114,7 +114,10 @@ func resolve_action(
 			if rng.randf() < crit_chance:
 				is_crit = true
 		var crit_mult := CRIT_MULT if is_crit else 1.0
-		var dmg := int(round(base_atk * dmg_ratio * weight * cover_mult * back_mult * crit_mult))
+		# V4-03P (V4-03 residual #3): fractional carry keeps multi-hit totals on the
+		# exact unrounded curve (sum then round) instead of snapping every hit to an
+		# integer, removing the win-rate cliffs when tuning multipliers by ~0.02.
+		var dmg := roll_damage(target, base_atk * dmg_ratio * weight * cover_mult * back_mult * crit_mult)
 		var hit_flags: Dictionary = {}
 		if is_back_attack:
 			hit_flags["back_attack"] = true
@@ -190,6 +193,20 @@ func resolve_action(
 		_gain_cp(attacker_id, cp_gain, unit_states, events)
 
 	return {"ok": true, "events": events}
+
+## V4-03P: rolls one raw (float) main-hit damage against a target, carrying the
+## fractional remainder in the battle-local target dictionary (`dmg_carry`).
+## The first hit equals `int(round(raw))` (carry starts at 0) and after N hits
+## the dealt total equals `int(round(sum(raw)))`, so 8 x 1.08 (8.64) yields
+## 9,9,8,9... instead of a flat 9 and 8 x 1.18 (9.44) keeps its +0.8 edge.
+## The carry never leaves `unit_states` (fresh every battle, not in saves/roster).
+static func roll_damage(target: Dictionary, raw: float) -> int:
+	if raw <= 0.0:
+		return 0
+	var carried := float(target.get("dmg_carry", 0.0)) + raw
+	var dmg := int(floor(carried + 0.5))
+	target["dmg_carry"] = carried - float(dmg)
+	return dmg
 
 func _apply_damage(unit_id: StringName, amount: int, unit_states: Dictionary, events: Array[Dictionary], flags: Dictionary = {}) -> void:
 	if amount <= 0:

@@ -578,7 +578,14 @@ func _run_tests() -> void:
 	_assert_eq(int(camp_no_tide.get("camp_stress_bonus", 0)), 25, "TIDE no camp bonus without Mingyue in party")
 	_assert_eq(int(TideResonanceSystem.camp_bonuses_for(tide_roster, 3, {}).get("camp_stress_bonus", 0)), 4, "TIDE camp bonus works from empty base bonuses")
 	var camp_other := TideResonanceSystem.camp_bonuses_for(tide_roster, 4, {"camp_heal_bonus": 0.1, "camp_stress_bonus": 25})
-	_approx(float(camp_other.get("camp_heal_bonus", 0.0)), 0.1, "TIDE camp bonuses preserve unrelated facility effects")
+	_approx(float(camp_other.get("camp_heal_bonus", 0.0)), 0.25, "V4-03P TIDE camp heal bonus stacks with facility effects (+0.15)")
+	_assert_eq(int(camp_other.get("camp_stress_bonus", 0)), 29, "V4-03P TIDE camp stress bonus still stacks (+4)")
+	var camp_tide_base := TideResonanceSystem.camp_bonuses_for(tide_roster, 3, {})
+	_approx(float(camp_tide_base.get("camp_heal_bonus", 0.0)), 0.15, "V4-03P TIDE camp heal bonus +15% with Mingyue and supplies >= 3")
+	var camp_tide_low_heal := TideResonanceSystem.camp_bonuses_for(tide_roster, 2, {})
+	_assert_true(not camp_tide_low_heal.has("camp_heal_bonus"), "V4-03P TIDE camp heal bonus withheld below 3 supplies")
+	var camp_no_tide_heal := TideResonanceSystem.camp_bonuses_for(tideless_roster, 6, {})
+	_assert_true(not camp_no_tide_heal.has("camp_heal_bonus"), "V4-03P TIDE camp heal bonus needs Mingyue in party")
 
 	# Weak / apology state lifecycle.
 	_assert_eq(TideResonanceSystem.weak_rounds_for(2, false), 0, "TIDE no weak state when supplies remain above low threshold")
@@ -869,7 +876,7 @@ func _run_tests() -> void:
 	# F5. Weak state amplifies incoming damage by +25% in the presentation layer.
 	var basic_spec := _basic_attack_spec()
 	_assert_eq(int(states[&"hero_2"]["hp"]), 32, "UI Mingyue at full 32 HP before enemy strike")
-	battle.call("_execute_action", &"enemy_1", basic_spec, Vector2i(1, 1))
+	battle.call("_execute_action", &"enemy_1", basic_spec, (battle.get("board") as GridBoard).get_unit_cell(&"hero_2"))
 	_assert_eq(int(states[&"hero_2"]["hp"]), 22, "UI weak Mingyue takes 8+2=10 from 哥布林斥候 basic attack (32 -> 22)")
 	_assert_true(str(battle.get("_log_text")).contains("受到 10 点伤害（HP 22）（示弱承伤）"), "UI damage log flags 示弱承伤")
 	_assert_true(_has_float_text(battle, "-10"), "UI amplified damage float shows -10")
@@ -913,8 +920,8 @@ func _run_tests() -> void:
 	tether["friendly_fire"] = true
 	tether["ally_only"] = true
 	tether["delay_at"] = 0.0
-	battle.call("_execute_action", &"hero_1", tether, Vector2i(1, 1))
-	_assert_eq(fboard.get_unit_cell(&"hero_2"), Vector2i(3, 1), "TEST tether pulls casting Mingyue from (1,1) to (3,1)")
+	battle.call("_execute_action", &"hero_1", tether, fboard.get_unit_cell(&"hero_2"))
+	_assert_eq(fboard.get_unit_cell(&"hero_2"), Vector2i(2, 1), "TEST tether pulls casting Mingyue from (0,1) to (2,1)")
 	_assert_eq(int(states[&"hero_2"]["cp"]), 67, "UI interrupt refund: 40+12 hit+15 refund = 67 CP")
 	_assert_eq(int(states[&"hero_2"].get("tide_weak_rounds", 0)), 2, "UI interrupted cast triggers 2 weak rounds")
 	_assert_true(bool(states[&"hero_2"].get("tide_apology_state", false)), "UI interrupted cast triggers apology state")

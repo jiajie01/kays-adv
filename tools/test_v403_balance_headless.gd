@@ -32,6 +32,13 @@ func _assert_true(cond: bool, label: String) -> void:
 		_failures.append(label)
 
 
+func _assert_false(cond: bool, label: String) -> void:
+	if not cond:
+		_passed += 1
+	else:
+		_failures.append(label)
+
+
 func _assert_almost(actual: float, expected: float, label: String) -> void:
 	if absf(actual - expected) <= 0.0001:
 		_passed += 1
@@ -56,7 +63,10 @@ func _run_tests() -> void:
 	_test_scaling_tiers()
 	_test_scaling_validation()
 	_test_boss_curve_constants()
+	_test_party_formation()
+	_test_damage_carry()
 	await _test_battle_setup_by_party_size()
+	await _test_v404_formation_and_resilience()
 
 	print("=== V4-03 Balance Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -395,5 +405,193 @@ func _test_battle_setup_by_party_size() -> void:
 	_assert_eq(int(states[&"enemy_1"]["hp"]), 24, "V4-03 restored duo enemy_1 HP back to 24")
 	_assert_eq(int(states[&"enemy_1"]["atk"]), 8, "V4-03 restored duo enemy_1 ATK back to 8")
 
+	main.queue_free()
+	await process_frame
+
+
+# ---------------------------------------------------------------------------
+# V4-03P (V4-03 residuals #2 / #3): role-aware formation + fractional carry.
+# ---------------------------------------------------------------------------
+
+
+func _test_party_formation() -> void:
+	var kai := {"id": &"hero_1", "role": &"vanguard_breaker", "max_hp": 44, "is_player": true}
+	var kai_mage := {"id": &"hero_1", "role": &"job_mage", "max_hp": 36, "is_player": true}
+	var kai_archer := {"id": &"hero_1", "role": &"job_archer", "max_hp": 38, "is_player": true}
+	var mingyue := {"id": &"hero_2", "role": &"tide_sorceress", "max_hp": 32, "is_player": true}
+	for job_hero in [kai, kai_mage, kai_archer]:
+		_assert_true(not PartyFormation.is_backline(job_hero), "V4-03P Kai job %s stays frontline" % str(job_hero["role"]))
+	_assert_true(PartyFormation.is_backline(mingyue), "V4-03P Mingyue tide_sorceress is backline")
+
+	var duo_cells: Dictionary = PartyFormation.assign_cells([kai, mingyue])
+	_assert_eq(duo_cells.get(&"hero_1", Vector2i(-1, -1)), Vector2i(1, 1), "V4-03P duo: Kai takes centre front (1,1)")
+	_assert_eq(duo_cells.get(&"hero_2", Vector2i(-1, -1)), Vector2i(0, 1), "V4-03P duo: Mingyue starts back row (0,1)")
+	var duo_mage: Dictionary = PartyFormation.assign_cells([kai_mage, mingyue])
+	_assert_eq(duo_mage.get(&"hero_1", Vector2i(-1, -1)), Vector2i(1, 1), "V4-03P duo mage: Kai still front (1,1)")
+	_assert_eq(duo_mage.get(&"hero_2", Vector2i(-1, -1)), Vector2i(0, 1), "V4-03P duo mage: Mingyue still back (0,1)")
+	var solo_cells: Dictionary = PartyFormation.assign_cells([kai])
+	_assert_eq(solo_cells.get(&"hero_1", Vector2i(-1, -1)), Vector2i(1, 0), "V4-03P solo keeps legacy (1,0) start")
+	var reversed: Dictionary = PartyFormation.assign_cells([mingyue, kai])
+	_assert_eq(reversed.get(&"hero_1", Vector2i(-1, -1)), Vector2i(1, 1), "V4-03P formation is role-based, not roster-order based (Kai front)")
+	_assert_eq(reversed.get(&"hero_2", Vector2i(-1, -1)), Vector2i(0, 1), "V4-03P formation is role-based, not roster-order based (Mingyue back)")
+	var tank := {"id": &"hero_9", "role": &"vanguard_breaker", "max_hp": 50, "is_player": true}
+	var trio: Dictionary = PartyFormation.assign_cells([kai, mingyue, tank])
+	_assert_eq(trio.get(&"hero_9", Vector2i(-1, -1)), Vector2i(1, 1), "V4-03P trio: sturdiest frontline takes (1,1)")
+	_assert_eq(trio.get(&"hero_1", Vector2i(-1, -1)), Vector2i(1, 0), "V4-03P trio: second frontline takes (1,0)")
+	_assert_eq(trio.get(&"hero_2", Vector2i(-1, -1)), Vector2i(0, 1), "V4-03P trio: backline takes (0,1)")
+	var forced_back := {"id": &"hero_x", "role": &"vanguard_breaker", "max_hp": 60, "formation_row": "back"}
+	_assert_true(PartyFormation.is_backline(forced_back), "V4-03P explicit formation_row=back overrides role")
+	var forced_front := {"id": &"hero_y", "role": &"tide_sorceress", "max_hp": 20, "formation_row": "front"}
+	_assert_true(not PartyFormation.is_backline(forced_front), "V4-03P explicit formation_row=front overrides role")
+	_assert_eq(PartyFormation.assign_cells([]).size(), 0, "V4-03P empty roster assigns no cells")
+
+	# Every enemy in every shipped encounter must be strictly closer to Kai than to Mingyue.
+	for enc_id in ["goblin_patrol", "shield_outpost", "crag_skirmishers", "abyss_cult"]:
+		var enc: Dictionary = EncounterTable.get_encounter(StringName(enc_id))
+		var kai_pos: Vector2i = duo_cells[&"hero_1"]
+		var ming_pos: Vector2i = duo_cells[&"hero_2"]
+		var all_closer := true
+		for ud in enc.get("units", []):
+			var ecell: Vector2i = ud["cell"]
+			var dk := absi(ecell.x - kai_pos.x) + absi(ecell.y - kai_pos.y)
+			var dm := absi(ecell.x - ming_pos.x) + absi(ecell.y - ming_pos.y)
+			if dk >= dm:
+				all_closer = false
+		_assert_true(all_closer, "V4-03P every enemy in %s is strictly closer to Kai than Mingyue" % enc_id)
+
+	# pick_enemy_target: nearest living hero; equal distance -> higher max_hp; dead skipped.
+	var states := {
+		&"hero_1": {"is_player": true, "hp": 44, "max_hp": 44},
+		&"hero_2": {"is_player": true, "hp": 32, "max_hp": 32},
+	}
+	var occ := {Vector2i(1, 1): &"hero_1", Vector2i(0, 1): &"hero_2", Vector2i(5, 1): &"enemy_2"}
+	_assert_eq(PartyFormation.pick_enemy_target(Vector2i(5, 1), occ, states), Vector2i(1, 1), "V4-03P nearest living hero is frontliner Kai at (1,1)")
+	var occ_tie := {Vector2i(1, 0): &"hero_1", Vector2i(0, 1): &"hero_2"}
+	_assert_eq(PartyFormation.pick_enemy_target(Vector2i(1, 2), occ_tie, states), Vector2i(1, 0), "V4-03P distance tie goes to the higher max_hp hero (Kai 44 > Mingyue 32)")
+	var states_sturdy_ming := states.duplicate(true)
+	states_sturdy_ming[&"hero_2"]["max_hp"] = 60
+	_assert_eq(PartyFormation.pick_enemy_target(Vector2i(1, 2), occ_tie, states_sturdy_ming), Vector2i(0, 1), "V4-03P tie goes to whichever hero has higher max_hp")
+	var states_dead := states.duplicate(true)
+	states_dead[&"hero_1"]["hp"] = 0
+	_assert_eq(PartyFormation.pick_enemy_target(Vector2i(5, 1), occ, states_dead), Vector2i(0, 1), "V4-03P downed Kai is skipped; living Mingyue becomes the target")
+	var states_all_dead := states.duplicate(true)
+	states_all_dead[&"hero_1"]["hp"] = 0
+	states_all_dead[&"hero_2"]["hp"] = 0
+	_assert_eq(PartyFormation.pick_enemy_target(Vector2i(5, 1), occ, states_all_dead), Vector2i(-1, -1), "V4-03P no living hero returns (-1,-1)")
+
+
+func _carry_sequence(raw: float, hits: int) -> Dictionary:
+	var target: Dictionary = {}
+	var amounts: Array[int] = []
+	var total := 0
+	for _i in range(hits):
+		var dmg := CombatResolver.roll_damage(target, raw)
+		amounts.append(dmg)
+		total += dmg
+	return {"amounts": amounts, "total": total, "carry": float(target.get("dmg_carry", 0.0))}
+
+
+func _resolver_hit_total(ratio: float, hits: int) -> int:
+	var board := GridBoard.new(7, 3)
+	var atq := ATQueue.new()
+	var resolver := CombatResolver.new()
+	var units: Dictionary = {
+		&"hero_t": {"id": &"hero_t", "hp": 100, "max_hp": 100, "cp": 100, "stress": 0, "atk": 8, "speed": 10.0, "is_player": true},
+		&"dummy": {"id": &"dummy", "hp": 1000, "max_hp": 1000, "cp": 0, "stress": 0, "atk": 0, "speed": 5.0, "is_player": false},
+	}
+	board.place_unit(&"hero_t", Vector2i(1, 1))
+	board.place_unit(&"dummy", Vector2i(4, 1))
+	atq.register_unit(&"hero_t", true, 10.0)
+	atq.register_unit(&"dummy", false, 5.0)
+	var spec := {"cp_cost": 0, "damage_ratio": ratio, "shape": &"single", "radius": 1}
+	var total := 0
+	for _i in range(hits):
+		var out: Dictionary = resolver.resolve_action(&"hero_t", spec, Vector2i(4, 1), board, atq, units, null, {})
+		for ev in out.get("events", []):
+			if StringName(str(ev.get("type", ""))) == &"damage" and StringName(str(ev.get("unit_id", ""))) == &"dummy":
+				total += int(ev.get("amount", 0))
+	return total
+
+
+func _test_damage_carry() -> void:
+	var first: Dictionary = {}
+	_assert_eq(CombatResolver.roll_damage(first, 8.64), 9, "V4-03P first carry hit equals round(8.64) = 9")
+	_assert_almost(float(first.get("dmg_carry", 0.0)), -0.36, "V4-03P first carry keeps the -0.36 remainder")
+	_assert_eq(CombatResolver.roll_damage({}, 0.0), 0, "V4-03P zero raw damage rolls 0")
+	var zero_target: Dictionary = {}
+	_assert_eq(CombatResolver.roll_damage(zero_target, 0.0), 0, "V4-03P zero raw leaves no carry key")
+	_assert_false(zero_target.has("dmg_carry"), "V4-03P zero raw never creates carry state")
+
+	var p2_seq := _carry_sequence(8.64, 10)
+	_assert_eq(p2_seq["total"], 86, "V4-03P 10 hits x 8.64 total round(86.4) = 86")
+	_assert_true((p2_seq["amounts"] as Array).has(8) and (p2_seq["amounts"] as Array).has(9), "V4-03P 8.64 hits alternate 8 and 9 instead of a flat 9")
+	_assert_eq(int((p2_seq["amounts"] as Array)[0]), 9, "V4-03P 8.64 first hit is 9")
+	var p3_seq := _carry_sequence(9.44, 10)
+	_assert_eq(p3_seq["total"], 94, "V4-03P 10 hits x 9.44 total round(94.4) = 94")
+	_assert_eq(int(p3_seq["total"]) - int(p2_seq["total"]), 8, "V4-03P P3/P2 10-hit spread keeps the full +0.8 per hit (was 0 under per-hit rounding)")
+	var one_hit_p2 := _carry_sequence(8.64, 1)
+	var one_hit_p3 := _carry_sequence(9.44, 1)
+	_assert_eq(one_hit_p2["total"], one_hit_p3["total"], "V4-03P single hit still matches old per-hit rounding (both 9)")
+	var iso_a: Dictionary = {}
+	var iso_b: Dictionary = {}
+	CombatResolver.roll_damage(iso_a, 8.64)
+	CombatResolver.roll_damage(iso_a, 8.64)
+	_assert_eq(CombatResolver.roll_damage(iso_b, 8.64), 9, "V4-03P carry state is isolated per target dictionary")
+	_assert_true(not is_equal_approx(float(iso_a.get("dmg_carry", 0.0)), float(iso_b.get("dmg_carry", 0.0))), "V4-03P independent targets keep independent carries")
+
+	# Real resolver loop: 10 basic hits with atk 8 at P2 / P3 ratios.
+	_assert_eq(_resolver_hit_total(1.08, 10), 86, "V4-03P resolver 10 hits at P2 x1.08 deal 86 total")
+	_assert_eq(_resolver_hit_total(1.18, 10), 94, "V4-03P resolver 10 hits at P3 x1.18 deal 94 total")
+	_assert_eq(_resolver_hit_total(1.08, 1), 9, "V4-03P resolver first P2 hit still 9")
+	_assert_eq(_resolver_hit_total(1.18, 1), 9, "V4-03P resolver first P3 hit still 9")
+
+
+func _test_v404_formation_and_resilience() -> void:
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var session: GameSession = main.get("session")
+	var battle: Control = main.get("screens")[&"battle"]
+	if session == null or battle == null or session.roster.size() != 2:
+		_assert_true(false, "V4-03P fresh session/battle available with two heroes")
+		main.queue_free()
+		await process_frame
+		return
+	session.pending_boss_id = &""
+	session.pending_encounter_id = &""
+	battle.call("reset_battle")
+	await process_frame
+	var board: GridBoard = battle.get("board")
+	_assert_eq(board.get_unit_cell(&"hero_1"), Vector2i(1, 1), "V4-03P battle places Kai at centre front (1,1)")
+	_assert_eq(board.get_unit_cell(&"hero_2"), Vector2i(0, 1), "V4-03P battle places Mingyue back at (0,1)")
+	_assert_eq((board._occupants as Dictionary).size(), 5, "V4-03P duo battle board still holds 5 units")
+
+	# Actual enemy turn: enemy_2 adjacent to the front row attacks Kai, never backline Mingyue.
+	var states0: Dictionary = battle.get("unit_states")
+	var kai_hp0 := int(states0[&"hero_1"]["hp"])
+	var ming_hp0 := int(states0[&"hero_2"]["hp"])
+	battle.set("active_actor", &"enemy_2")
+	battle.call("_enemy_turn")
+	_assert_true(int(states0[&"hero_1"]["hp"]) < kai_hp0, "V4-03P enemy basic attack lands on frontliner Kai")
+	_assert_eq(int(states0[&"hero_2"]["hp"]), ming_hp0, "V4-03P backline Mingyue takes no damage while Kai stands in front")
+
+	var camp: Dictionary = TideResonanceSystem.camp_bonuses_for(session.roster, 4, {})
+	_assert_almost(float(camp.get("camp_heal_bonus", 0.0)), 0.15, "V4-03P duo camp rest heals +15% max HP with supplies")
+	_assert_almost(float(camp.get("camp_heal_bonus", 0.0)), TideResonanceSystem.CAMP_HEAL_BONUS, "V4-03P camp heal bonus matches TideResonanceSystem.CAMP_HEAL_BONUS")
+	_assert_eq(int(camp.get("camp_stress_bonus", 0)), 4, "V4-03P camp stress bonus unchanged (+4)")
+
+	# A hero downed in a previous battle must not be placed on the board or queued in AT.
+	session.roster[0]["hp"] = 0
+	battle.call("reset_battle")
+	await process_frame
+	board = battle.get("board")
+	_assert_eq(board.get_unit_cell(&"hero_1"), Vector2i(-1, -1), "V4-03P downed Kai is not placed on the board")
+	_assert_eq(board.get_unit_cell(&"hero_2"), Vector2i(0, 1), "V4-03P living Mingyue still placed at (0,1)")
+	var atq: ATQueue = battle.get("at_queue")
+	_assert_true(atq.get_entry_snapshot(&"hero_1").is_empty(), "V4-03P downed Kai is not registered in AT queue")
+	_assert_true(not atq.get_entry_snapshot(&"hero_2").is_empty(), "V4-03P living Mingyue is registered in AT queue")
+	var st: Dictionary = battle.get("unit_states")
+	_assert_true(st.has(&"hero_1") and int(st[&"hero_1"]["hp"]) == 0, "V4-03P downed Kai remains in unit_states for dashboard")
+	_assert_eq((board._occupants as Dictionary).size(), 4, "V4-03P board holds 4 units (Mingyue + 3 enemies) when Kai is downed")
 	main.queue_free()
 	await process_frame

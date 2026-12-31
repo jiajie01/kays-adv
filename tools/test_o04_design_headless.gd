@@ -466,7 +466,8 @@ func _run_tests() -> void:
 	_assert_true(str(battle.get("_status_label").text).contains("光照 bright"), "O-04 battle status shows light tier")
 	_assert_eq(CombatResolver.get_facing(battle_states[&"hero_1"]), Vector2i.RIGHT, "O-04 player unit defaults to facing right")
 	_assert_eq(CombatResolver.get_facing(battle_states[&"enemy_1"]), Vector2i.LEFT, "O-04 enemy unit defaults to facing left")
-	_assert_true(str(cell_views[Vector2i(1, 0)].text).contains("→"), "O-04 player cell shows facing arrow →")
+	var hero_cell_v404: Vector2i = (battle.get("board") as GridBoard).get_unit_cell(&"hero_1")
+	_assert_true(str(cell_views[hero_cell_v404].text).contains("→"), "O-04 player cell shows facing arrow →")
 	_assert_true(str(cell_views[Vector2i(5, 0)].text).contains("←"), "O-04 enemy cell shows facing arrow ←")
 
 	# Back attack preview hint (hostile target facing away).
@@ -599,12 +600,12 @@ func _run_tests() -> void:
 	main.call("show_screen", &"camp")
 	await process_frame
 	var camp: Control = main.get("screens")[&"camp"]
-	_assert_true(str(camp.get("_rule_label").text).contains("30%"), "O-04 camp hint reflects sanitarium Lv2 heal 30%")
+	_assert_true(str(camp.get("_rule_label").text).contains("45%"), "O-04 camp hint reflects sanitarium Lv2 + Mingyue heal 45%")
 	_assert_true(str(camp.get("_rule_label").text).contains("29 压力"), "O-04 camp hint reflects sanitarium Lv2 destress 25 + 溟月潮汐共鸣 +4")
 	session.roster[0]["hp"] = 10
 	session.roster[0]["stress"] = 70
 	camp.call("_on_rest")
-	_assert_eq(int(session.roster[0]["hp"]), 23, "O-04 camp rest heals 30% at sanitarium Lv2 (10 -> 23 of 44)")
+	_assert_eq(int(session.roster[0]["hp"]), 30, "O-04 camp rest heals 45% at sanitarium Lv2 + Mingyue (10 -> 30 of 44)")
 	_assert_eq(int(session.roster[0]["stress"]), 41, "O-04 camp rest destresses 29 at sanitarium Lv2 (70 -> 41: 25 + 溟月潮汐共鸣 4)")
 
 	print("=== O-04 Design Items Self-Test Summary ===")

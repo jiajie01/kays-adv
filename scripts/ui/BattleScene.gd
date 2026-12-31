@@ -185,18 +185,28 @@ func _setup_combat() -> void:
 		unit_states[copy["id"]] = copy
 
 	# Dynamic party placement from actual roster: supports solo Kai or any future companions.
-	var player_cells := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(1, 2), Vector2i(0, 1), Vector2i(0, 0), Vector2i(0, 2)]
+	# V4-03P (V4-03 residual #2): role-aware formation - the frontline hero takes the
+	# centre front cell (1,1) and backline casters (e.g. Mingyue) start one tile behind
+	# on (0,1), so the enemy "nearest target" AI hits the tank first instead of the
+	# fragile caster. Pure logic lives in PartyFormation (RefCounted, no combat math).
+	var preferred_cells: Dictionary = PartyFormation.assign_cells(session.roster)
 	var used_cells: Dictionary = {}
 	var placed_players: Array[StringName] = []
 	for hero in session.roster:
 		var uid := StringName(str(hero.get("id", "")))
-		if uid == &"" or not unit_states.has(uid):
+		if uid == &"" or not unit_states.has(uid) or placed_players.has(uid):
+			continue
+		# V4-03P: a hero who fell in the previous battle must not stand on the board
+		# as a corpse: enemies would waste attacks on an un-hittable nearest target
+		# while the living ally is ignored. Downed heroes stay in unit_states (for
+		# the dashboard / post-battle sync) but are neither placed nor queued.
+		if int(unit_states[uid].get("hp", 0)) <= 0:
 			continue
 		var chosen := Vector2i(-1, -1)
-		for cell in player_cells:
-			if not used_cells.has(cell) and board.place_unit(uid, cell):
-				chosen = cell
-				break
+		if preferred_cells.has(uid):
+			var preferred: Vector2i = preferred_cells[uid]
+			if not used_cells.has(preferred) and board.place_unit(uid, preferred):
+				chosen = preferred
 		if chosen.x < 0:
 			for y in range(board.height):
 				if chosen.x >= 0:
@@ -1246,19 +1256,11 @@ func _begin_turn() -> void:
 
 
 func _enemy_turn() -> void:
-	var target_cell := Vector2i(-1, -1)
-	var best_dist := INF
-	var origin := board.get_unit_cell(active_actor)
-	for cell in board._occupants:
-		var uid := board.get_unit_at(cell)
-		if uid == &"" or not unit_states.has(uid):
-			continue
-		if not bool(unit_states[uid].get("is_player", false)):
-			continue
-		var dist := absi(cell.x - origin.x) + absi(cell.y - origin.y)
-		if dist < best_dist:
-			best_dist = dist
-			target_cell = cell
+	# V4-03P: nearest living hero; equal distance prefers the sturdier frontliner;
+	# dead heroes are skipped (shared pure rule in PartyFormation).
+	var target_cell: Vector2i = PartyFormation.pick_enemy_target(
+		board.get_unit_cell(active_actor), board._occupants, unit_states
+	)
 	if target_cell.x >= 0:
 		var spec: Dictionary = BASIC_ATTACK
 		if active_actor == boss_id and boss_phase != null:
@@ -1268,7 +1270,8 @@ func _enemy_turn() -> void:
 			_boss_counter_turn = false
 		_execute_action(active_actor, spec, target_cell)
 	else:
-		_end_battle(true)
+		# V4-03P: no living hero left to hit -> defeat (was wrongly treated as victory).
+		_end_battle(false)
 
 
 func _on_skill_selected(index: int) -> void:

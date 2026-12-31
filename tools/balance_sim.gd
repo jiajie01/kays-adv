@@ -113,7 +113,7 @@ func _run() -> void:
 
 	if mode == "run":
 		print("=== FULL RUN MODE (corridor -> camp -> outpost -> boss) talents=[%s] runs=%d ===" % [talents_csv, runs])
-		print("%-22s %7s %7s %7s %7s %6s %7s %6s" % ["setup", "runWin%", "reach2%", "reachB%", "bossWin%", "hp%", "sup", "apol"])
+		print("%-22s %7s %7s %7s %7s %6s %6s %6s %6s" % ["setup", "runWin%", "reach2%", "reachB%", "bossWin%", "bHp%", "hp%", "sup", "apol"])
 		for setup in setups:
 			if only_label != "" and not str(setup["label"]).contains(only_label):
 				continue
@@ -124,6 +124,7 @@ func _run() -> void:
 			var sum_hp := 0.0
 			var sum_sup := 0.0
 			var sum_apol := 0.0
+			var sum_boss_hp := 0.0
 			for i in range(runs):
 				var seedv := 2000 + i * 29 + (i * i) % 17
 				var r := _run_dungeon(setup, seedv, talents_csv, trace and i == 0 and not _traced_any.has(str(setup["label"])))
@@ -135,15 +136,17 @@ func _run() -> void:
 				sum_hp += float(r["hp_pct"])
 				sum_sup += float(r["supplies_left"])
 				sum_apol += float(r["apologies"])
+				sum_boss_hp += float(r.get("boss_entry_hp", 0.0))
 				if bool(r["reached_outpost"]):
 					reach_outpost += 1
 				if bool(r["reached_boss"]):
 					reach_boss += 1
-			print("%-22s %6.0f%% %6.0f%% %6.0f%% %6.0f%% %5.0f%% %6.1f %6.2f" % [
+			print("%-22s %6.0f%% %6.0f%% %6.0f%% %6.0f%% %5.0f%% %5.0f%% %6.1f %6.2f" % [
 				str(setup["label"]), 100.0 * float(win) / total,
 				100.0 * float(reach_outpost) / total,
 				100.0 * float(reach_boss) / total,
 				(100.0 * float(win) / float(reach_boss)) if reach_boss > 0 else 0.0,
+				100.0 * sum_boss_hp / total,
 				100.0 * sum_hp / total, sum_sup / total, sum_apol / total,
 			])
 		quit(0)
@@ -208,7 +211,7 @@ func _run_dungeon(setup: Dictionary, seed_val: int, talents_csv: String, trace: 
 	var supplies := int(ov.get("sup", "6"))
 	var light := 100
 	var apologies := 0
-	var out := {"victory": false, "stage": "corridor", "hp_pct": 0.0, "supplies_left": supplies, "apologies": 0, "reached_outpost": false, "reached_boss": false}
+	var out := {"victory": false, "stage": "corridor", "hp_pct": 0.0, "supplies_left": supplies, "apologies": 0, "reached_outpost": false, "reached_boss": false, "boss_entry_hp": 0.0}
 
 	# Node 0: corridor battle
 	var crit_bonus := float(LightSystem.new(light, supplies).get_modifiers()["player_crit_bonus"])
@@ -265,6 +268,7 @@ func _run_dungeon(setup: Dictionary, seed_val: int, talents_csv: String, trace: 
 	supplies = int(st4["supplies"])
 	out["reached_boss"] = true
 	out["stage"] = "boss"
+	out["boss_entry_hp"] = _party_hp_pct(party)
 	crit_bonus = float(LightSystem.new(light, supplies).get_modifiers()["player_crit_bonus"])
 	var fb := _fight(party, "boss_abyss_warden", supplies, 1, seed_val + 37, crit_bonus, trace)
 	party = fb["party_out"]
@@ -396,12 +400,24 @@ class SimFight:
 		return tier
 
 	func _setup_units() -> void:
-		var player_cells: Array = [Vector2i(1, 0), Vector2i(1, 1)]
+		# V4-03P: mirror BattleScene's role-aware formation (Kai front (1,1), Mingyue back (0,1)).
+		var preferred: Dictionary = PartyFormation.assign_cells(party_in)
+		var used: Dictionary = {}
 		for i in range(party_in.size()):
 			var u: Dictionary = party_in[i]
+			u.erase("dmg_carry")
 			var uid := StringName(str(u["id"]))
 			unit_states[uid] = u
-			board.place_unit(uid, player_cells[i])
+			# V4-03P: heroes downed in a previous battle stay off the board (mirror BattleScene).
+			if int(u.get("hp", 0)) <= 0:
+				continue
+			var pcell: Vector2i = preferred.get(uid, Vector2i(-1, -1))
+			if pcell.x < 0 or used.has(pcell) or not board.place_unit(uid, pcell):
+				for c in PartyFormation.BACK_ROW_ORDER:
+					if not used.has(c) and board.place_unit(uid, c):
+						pcell = c
+						break
+			used[pcell] = true
 			at_queue.register_unit(uid, true, float(u["speed"]))
 		var tier := _tier()
 		if encounter == "boss_abyss_warden":
@@ -542,19 +558,10 @@ class SimFight:
 		return spec
 
 	func _enemy_turn(actor_id: StringName) -> void:
-		var origin := board.get_unit_cell(actor_id)
-		var target_cell := Vector2i(-1, -1)
-		var best_dist := INF
-		for cell in board._occupants:
-			var uid := board.get_unit_at(cell)
-			if uid == &"" or not unit_states.has(uid):
-				continue
-			if not bool(unit_states[uid].get("is_player", false)):
-				continue
-			var dist := absi(cell.x - origin.x) + absi(cell.y - origin.y)
-			if dist < best_dist:
-				best_dist = dist
-				target_cell = cell
+		# V4-03P: same nearest-living-tank rule as BattleScene._enemy_turn.
+		var target_cell: Vector2i = PartyFormation.pick_enemy_target(
+			board.get_unit_cell(actor_id), board._occupants, unit_states
+		)
 		if target_cell.x < 0:
 			return
 		var spec: Dictionary = BASIC_ATTACK
@@ -723,7 +730,7 @@ class SimFight:
 				var tf := CombatResolver.get_facing(t)
 				if to_att != Vector2i.ZERO and (to_att.x * tf.x + to_att.y * tf.y) < 0:
 					back_mult = 1.25
-				var dmg := float(round(base_atk * ratio * weight * cover_mult * back_mult))
+				var dmg := base_atk * ratio * weight * cover_mult * back_mult
 				score += minf(dmg, float(int(t["hp"])))
 				if dmg >= float(int(t["hp"])):
 					score += 0.2 * float(int(t["hp"])) + float(t.get("atk", 8)) * 1.0

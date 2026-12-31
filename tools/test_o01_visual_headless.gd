@@ -145,7 +145,8 @@ func _run_tests() -> void:
 	_assert_true(str((hero_row["stat"] as Label).text).contains("HP"), "O-01 dashboard shows HP/CP/stress")
 	_assert_eq(int((hero_row["bar"] as ProgressBar).value), 100, "O-01 hero HP gauge starts full")
 	var cell_views: Dictionary = battle.get("_cell_views")
-	var hero_tile: Button = cell_views[Vector2i(1, 0)]
+	var hero_cell: Vector2i = (battle.get("board") as GridBoard).get_unit_cell(&"hero_1")
+	var hero_tile: Button = cell_views[hero_cell]
 	_assert_true(hero_tile.has_meta("hp_bar") or hero_tile.get_child_count() > 0, "O-01 grid tile has HP gauge child")
 	var wall_tile: Button = cell_views[Vector2i(6, 0)]
 	var cover_tile: Button = cell_views[Vector2i(3, 0)]
@@ -220,7 +221,7 @@ func _run_tests() -> void:
 		var srect: Rect2 = hero_stage.get_global_transform() * hero_stage.get_sprite_rect_local()
 		_assert_true(hero_tile.get_global_rect().encloses(srect),
 			"V3-04 full 64x64 sprite frame rect stays inside its grid tile")
-	_assert_eq(hero_tile.z_index, 0, "V3-04 row 0 tiles z_index 0")
+	_assert_eq((cell_views[Vector2i(1, 0)] as Control).z_index, 0, "V3-04 row 0 tiles z_index 0")
 	_assert_eq((cell_views[Vector2i(0, 2)] as Control).z_index, 2, "V3-04 row 2 tiles z_index 2 (Y order)")
 
 	# Standalone deterministic state-machine walk: idle/run/attack|cast/defense/hurt-death.
@@ -264,7 +265,7 @@ func _run_tests() -> void:
 		var at_bottom := at_bar_ctrl.get_global_rect().end.y
 		battle.call("_spawn_banner", "INTERRUPT!")
 		battle.call("_spawn_float_text", Vector2i(5, 0), "-12345", Color(1, 0.3, 0.3), 17)
-		battle.call("_flash_target_cell", Vector2i(1, 0))
+		battle.call("_flash_target_cell", hero_cell)
 		var found_banner_below_at := false
 		var found_float_below_at := false
 		for child in fx_layer_ctrl.get_children():
@@ -278,9 +279,9 @@ func _run_tests() -> void:
 		_assert_true(found_banner_below_at, "V3-04 INTERRUPT! banner sits below AT bar without covering slots")
 		_assert_true(found_float_below_at, "V3-04 float text starts below AT bar safe boundary")
 		var flash_map: Dictionary = battle.get("_flash_overlays")
-		_assert_true(flash_map.has(Vector2i(1, 0)), "V3-04 flash overlay spawned on target cell")
-		if flash_map.has(Vector2i(1, 0)):
-			var frect := (flash_map[Vector2i(1, 0)] as ColorRect).get_global_rect()
+		_assert_true(flash_map.has(hero_cell), "V3-04 flash overlay spawned on target cell")
+		if flash_map.has(hero_cell):
+			var frect := (flash_map[hero_cell] as ColorRect).get_global_rect()
 			var vrect := hero_tile.get_global_rect()
 			_assert_true(vrect.encloses(frect) and frect.size.x < vrect.size.x, "V3-04 flash overlay restricted to unit sprite body")
 
