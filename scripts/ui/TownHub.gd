@@ -156,6 +156,7 @@ func _on_enter_dungeon() -> void:
 		session.current_node = -1
 	session.expedition_active = true
 	session.pending_boss_id = &""
+	session.pending_encounter_id = &""
 	session.log_event("进入迷宫，光照 %d，补给 %d。" % [session.light_system.light, session.get_supplies()])
 	navigate.emit(&"dungeon")
 

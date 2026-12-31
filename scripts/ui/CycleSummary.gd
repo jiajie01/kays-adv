@@ -60,6 +60,7 @@ func _on_start_next_cycle() -> void:
 		session.expedition_active = false
 		session.battle_session_active = false
 		session.pending_boss_id = &""
+		session.pending_encounter_id = &""
 		session.reset_economy_for_cycle(next_state.cycle_number)
 		# V4-01: Meta bond persists across cycles; Cycle Local weak/apology states reset.
 		TideResonanceSystem.ensure_meta(next_state)

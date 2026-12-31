@@ -95,6 +95,10 @@ var boss_phase: BossPhaseController = null
 var boss_id: StringName = &""
 var _boss_counter_turn: bool = false
 
+# V4-02: data-driven normal encounter currently loaded (empty during boss battles)
+var encounter_id: StringName = &""
+var _encounter_name: String = ""
+
 # O-04: light-derived combat environment (dungeon light modifiers snapshot)
 var _light_modifiers: Dictionary = {}
 var _crit_fx_count: int = 0
@@ -163,6 +167,8 @@ func _setup_combat() -> void:
 	_active_turn_counts_in_round = true
 	boss_phase = null
 	boss_id = &""
+	encounter_id = &""
+	_encounter_name = ""
 	_boss_counter_turn = false
 	_light_modifiers = {}
 	if session != null and session.light_system != null:
@@ -212,29 +218,32 @@ func _setup_combat() -> void:
 	else:
 		_setup_normal_encounter()
 
-	board.set_terrain(Vector2i(3, 0), GridBoard.TerrainType.COVER)
-	board.set_terrain(Vector2i(4, 2), GridBoard.TerrainType.HAZARD_SPIKE)
-	board.set_terrain(Vector2i(6, 0), GridBoard.TerrainType.WALL)
 
-
+## V4-02: normal encounters (enemies + terrain) come from data/encounters/encounters.json.
+## `session.pending_encounter_id` selects the entry; empty/unknown falls back to the default
+## baseline (`goblin_patrol`), which mirrors the legacy hard-coded encounter exactly.
 func _setup_normal_encounter() -> void:
-	var enemies := [
-		{"id": &"enemy_1", "name": "哥布林斥候", "hp": 24, "max_hp": 24, "cp": 0, "stress": 0, "atk": 8, "speed": 10.0, "is_player": false},
-		{"id": &"enemy_2", "name": "哥布林矛兵", "hp": 30, "max_hp": 30, "cp": 0, "stress": 0, "atk": 10, "speed": 9.0, "is_player": false},
-		{"id": &"enemy_3", "name": "哥布林头目", "hp": 42, "max_hp": 42, "cp": 0, "stress": 0, "atk": 12, "speed": 8.0, "is_player": false},
-	]
-	for enemy in enemies:
-		unit_states[enemy["id"]] = enemy
-	board.place_unit(&"enemy_1", Vector2i(5, 0))
-	board.place_unit(&"enemy_2", Vector2i(5, 1))
-	board.place_unit(&"enemy_3", Vector2i(6, 2))
-	at_queue.register_unit(&"enemy_1", false, 10.0)
-	at_queue.register_unit(&"enemy_2", false, 9.0)
-	at_queue.register_unit(&"enemy_3", false, 8.0)
+	var pending := StringName(str(session.pending_encounter_id)) if session != null else &""
+	var enc: Dictionary = EncounterTable.get_encounter(pending if pending != &"" else EncounterTable.default_id())
+	encounter_id = StringName(str(enc.get("id", "")))
+	_encounter_name = str(enc.get("name", ""))
+	for t in enc.get("terrain", []):
+		board.set_terrain(t["cell"], int(t["type"]))
+	for unit_def in enc.get("units", []):
+		var uid := StringName(str(unit_def["id"]))
+		var cell: Vector2i = unit_def["cell"]
+		var state: Dictionary = unit_def.duplicate(true)
+		state.erase("cell")
+		unit_states[uid] = state
+		board.place_unit(uid, cell)
+		at_queue.register_unit(uid, false, float(state["speed"]))
 
 
 ## T-20: final boss encounter (boss + 2 adds), driven by BossPhaseController.
+## V4-02: boss battles keep the default encounter's terrain as the baseline layout.
 func _setup_boss_encounter(p_boss_id: StringName) -> void:
+	for t in EncounterTable.default_terrain():
+		board.set_terrain(t["cell"], int(t["type"]))
 	boss_id = p_boss_id
 	boss_phase = BossPhaseController.new(p_boss_id)
 	var def := BossPhaseController.get_boss_definition(p_boss_id)
@@ -430,7 +439,7 @@ func _refresh_ui() -> void:
 	var crit_pct := int(round(float(_light_modifiers.get("player_crit_bonus", 0.0)) * 100.0))
 	var enemy_stress_mult := float(_light_modifiers.get("enemy_stress_mult", 1.0))
 	if _banner_label != null:
-		var encounter := "终末守望者" if boss_id != &"" else "哥布林遭遇战"
+		var encounter := "终末守望者" if boss_id != &"" else (_encounter_name if _encounter_name != "" else "遭遇战")
 		var phase_note := ""
 		if boss_phase != null:
 			phase_note = " · P%d" % int(boss_phase.phase)
@@ -1595,6 +1604,7 @@ func _end_battle(victory: bool) -> void:
 	GameState.get_cycle_state().gold += gold
 	_sync_roster_from_battle()
 	session.pending_boss_id = &""
+	session.pending_encounter_id = &""
 	session.battle_session_active = false
 	if gold > 0:
 		session.log_event("战斗胜利，获得战利品 %d 金币。" % gold)

@@ -5,6 +5,8 @@ signal save_requested
 signal load_requested
 
 const AMBUSH_BASE_CHANCE: float = 0.3
+## V4-02: light-caused camp ambush pulls this encounter from data/encounters/encounters.json.
+const AMBUSH_ENCOUNTER_ID: StringName = &"crag_skirmishers"
 
 var session: GameSession
 var _status_label: Label
@@ -140,11 +142,13 @@ func _on_advance() -> void:
 	match session.current_node_info()["kind"]:
 		&"battle":
 			session.pending_boss_id = &""
+			session.pending_encounter_id = StringName(str(session.current_node_info().get("encounter_id", "")))
 			session.battle_session_active = false
 			session.log_event("遭遇敌军，进入战斗。")
 			navigate.emit(&"battle")
 		&"boss":
 			session.pending_boss_id = &"boss_abyss_warden"
+			session.pending_encounter_id = &""
 			session.battle_session_active = false
 			session.log_event("抵达迷宫深处，终末守望者苏醒！")
 			navigate.emit(&"battle")
@@ -153,6 +157,7 @@ func _on_advance() -> void:
 			# can trigger an ambush battle before the party gets to rest.
 			if _roll_ambush(AMBUSH_BASE_CHANCE):
 				session.pending_boss_id = &""
+				session.pending_encounter_id = AMBUSH_ENCOUNTER_ID
 				session.battle_session_active = false
 				session.log_event("昏暗光线下在营地附近遭遇伏击（遇敌 ×%.2f）！" % float(session.light_system.get_modifiers()["encounter_rate_mult"]))
 				navigate.emit(&"battle")

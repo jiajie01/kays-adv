@@ -21,6 +21,8 @@ var retreats: int = 0
 var last_battle_result: Dictionary = {}
 ## T-20: set by DungeonMap when stepping onto the boss node; consumed by BattleScene.
 var pending_boss_id: StringName = &""
+## V4-02: normal encounter id selected by dungeon routing (empty = default baseline encounter).
+var pending_encounter_id: StringName = &""
 ## True while an unfinished battle instance should be preserved across screen switches.
 var battle_session_active: bool = false
 ## V3-06: expedition lifecycle + one-time loot tracking (persisted in session sidecar).
@@ -235,7 +237,7 @@ func _init_dungeon_nodes() -> void:
 	dungeon_nodes = [
 		{"kind": &"battle", "label": "走廊·遭遇"},
 		{"kind": &"camp", "label": "营火·休整"},
-		{"kind": &"battle", "label": "哨所·守卫"},
+		{"kind": &"battle", "label": "哨所·守卫", "encounter_id": &"shield_outpost"},
 		{"kind": &"treasure", "label": "密室·补给"},
 		{"kind": &"boss", "label": "深处·守望者"},
 		{"kind": &"exit", "label": "出口·返回据点"},
@@ -325,5 +327,6 @@ func apply_retreat_settlement(st: CycleStateData) -> Dictionary:
 	current_node = -1
 	expedition_active = false
 	pending_boss_id = &""
+	pending_encounter_id = &""
 	battle_session_active = false
 	return {"tax": tax, "gold_after": int(st.gold)}

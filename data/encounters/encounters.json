@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "default_id": "goblin_patrol",
+  "archetypes": {
+    "shield": "前排盾 · 高生命低速，占位靠前",
+    "ranged": "远程 · 低生命高攻速，占位后排",
+    "caster": "读条怪 · 低速高攻，站桩吟唱",
+    "skirmisher": "游击 · 均衡速攻，侧翼骚扰",
+    "bruiser": "重击 · 高生命高攻，慢速压制"
+  },
+  "encounters": [
+    {
+      "id": "goblin_patrol",
+      "name": "哥布林遭遇战",
+      "kind": "normal",
+      "biome": "cavern",
+      "description": "默认回归基准：沿用原始 3 只哥布林数值、站位与三处地形，所有既有测试以此为准。",
+      "terrain": [
+        {"cell": [3, 0], "type": "cover"},
+        {"cell": [4, 2], "type": "hazard_spike"},
+        {"cell": [6, 0], "type": "wall"}
+      ],
+      "units": [
+        {"id": "enemy_1", "name": "哥布林斥候", "archetype": "skirmisher", "hp": 24, "max_hp": 24, "atk": 8, "speed": 10.0, "cell": [5, 0]},
+        {"id": "enemy_2", "name": "哥布林矛兵", "archetype": "shield", "hp": 30, "max_hp": 30, "atk": 10, "speed": 9.0, "cell": [5, 1]},
+        {"id": "enemy_3", "name": "哥布林头目", "archetype": "bruiser", "hp": 42, "max_hp": 42, "atk": 12, "speed": 8.0, "cell": [6, 2]}
+      ]
+    },
+    {
+      "id": "shield_outpost",
+      "name": "哨所·盾卫阵",
+      "kind": "normal",
+      "biome": "palissade",
+      "description": "前排盾卫据守掩体堵住中路，后排投石手在墙后远程压制；需先破盾或绕侧。",
+      "terrain": [
+        {"cell": [4, 0], "type": "cover"},
+        {"cell": [4, 1], "type": "cover"},
+        {"cell": [6, 1], "type": "wall"},
+        {"cell": [3, 2], "type": "hazard_spike"}
+      ],
+      "units": [
+        {"id": "enemy_1", "name": "哥布林盾卫", "archetype": "shield", "hp": 40, "max_hp": 40, "atk": 9, "speed": 8.0, "cell": [4, 1]},
+        {"id": "enemy_2", "name": "哥布林盾卫", "archetype": "shield", "hp": 34, "max_hp": 34, "atk": 9, "speed": 8.0, "cell": [4, 0]},
+        {"id": "enemy_3", "name": "哥布林投石手", "archetype": "ranged", "hp": 18, "max_hp": 18, "atk": 12, "speed": 11.5, "cell": [6, 2]}
+      ]
+    },
+    {
+      "id": "crag_skirmishers",
+      "name": "崖径游击",
+      "kind": "normal",
+      "biome": "crag",
+      "description": "狭窄崖径布满尖刺与掩体，投石手与斥候高速抢拍，考验站位与回复节奏。",
+      "terrain": [
+        {"cell": [3, 0], "type": "hazard_spike"},
+        {"cell": [3, 2], "type": "hazard_spike"},
+        {"cell": [2, 1], "type": "cover"},
+        {"cell": [4, 1], "type": "hazard_fire"}
+      ],
+      "units": [
+        {"id": "enemy_1", "name": "哥布林投石手", "archetype": "ranged", "hp": 20, "max_hp": 20, "atk": 12, "speed": 12.5, "cell": [6, 0]},
+        {"id": "enemy_2", "name": "哥布林斥候", "archetype": "skirmisher", "hp": 24, "max_hp": 24, "atk": 9, "speed": 10.5, "cell": [5, 1]},
+        {"id": "enemy_3", "name": "哥布林投石手", "archetype": "ranged", "hp": 20, "max_hp": 20, "atk": 11, "speed": 11.5, "cell": [6, 2]}
+      ]
+    },
+    {
+      "id": "abyss_cult",
+      "name": "深渊读经队",
+      "kind": "normal",
+      "biome": "abyss_camp",
+      "description": "盾卫在前排举盾掩护，两名咒术师在后排低速读条蓄力，不打断会被高攻重创。",
+      "terrain": [
+        {"cell": [4, 1], "type": "cover"},
+        {"cell": [5, 1], "type": "hazard_fire"},
+        {"cell": [6, 2], "type": "wall"}
+      ],
+      "units": [
+        {"id": "enemy_1", "name": "哥布林盾卫", "archetype": "shield", "hp": 36, "max_hp": 36, "atk": 9, "speed": 8.5, "cell": [4, 1]},
+        {"id": "enemy_2", "name": "哥布林咒术师", "archetype": "caster", "hp": 22, "max_hp": 22, "atk": 15, "speed": 7.5, "cell": [6, 1]},
+        {"id": "enemy_3", "name": "哥布林咒术师", "archetype": "caster", "hp": 22, "max_hp": 22, "atk": 14, "speed": 7.0, "cell": [6, 0]}
+      ]
+    }
+  ]
+}

@@ -169,6 +169,8 @@ func capture_session_snapshot(session) -> Dictionary:
 		"battles_won": int(session.battles_won),
 		"retreats": int(session.retreats),
 		"pending_boss_id": str(session.pending_boss_id),
+		# V4-02: selected normal encounter id (dungeon routing) persisted with the sidecar.
+		"pending_encounter_id": str(session.pending_encounter_id),
 		# V3-06 anti-farming / expedition economy state persisted alongside .tres
 		"expedition_active": bool(session.expedition_active),
 		"claimed_treasures": session.claimed_treasures.duplicate(true),
@@ -218,6 +220,7 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	session.battles_won = maxi(0, int(snap.get("battles_won", 0)))
 	session.retreats = maxi(0, int(snap.get("retreats", 0)))
 	session.pending_boss_id = StringName(str(snap.get("pending_boss_id", "")))
+	session.pending_encounter_id = StringName(str(snap.get("pending_encounter_id", "")))
 	# V3-06: restore anti-farming / expedition economy fields (optional for legacy saves).
 	session.expedition_active = bool(snap.get("expedition_active", false))
 	if snap.get("claimed_treasures") is Dictionary:

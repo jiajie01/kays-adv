@@ -177,6 +177,17 @@
 
 主角职业与天赋持久化在 `CycleStateData` 跨轮回继承区（Meta）：`protagonist_job_id`（默认 `&"warrior"`）、`talent_points`（默认 `2`，新档初始值由 `economy.initial_points` 配置约束）、`unlocked_talents`（`Array[StringName]`）；HP/CP/压力仍存 `.session.json` 侧车快照。天赋树规则由纯逻辑 `scripts/town/JobTalentSystem.gd`（`RefCounted`）计算，不改 `CombatResolver` 核心公式；暴击天赋通过 `BattleScene._env_for_attacker` 只对 `hero_1` 生效。
 
+### 2.5 敌人遭遇配置表（V4-02，`data/encounters/encounters.json`）
+
+普通遭遇（敌人 + 地形）不再写死在 `BattleScene._setup_normal_encounter()`，改由 `data/encounters/encounters.json` 驱动，纯逻辑校验/归一化位于 `scripts/combat/EncounterTable.gd`（`RefCounted`，不改核心战斗数学）：
+
+- **Schema**：顶层 `version`（当前 `1`）、`default_id`、`archetypes`（说明用）、`encounters[]`。每个遭遇含 `id`（小写字母/数字/下划线）、`name`（战斗横幅标题）、`kind: "normal"`、`biome`、`description`、`terrain[]`（`{cell:[x,y], type}`，`type` ∈ `normal` / `wall` / `cover` / `hazard_fire` / `hazard_spike`，覆盖 7×3 网格，重复 cell 报错）、`units[]`（`id` / `name` / `archetype` / `hp` / `max_hp` / `atk` / `speed` / `cell`）。
+- **兵种标签 `archetype`**：`shield`（前排盾，高生命低速居前）、`ranged`（远程，低生命高攻速居后）、`caster`（读条怪，低速高攻站桩）、`skirmisher`（游击）、`bruiser`（重击）。当前标签 + 属性/站位画像决定遭遇差异，AI 行为暂沿用统一普攻，后续在平衡批次扩展。`EncounterTable.normalize` 会把 `archetype_label`（前排盾/远程/读条怪/游击/重击）写进敌人 `unit_states`。
+- **校验规则（`EncounterTable.validate`）**：至少 `3` 组遭遇且地形布局签名两两不同；敌人总数 `3~5`；敌方部署 `cell.x >= 3`（不占玩家左侧摆位）；敌方不可站在墙体格；同遭遇内单位 id / cell 唯一；单位 id 不得以 `hero_` / `boss_` 开头；`hp/max_hp > 0`、`atk >= 0`、`speed > 0`；全表必须覆盖 `shield` / `ranged` / `caster` 三种兵种；`default_id` 必须指向已存在遭遇。
+- **内置遭遇**：`goblin_patrol`（**默认回归基准**，与旧硬编码完全一致：3 只哥布林 24/30/42 HP、掩体 (3,0)、尖刺 (4,2)、墙 (6,0)）；`shield_outpost`（哨所·盾卫阵：双盾卫 + 投石手，掩体 (4,0)/(4,1)、墙 (6,1)、尖刺 (3,2)）；`crag_skirmishers`（崖径游击：双投石手 + 斥候，尖刺 (3,0)/(3,2)、掩体 (2,1)、燃烧 (4,1)）；`abyss_cult`（深渊读经队：盾卫 + 双咒术师读条怪，掩体 (4,1)、燃烧 (5,1)、墙 (6,2)）。
+- **路由**：`session.pending_encounter_id`（`GameSession`，写入 `session.json` 侧车并随新轮回 / 撤退清空）为选中的普通遭遇 id，空值或未知 id 回退到 `default_id` 基准。`DungeonMap` 按节点 `encounter_id` 字段设置（当前路线的「哨所·守卫」节点指向 `shield_outpost`，首战节点保持基准），营地暗光伏击指向 `crag_skirmishers`；`BattleScene.encounter_id` 暴露当前加载的遭遇，横幅显示 `name`。Boss 战不走遭遇表，仍使用 `BossPhaseController` 定义，但地形沿用默认基准遭遇（保持既有行为）。
+- **数据损坏兜底**：JSON 缺失 / 非法或 `default_id` 找不到时，`EncounterTable` 回退到内嵌的 `FALLBACK_ENCOUNTER`（即旧硬编码基准），确保战斗不会空场开打；无头测试覆盖所有非法 schema 拒绝路径。
+
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -214,14 +225,15 @@ res://
 │   ├── CycleManager.gd             # 轮回结算、重置、继承隔离
 │   └── QuestManager.gd             # 委托接取、倒计时监听与演化
 ├── data/skills/mvp_skills.json     # 技能静态配置源（由脚本批量导成 .tres）
+├── data/encounters/encounters.json # V4-02 普通遭遇配置表（敌人 + 地形）
 ├── scripts/
 │   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd
-│   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd（纯 RefCounted）
+│   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd（纯 RefCounted）
 │   └── dungeon/                    # LightSystem.gd / CampResolver.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / test_combat_headless.gd / test_cycle_quest_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（位掩码：1=导表, 2=战斗, 4=轮回委托）
+└── run_headless_checks.sh          # 一键无头门禁（14 步；位掩码见脚本尾部说明）
 ```
 
 ---
