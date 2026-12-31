@@ -179,6 +179,7 @@ func _run_tests() -> void:
 		var style := str(meta_spec.get("supply_style", ""))
 		_assert_true(style in ["strict", "optional", "overdraft"], "SUPPLY skill %s supply_style valid (%s)" % [String(key), style])
 		_assert_true(int(meta_spec.get("supplies_cost", -1)) >= 0, "SUPPLY skill %s supplies_cost non-negative" % String(key))
+		_assert_true(int(meta_spec.get("supplies_cost", -1)) <= 2, "SUPPLY skill %s supplies_cost within 0..2" % String(key))
 		if not tide_ids.has(StringName(str(key))):
 			_assert_eq(int(meta_spec.get("supplies_cost", -1)), 0, "SUPPLY non-tide skill %s costs 0 supplies" % String(key))
 			_assert_eq(style, "strict", "SUPPLY non-tide skill %s stays strict" % String(key))
@@ -238,6 +239,15 @@ func _run_tests() -> void:
 		_assert_eq(int(entry2.get("atk", 0)), 12, "COMPANION Mingyue ATK 12")
 		_approx(float(entry2.get("speed", 0.0)), 12.5, "COMPANION Mingyue speed 12.5 (acts before Kai)")
 		_assert_eq(StringName(str(entry2.get("role", ""))), &"tide_sorceress", "COMPANION Mingyue roster entry keeps tide role")
+		# Weapon metadata (docs/CHARACTER_MINGYUE.md): exported to CompanionData only, never the roster entry.
+		_assert_eq(str(mingyue.weapon.get("id", "")), "tidal_soup_ladle", "COMPANION Mingyue weapon id is tidal_soup_ladle")
+		_assert_eq(str(mingyue.weapon.get("name", "")), "潮汐汤勺杖", "COMPANION Mingyue weapon name is 潮汐汤勺杖")
+		_assert_eq(str(mingyue.weapon.get("category", "")), "staff", "COMPANION Mingyue weapon category is staff")
+		_assert_eq(int(mingyue.weapon.get("glow_min_supplies", -1)), 3, "COMPANION Mingyue weapon glows from 3 supplies")
+		_assert_eq(str(mingyue.weapon.get("apology_sheet", "")), "res://assets/battle/heroes/hero_2_apology.png", "COMPANION Mingyue weapon apology sheet path reserved")
+		_assert_eq(mingyue.weapon.size(), 5, "COMPANION Mingyue weapon exports exactly the 5 contract keys")
+		_assert_true(kai.weapon.is_empty(), "COMPANION Kai carries no weapon metadata (weapon follows job)")
+		_assert_true(not entry2.has("weapon"), "COMPANION weapon metadata stays out of the runtime roster entry")
 
 	# 4. Mingyue skill specs (driven by mvp_skills.json -> import_skills -> .tres).
 	var pull: Dictionary = catalog.get(&"mingyue_tide_pull", {})
@@ -278,6 +288,12 @@ func _run_tests() -> void:
 	_approx(float(fb.get("haste_speed_pct", -1.0)), 0.0, "TIDE infusion fallback drops speed buff")
 	_assert_eq(int(fb.get("haste_rounds", -1)), 0, "TIDE infusion fallback drops haste rounds")
 	_assert_eq(int(fb.get("supplies_cost", -1)), 0, "TIDE infusion fallback spends 0 supplies")
+	var allowed_fb_keys := ["cp_cost", "stress_delta", "delay_at", "haste_speed_pct", "haste_rounds", "supplies_cost"]
+	var fb_keys_ok := true
+	for fk in fb.keys():
+		if not (str(fk) in allowed_fb_keys):
+			fb_keys_ok = false
+	_assert_true(fb_keys_ok, "TIDE infusion fallback only uses whitelisted scalar override keys")
 
 	_assert_eq(StringName(str(stasis.get("kind", ""))), &"arts", "TIDE stasis kind arts")
 	_assert_eq(int(stasis.get("cp_cost", 0)), 30, "TIDE stasis costs 30 CP")

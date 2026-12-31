@@ -11,6 +11,11 @@ extends Resource
 @export var skill_ids: PackedStringArray = PackedStringArray()
 @export var s_craft_id: StringName
 
+## Optional weapon metadata authored in `companions[].weapon` (docs/CHARACTER_MINGYUE.md).
+## Allowed keys: id / name (required when present), category, glow_min_supplies, apology_sheet.
+## Metadata only: never enters the runtime roster entry, session snapshots or combat math.
+@export var weapon: Dictionary = {}
+
 @export_group("Base Stats")
 @export var max_hp: int = 30
 @export var cp: int = 0

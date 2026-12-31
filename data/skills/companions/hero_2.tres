@@ -11,6 +11,13 @@ role = &"tide_sorceress"
 role_label = "海嗣术士 · 共鸣控场"
 skill_ids = PackedStringArray("mingyue_tide_pull", "mingyue_tide_infusion", "mingyue_tide_stasis")
 s_craft_id = &"mingyue_abyss_confluence_scraft"
+weapon = {
+"apology_sheet": "res://assets/battle/heroes/hero_2_apology.png",
+"category": "staff",
+"glow_min_supplies": 3,
+"id": "tidal_soup_ladle",
+"name": "潮汐汤勺杖"
+}
 max_hp = 32
 cp = 20
 atk = 12

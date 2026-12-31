@@ -5,6 +5,12 @@ const JSON_PATH := "res://data/skills/mvp_skills.json"
 const OUT_DIR := "res://data/skills/"
 const COMPANIONS_DIR := "res://data/skills/companions/"
 
+## docs/CHARACTER_MINGYUE.md field contracts.
+const SUPPLY_MAX_COST := 2
+const SUPPLY_STYLES := ["strict", "optional", "overdraft"]
+const SUPPLY_FALLBACK_KEYS := ["cp_cost", "stress_delta", "delay_at", "haste_speed_pct", "haste_rounds", "supplies_cost"]
+const WEAPON_KEYS := ["id", "name", "category", "glow_min_supplies", "apology_sheet"]
+
 func _initialize() -> void:
 	var exit_code := _run_import()
 	quit(exit_code)
@@ -41,13 +47,17 @@ func _run_import() -> int:
 		skill_entries[skill_id] = item
 
 		# V4-01: supply metadata schema (rules live in TideResonanceSystem, not core combat math).
+		# Field contract: docs/CHARACTER_MINGYUE.md.
 		var supply_cost := int(item.get("supplies_cost", 0))
 		var supply_style := str(item.get("supply_style", "strict"))
 		var supply_fallback_var: Variant = item.get("supply_fallback", {})
 		if supply_cost < 0:
 			push_error("Skill %s supplies_cost must be >= 0 (got %d)" % [String(skill_id), supply_cost])
 			return 1
-		if not (supply_style in ["strict", "optional", "overdraft"]):
+		if supply_cost > SUPPLY_MAX_COST:
+			push_error("Skill %s supplies_cost must be <= %d (got %d)" % [String(skill_id), SUPPLY_MAX_COST, supply_cost])
+			return 1
+		if not (supply_style in SUPPLY_STYLES):
 			push_error("Skill %s has unknown supply_style '%s'" % [String(skill_id), supply_style])
 			return 1
 		if supply_style != "strict" and supply_cost <= 0:
@@ -60,11 +70,20 @@ func _run_import() -> int:
 		if supply_style == "optional" and supply_fallback.is_empty():
 			push_error("Skill %s supply_style optional must define supply_fallback" % String(skill_id))
 			return 1
+		if supply_style != "optional" and not supply_fallback.is_empty():
+			push_error("Skill %s supply_fallback is only allowed with supply_style optional" % String(skill_id))
+			return 1
 		for fk in supply_fallback.keys():
+			if not (str(fk) in SUPPLY_FALLBACK_KEYS):
+				push_error("Skill %s supply_fallback.%s is not an allowed override key (allowed: %s)" % [String(skill_id), str(fk), ", ".join(SUPPLY_FALLBACK_KEYS)])
+				return 1
 			var fv: Variant = supply_fallback[fk]
 			if not (fv is int or fv is float or fv is bool or fv is String):
 				push_error("Skill %s supply_fallback.%s must be a scalar override" % [String(skill_id), str(fk)])
 				return 1
+		if supply_fallback.has("supplies_cost") and int(supply_fallback["supplies_cost"]) != 0:
+			push_error("Skill %s supply_fallback.supplies_cost must be 0 (downgraded casts never spend supplies)" % String(skill_id))
+			return 1
 		if int(item.get("ally_stress_relief", 0)) < 0:
 			push_error("Skill %s ally_stress_relief must be >= 0" % String(skill_id))
 			return 1
@@ -165,6 +184,35 @@ func _run_import() -> int:
 			push_error("S-Craft %s must define overload_stress > 0" % String(s_craft))
 			return 1
 
+		# Optional weapon metadata (contract: docs/CHARACTER_MINGYUE.md).
+		var weapon_var: Variant = item.get("weapon", {})
+		if not (weapon_var is Dictionary):
+			push_error("Companion %s weapon must be an object" % String(companion_id))
+			return 1
+		var weapon: Dictionary = weapon_var
+		for wk in weapon.keys():
+			if not (str(wk) in WEAPON_KEYS):
+				push_error("Companion %s weapon.%s is not an allowed key (allowed: %s)" % [String(companion_id), str(wk), ", ".join(WEAPON_KEYS)])
+				return 1
+		if not weapon.is_empty():
+			if str(weapon.get("id", "")).strip_edges() == "" or str(weapon.get("name", "")).strip_edges() == "":
+				push_error("Companion %s weapon requires non-empty id and name" % String(companion_id))
+				return 1
+			if weapon.has("category") and not (weapon["category"] is String):
+				push_error("Companion %s weapon.category must be a string" % String(companion_id))
+				return 1
+			if weapon.has("glow_min_supplies"):
+				var glow_var: Variant = weapon["glow_min_supplies"]
+				if not (glow_var is int or glow_var is float) or int(glow_var) < 0:
+					push_error("Companion %s weapon.glow_min_supplies must be a non-negative integer" % String(companion_id))
+					return 1
+			if weapon.has("apology_sheet") and not str(weapon["apology_sheet"]).begins_with("res://"):
+				push_error("Companion %s weapon.apology_sheet must be a res:// path" % String(companion_id))
+				return 1
+		var weapon_export: Dictionary = weapon.duplicate(true)
+		if weapon_export.has("glow_min_supplies"):
+			weapon_export["glow_min_supplies"] = int(weapon_export["glow_min_supplies"])
+
 		var res := Resource.new()
 		var script_path := "res://scripts/resources/CompanionData.gd"
 		if ResourceLoader.exists(script_path):
@@ -179,6 +227,7 @@ func _run_import() -> int:
 			"role_label": str(item.get("role_label", "")),
 			"skill_ids": PackedStringArray(ids),
 			"s_craft_id": s_craft,
+			"weapon": weapon_export,
 			"max_hp": int(item.get("max_hp", 30)),
 			"cp": int(item.get("cp", 0)),
 			"stress": int(item.get("stress", 0)),

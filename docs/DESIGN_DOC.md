@@ -170,6 +170,7 @@
 | 归墟合流·S `mingyue_abyss_confluence_scraft` | S 技 | 100 | 2 | `overdraft` | 菱形 r2 大范围共鸣（2.2 倍）、延迟 35 AT、插队释放、过载 12；`ally_stress_relief: 8` 全队稳压；缺粮仍可强开（耗尽余粮并进入示弱认错态） |
 
 - **补给字段语义**：`supplies_cost` 为施放消耗的队伍补给数；`supply_style` 为 `strict`（不足禁止）/ `optional`（不足时按 `supply_fallback` 内的标量覆盖项降格，`supplies_cost` 归 0）/ `overdraft`（不足时仍可强开，扣除余粮并标记透支）；`ally_stress_relief` 为结算后对全体存活友方的固定降压。技能校验 / 降格 / 透支 / 认错飘字全部位于 `TideResonanceSystem` 与 `BattleScene` / `CampView` 表现调律层，`SkillData.to_spec()` 与 `tools/import_skills.gd` 负责导出与 schema 校验。
+- **角色档案与字段契约（`docs/CHARACTER_MINGYUE.md`）**：溟月武器「潮汐汤勺杖」的元数据（`companions[].weapon` → `CompanionData.weapon`，可选键 `id` / `name` / `category` / `glow_min_supplies` / `apology_sheet`，不进入 roster/存档/战斗数学）与 `supplies_cost`（`0..2`）/ `supply_style`（`strict` / `optional` / `overdraft`）/ `supply_fallback`（白名单 `cp_cost` / `stress_delta` / `delay_at` / `haste_speed_pct` / `haste_rounds` / `supplies_cost`，`supplies_cost` 必为 `0`，仅 `optional` 可定义）/ `ally_stress_relief`（`>= 0`）的字段约定、校验规则与示例统一维护在该档案；`tools/import_skills.gd` 按同一白名单校验（`SUPPLY_MAX_COST=2`、`SUPPLY_FALLBACK_KEYS`、`WEAPON_KEYS`），不改 `scripts/combat/` 核心数学。
 - **美术接入**：`assets/battle/heroes/hero_2.png` 为 `256×320` RGBA 帧表（`64×64` 单格、`4 列×5 行`、脚底锚点 `(32,54)`），**正式 5 行动作帧（含潮汐汤勺杖）已接入**：由 `MINGYUE_NANOBANANA_PROMPTS.md` 出图（纯绿幕 `#00FF00`）后经绿幕软抠图 + 缩放管线导出（站立高约 46px）——待机行左手提裙右手立持汤勺杖、小跑行提勺、施法行「前舀甩水波 → 高举汤勺搅漩涡」、防御行「汤勺横挡胸前 + 潮汐护膜」、受击/倒地行「抱勺站立受击 → 失衡 → 与汤勺杖一同水平平躺」；`PixelUnitSprite.sheet_path_for(&"hero_2")` 自动选择该表，仍预留「撒娇待机 / 慌张认错（抱空勺）」状态反馈扩展位（`hero_2_apology.png`）。
 - **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（V4-03P 起站位由 `PartyFormation` 按职介/生命排前排后排，溟月在后排）（1 人单人队与凯 + 溟月双人队均可正常探索、扎营、战斗、转职与存读档；未来追加任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
 - **以后逐个加回新角色的步骤**：① 为新角色起一个不冲突的同伴 ID（如 `hero_3`，主角始终占 `hero_1`），在 `skills` 中配 3 个新战技 + 1 个专属 S 技（不同同伴间战技/S 技不重复，S 技需 `cp_cost=100`、`allow_interrupt_queue=true`、`overload_stress>0`）；② 在 `companions` 追加一项（含 `skill_ids`/`s_craft_id`/`max_hp`/`atk`/`speed` 等）；③ 将新角色的 256×320 透明立绘放到 `assets/battle/heroes/<同伴id>.png`（如 `hero_3.png`，运行时自动按 ID 选表）；④ 运行 `tools/import_skills.gd` 重新导出 `.tres`。无需改动 `BattleScene` 等战斗代码。
@@ -382,7 +383,7 @@ res://
 │   └── ui/                         # GameSession.gd / BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / DungeonMap.gd / CampView.gd / ATBar.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd / test_v410_headless.gd
-├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
+├── docs/                           # DESIGN_DOC.md / CHARACTER_MINGYUE.md / WORKBUDDY_TASK_LEDGER.md
 ├── run_headless_checks.sh          # 一键无头门禁（22 步；位掩码见脚本尾部说明）
 └── run_game.sh / run_game.cmd      # 一键启动真机窗口（Git Bash / Windows 双击；GODOT_BIN 可覆盖）
 ```

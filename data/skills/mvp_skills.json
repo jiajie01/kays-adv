@@ -28,6 +28,13 @@
       "speed": 12.5,
       "skill_ids": ["mingyue_tide_pull", "mingyue_tide_infusion", "mingyue_tide_stasis"],
       "s_craft_id": "mingyue_abyss_confluence_scraft",
+      "weapon": {
+        "id": "tidal_soup_ladle",
+        "name": "潮汐汤勺杖",
+        "category": "staff",
+        "glow_min_supplies": 3,
+        "apology_sheet": "res://assets/battle/heroes/hero_2_apology.png"
+      },
       "notes": "海嗣术士：溯流牵引拉拽对齐撞墙，群潮灌注为友方降压提速，渊沫滞留耗粮读条压制；S 技归墟合流·S 100 CP 插队大范围共鸣并全队稳压，缺粮强开进入示弱认错态。核心资源绑定队伍补给（白饭），不新造独立资源。"
     }
   ],
