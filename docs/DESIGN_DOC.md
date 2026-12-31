@@ -350,6 +350,8 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **TownHub 城邦区分**：摘要标题按驻留城邦渲染（`城邦A·晨风哨站 据点 · 第 n 轮回 …` / `城邦B·灰岩城 据点 · …`，保留「据点」关键词）；委托板按 `TOWNS[current_town_id].quest_ids` 受理——他城委托行显示「（他城受理）」且接取按钮禁用为「他城」，已接取/已完成的进度行照常显示；回城邦 A 后门控自动反转。
 - **存档**：`SaveManager` sidecar 快照新增 `current_town_id` 字段；读取时缺省（legacy 档）或非法值回落 `city_a`，路线/节点/补给随既有字段恢复，读档后位置与补给一致。
 - **测试与门禁**：新增 `tools/test_v413_intercity_headless.gd`（**123 断言**）接入 `run_headless_checks.sh` 第 23 步（bit `4194304`）：模板/城邦契约、会话逻辑、侧车 JSON 往返 + legacy + 非法城邦回落，以及实机全旅程（点击推进 0→4、双林间遇敌路由、补给 6→0 逐段断言、岔路暂锁日志、城邦B 切据点、委托门控双向校验、点击拒绝与移动闪光）；适配 `test_v408`（4 条路线、卡片含连线 13、picker 5）与 `test_o01`（13）。23 步门禁全绿（`combined_exit_code=0`，0 SCRIPT ERROR），总断言 3821→**3952**。遗留：洞穴支线（`cave_detour`）仅预留字段；城邦 B 暂无专属商店/设施差异。
+- **R-04 美术挂接（双城闭环补充）**：`assets/dungeon/` 新增占位美术并接入 `DungeonMap`——`backgrounds/` 6 张 480×120 场景占位（`bg_town_a/bg_town_b/bg_forest_1/bg_forest_2/bg_crossroad/bg_cave`），顶部 `_bg_banner`（56px 高，KEEP_ASPECT_COVERED）随当前节点 `bg_key` 切换，未出发或文件缺失软回落；`icons/` 8 张 24px 节点图标经 `NODE_ICON_FILES` 挂到路线卡片 `Button.icon`（`icon_max_width=18`，缺失回落 `NODE_ICONS` 文本字形）；`portraits/` 凯（`hero_1.png`）与溟月（`mingyue.png`，取自 `hero_2` 帧表 64px 首帧 2× 最近邻放大）经 `PORTRAIT_FILES` 渲染到 `_party_portrait_row`。节点契约规范化：`nodes_for()` 为每个节点补 `id` 并合并 `type/bg_key/supplies_cost` 别名（保留 `kind/bg/supplies` 兼容旧读取），新增 `node_id/node_type/node_bg_key` 访问器，`_validate_intercity` 校验节点 `id` 非空。
+
 ---
 
 ## 三、 探索、委托与轮回系统
