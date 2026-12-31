@@ -352,11 +352,11 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **测试与门禁**：新增 `tools/test_v413_intercity_headless.gd`（**123 断言**）接入 `run_headless_checks.sh` 第 23 步（bit `4194304`）：模板/城邦契约、会话逻辑、侧车 JSON 往返 + legacy + 非法城邦回落，以及实机全旅程（点击推进 0→4、双林间遇敌路由、补给 6→0 逐段断言、岔路暂锁日志、城邦B 切据点、委托门控双向校验、点击拒绝与移动闪光）；适配 `test_v408`（4 条路线、卡片含连线 13、picker 5）与 `test_o01`（13）。23 步门禁全绿（`combined_exit_code=0`，0 SCRIPT ERROR），总断言 3821→**3952**。遗留：洞穴支线（`cave_detour`）仅预留字段（受 `test_v413` 暂锁契约保护）；城邦 B 市集差异已于 V4-16 补齐（见 2.17）。
 - **R-04 美术挂接（双城闭环补充）**：`assets/dungeon/` 新增占位美术并接入 `DungeonMap`——`backgrounds/` 6 张 480×120 场景占位（`bg_town_a/bg_town_b/bg_forest_1/bg_forest_2/bg_crossroad/bg_cave`），顶部 `_bg_banner`（56px 高，KEEP_ASPECT_COVERED）随当前节点 `bg_key` 切换，未出发或文件缺失软回落；`icons/` 8 张 24px 节点图标经 `NODE_ICON_FILES` 挂到路线卡片 `Button.icon`（`icon_max_width=18`，缺失回落 `NODE_ICONS` 文本字形）；`portraits/` 凯（`hero_1.png`）与溟月（`mingyue.png`，取自 `hero_2` 帧表 64px 首帧 2× 最近邻放大）经 `PORTRAIT_FILES` 渲染到 `_party_portrait_row`。节点契约规范化：`nodes_for()` 为每个节点补 `id` 并合并 `type/bg_key/supplies_cost` 别名（保留 `kind/bg/supplies` 兼容旧读取），新增 `node_id/node_type/node_bg_key` 访问器，`_validate_intercity` 校验节点 `id` 非空。
 
-### 2.18 第二批美术接线（batch2，进行中）
+### 2.18 第二批美术接线（batch2，已全部接线收口）
 
 - **天赋图标（V4-18，已完成）**：`JobTalentView` 按 `TALENT_ICON_DIR = "res://assets/ui/talent_icons/"` 约定目录软加载`<talent_id>.png`（11 张，`btn.icon` + `expand_icon` + `icon_max_width=24`）；文件缺失时保持纯文本按钮，不阻断任何测试。
 - **战斗半身像（V4-19，已完成）**：`BattleScene` 仪表盘左端 `HalfbodyPanel`（92×114，`TEXTURE_FILTER_NEAREST`、`STRETCH_KEEP_ASPECT_CENTERED`）按当前行动者软加载 `assets/battle/halfbody/`：凯按当前职业三态（warrior/mage/archer），溟月按认错契约（`tide_apology_state` 或 `tide_weak_rounds > 0` → 认错态），敌方回合回落第一名存活玩家，敌人/未知 ID 回落 null（文件缺失仅隐藏面板，不阻断测试）。
-- **光照遮罩（待接线）**：`assets/dungeon/lighting/` 暗角按光照档位调 `modulate.a`，节点需 `TEXTURE_FILTER_LINEAR`。
+- **光照遮罩（V4-20，已完成，batch2 全部接线收口）**：`DungeonMap` `_setup_lighting_overlays()` 软加载`darkness_vignette.png` 为全屏 `DarknessVignette`（`TEXTURE_FILTER_LINEAR`、SCALE 拉伸、mouse IGNORE）按光照档位调`modulate.a`（bright 0 / dim 0.32 / dark 0.62）；`torch_halo.png` 为 ADD 混合 `TorchHalo` 叠加节点背景横幅，火把点燃且非 bright 档显示。至此 batch2 18 项资产（11 图标 + 5 半身像 + 2 光照）全部 wired。
 ### 2.17 过夜编排收口与 V4-14 ~ V4-17 台账遗留收口
 
 - **过夜编排三波（本地 commit `25d87f2` / `e5b4464` / `a874177`）**：Wave 1 落地素材校验脚本（`tools/verify_assets_overnight.py`）、安全绿幕抠图脚本（`tools/chroma_key_nearest_overnight.py`）与主角三系天赋只读骨架（`data/talents/protagonist_talents.json`，执律/守夜/溯梦，`mode:"read_only"`，暂未接 `JobTalentSystem` 运行时）；Wave 2 落地双城侧车契约字段（`current_route_id`/`current_node_id`，兼容 legacy `route_id`/`current_node`）、岔路暂锁预览行（`bg_cave` 预览，不动 `side_branch` 解锁契约）、战斗缺 CP/缺补给角标、S 技/打断边缘闪光、`BattleFXLayer.duck_bgm` 计数接口（不直接依赖 `AudioManager`）与像素单位阴影贴地校准；Wave 3 输出压测报告与早间真机复查清单（`docs/OVERNIGHT_HANDOFF.md`），全程零回滚、零阻塞。
