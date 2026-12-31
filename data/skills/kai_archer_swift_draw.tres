@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_cx5gw"]
+
+[resource]
+resource_name = "疾风引弦"
+script = ExtResource("1_cx5gw")
+id = &"kai_archer_swift_draw"
+skill_name = "疾风引弦"
+role_tag = &"job_archer_haste"
+cp_cost = 20
+delay_at = -25.0
+haste_speed_pct = 0.2
+haste_rounds = 2
+damage_ratio = 0.0
+friendly_fire = true
+ally_only = true
+notes = "凯弓手战技 3：对自身或队友释放（ally_only），零伤害拉升 25 点 AT 进度并提升 20% 速度（2 回合）。"

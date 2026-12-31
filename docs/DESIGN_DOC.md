@@ -52,6 +52,31 @@
 2. **星辉导力阵（`astral_nova_cast`）**：菱形 AoE 读条技（`cast_time_at: 25.0`，开启友伤），需要看红圈规避或用位移聚怪。
 3. **晓光断罪·S（`dawn_judgment_scraft`）**：消耗 `100 CP` 插队抢拍的扇形必杀，带眩晕与 `12` 点过载压力。
 
+#### `job_classes` 字段（主角凯三职业模板，JSON Schema 示例）
+
+`mvp_skills.json` 顶层新增 `job_classes` 数组（与 `skills` 并列），由 `tools/import_skills.gd` 校验其 3 个非 S 战技与专属 S 技（完整镜像既有同伴套装的默认战士除外），供 `JobTalentSystem` 读取：
+
+```json
+{
+  "job_classes": [
+    {
+      "id": "mage",
+      "name": "法师",
+      "role": "job_mage",
+      "role_label": "法师 · 术式轰炸",
+      "skill_ids": ["kai_mage_arc_bolt", "kai_mage_frost_ring", "kai_mage_star_ward"],
+      "s_craft_id": "kai_mage_celestial_nova_scraft",
+      "max_hp": 36,
+      "atk": 15,
+      "speed": 12.0,
+      "notes": "凯法师职业模板；skill_ids 固定 3 个非 S 战技，s_craft_id 指向 100 CP 插队 S 技。"
+    }
+  ]
+}
+```
+
+主角职业与天赋持久化在 `CycleStateData` 跨轮回继承区（Meta）：`protagonist_job_id`（默认 `&"warrior"`）、`talent_points`（初始 `2`）、`unlocked_talents`（`Array[StringName]`）；HP/CP/压力仍存 `.session.json` 侧车快照。天赋树规则由纯逻辑 `scripts/town/JobTalentSystem.gd`（`RefCounted`）计算，不改 `CombatResolver` 核心公式；暴击天赋通过 `BattleScene._env_for_attacker` 只对 `hero_1` 生效。
+
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -71,7 +96,7 @@
 ### 3.3 轮回与继承隔离（`CycleStateData`）
 | 区域 | 字段 | 轮回重置行为 |
 | :--- | :--- | :--- |
-| **跨轮回继承区（Meta Progression）** | `cycle_number`、`unlocked_endings`、`permanent_flags`、`building_levels`、`hero_bond_levels`、`legacy_tokens`、`carried_item_ids` | **永不清空**，`cycle_number + 1`，字典执行深拷贝 |
+| **跨轮回继承区（Meta Progression）** | `cycle_number`、`unlocked_endings`、`permanent_flags`、`building_levels`、`hero_bond_levels`、`legacy_tokens`、`carried_item_ids`、`protagonist_job_id`、`talent_points`、`unlocked_talents` | **永不清空**，`cycle_number + 1`，字典执行深拷贝；新轮回 `talent_points + 2` |
 | **当前轮回状态区（Cycle Local）** | `current_day`、`gold`、`reputation`、`world_flags`、`roster_runtime`、`quest_states` | **每次轮回重置**，天数归 `1`，清空委托与当周目标记 |
 
 ---

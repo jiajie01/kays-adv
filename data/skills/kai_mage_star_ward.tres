@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_6edvd"]
+
+[resource]
+resource_name = "星辉护佑"
+script = ExtResource("1_6edvd")
+id = &"kai_mage_star_ward"
+skill_name = "星辉护佑"
+kind = &"arts"
+role_tag = &"job_mage_support"
+cp_cost = 25
+delay_at = -20.0
+haste_speed_pct = 0.15
+haste_rounds = 1
+damage_ratio = 0.0
+stress_delta = -18
+shape = &"cross"
+friendly_fire = true
+ally_only = true
+notes = "凯法师战技 3：仅作用于我方十字范围（ally_only），降压 18 并拉升 20 点 AT、附加 15% 速度（1 回合）。"

@@ -163,6 +163,7 @@ func _run_tests() -> void:
 	_assert_eq((cycle_loaded["state"] as CycleStateData).quest_states.size(), 0, "cycle local quests cleared in save")
 
 	_test_v306_antifarming_and_dual_save_consistency()
+	_test_job_talent_persistence_and_cycle_meta()
 
 	_clean_user_save()
 
@@ -264,3 +265,109 @@ func _test_v306_antifarming_and_dual_save_consistency() -> void:
 	if gs != null and prev_state != null:
 		gs.call("set_cycle_state", prev_state)
 	_clean_user_save()
+
+
+func _test_job_talent_persistence_and_cycle_meta() -> void:
+	const JOB_PATH := "user://test_job_talent_slot.tres"
+	const JOB_SIDE := "user://test_job_talent_slot.session.json"
+	_clean_user_save()
+	for fn in ["test_job_talent_slot.tres", "test_job_talent_slot.session.json"]:
+		var d := DirAccess.open("user://")
+		if d != null and d.file_exists(fn):
+			d.remove(fn)
+
+	var gs: Node = root.get_node_or_null("GameState")
+	var prev_state: CycleStateData = gs.call("get_cycle_state") if gs != null else null
+
+	var st := CycleStateData.new()
+	st.cycle_number = 2
+	st.current_day = 5
+	st.protagonist_job_id = &"mage"
+	st.talent_points = 3
+	st.unlocked_talents = [&"tal_root_atk", &"tal_mag_atk"] as Array[StringName]
+	if gs != null:
+		gs.call("set_cycle_state", st)
+
+	var session := GameSession.new()
+	session.apply_job_talents(st, false)
+	session.roster[0]["hp"] = 22
+	session.roster[0]["cp"] = 66
+	session.roster[0]["stress"] = 33
+	_assert_eq(int(session.roster[0]["max_hp"]), 36, "JOB-SAVE mage Kai max_hp is 36 before save")
+	_assert_eq(int(session.roster[0]["atk"]), 20, "JOB-SAVE mage Kai atk 15+2(root)+3(mage)=20 before save")
+
+	var sres: Dictionary = sm.call("save_session_game", session, st, JOB_PATH)
+	_assert_true(bool(sres.get("ok", false)), "JOB-SAVE save_session_game to custom path succeeds")
+	_assert_true(FileAccess.file_exists(JOB_PATH) and FileAccess.file_exists(JOB_SIDE), "JOB-SAVE .tres and .session.json both written")
+
+	# Mutate live state, then load into a fresh session.
+	st.protagonist_job_id = &"warrior"
+	st.talent_points = 0
+	st.unlocked_talents.clear()
+	var fresh := GameSession.new()
+	fresh.roster[0]["hp"] = 1
+	var lres: Dictionary = sm.call("load_session_game", fresh, JOB_PATH)
+	_assert_true(bool(lres.get("ok", false)) and bool(lres.get("session_restored", false)), "JOB-SAVE dual load succeeds")
+	var loaded := lres["state"] as CycleStateData
+	_assert_eq(loaded.protagonist_job_id, &"mage", "JOB-SAVE .tres restores protagonist_job_id mage")
+	_assert_eq(int(loaded.talent_points), 3, "JOB-SAVE .tres restores remaining talent_points 3")
+	_assert_true(loaded.unlocked_talents.has(&"tal_root_atk") and loaded.unlocked_talents.has(&"tal_mag_atk"),
+		"JOB-SAVE .tres restores unlocked_talents")
+	_assert_true(int(fresh.roster[0]["hp"]) == 22 and int(fresh.roster[0]["cp"]) == 66 and int(fresh.roster[0]["stress"]) == 33,
+		"JOB-SAVE .session.json restores exact Kai HP/CP/stress")
+	_assert_true(int(fresh.roster[0]["max_hp"]) == 36 and StringName(str(fresh.roster[0]["s_craft_id"])) == &"kai_mage_celestial_nova_scraft",
+		"JOB-SAVE loaded Kai max_hp and mage S-Craft synced before HP clamp")
+	_assert_eq(str(fresh.roster[0]["name"]), "凯", "JOB-SAVE restored protagonist name stays 凯")
+
+	# Delete sidecar: .tres Meta job/talents still recoverable.
+	var ud := DirAccess.open("user://")
+	if ud != null and ud.file_exists("test_job_talent_slot.session.json"):
+		ud.remove("test_job_talent_slot.session.json")
+	var no_side := sm.call("load_session_game", GameSession.new(), JOB_PATH) as Dictionary
+	_assert_true(bool(no_side.get("ok", false)) and not bool(no_side.get("session_restored", true)),
+		"JOB-SAVE missing sidecar falls back to .tres only")
+	_assert_eq((no_side["state"] as CycleStateData).protagonist_job_id, &"mage",
+		"JOB-SAVE .tres-only fallback retains mage job")
+
+	# Anti-farming: completing the same quest twice only grants talent points once.
+	var qm: Node = root.get_node_or_null("QuestManager")
+	var cm: Node = root.get_node_or_null("CycleManager")
+	_assert_true(qm != null and cm != null, "JOB-SAVE QuestManager and CycleManager exist")
+	if qm != null and cm != null:
+		var q_state := CycleStateData.new()
+		q_state.talent_points = 0
+		if gs != null:
+			gs.call("set_cycle_state", q_state)
+		qm.call("register_quest_templates", session.quest_templates)
+		_assert_true(bool(qm.call("accept_quest", &"bounty_goblin_chief")), "JOB-SAVE quest accepted for reward test")
+		_assert_true(bool(qm.call("complete_quest", &"bounty_goblin_chief")), "JOB-SAVE first quest completion succeeds")
+		_assert_eq(int(q_state.talent_points), 1, "JOB-SAVE normal quest completion grants +1 talent point")
+		_assert_true(not bool(qm.call("complete_quest", &"bounty_goblin_chief")), "JOB-SAVE duplicate quest completion rejected")
+		_assert_eq(int(q_state.talent_points), 1, "JOB-SAVE duplicate completion does not farm talent points")
+
+		# Cycle inheritance: job + unlocked talents + points carry over, cycle adds +2 points.
+		q_state.protagonist_job_id = &"archer"
+		q_state.unlocked_talents = [&"tal_root_hp", &"tal_arc_crit"] as Array[StringName]
+		q_state.talent_points = 5
+		if gs != null:
+			gs.call("set_cycle_state", q_state)
+		var next_state: CycleStateData = cm.call("start_next_cycle")
+		_assert_eq(next_state.protagonist_job_id, &"archer", "JOB-SAVE next cycle inherits protagonist job")
+		_assert_true(next_state.unlocked_talents.has(&"tal_root_hp") and next_state.unlocked_talents.has(&"tal_arc_crit"),
+			"JOB-SAVE next cycle inherits unlocked talents")
+		_assert_eq(int(next_state.talent_points), 7, "JOB-SAVE next cycle adds +2 talent points (5 -> 7)")
+		_assert_eq(int(next_state.current_day), 1, "JOB-SAVE next cycle still resets day to 1")
+
+	# Validation rejects illegal job and negative talent points without touching disk.
+	var bad_job := CycleStateData.new()
+	bad_job.protagonist_job_id = &"paladin"
+	_assert_eq(StringName(sm.call("validate_state", bad_job)), &"invalid_protagonist_job_id", "JOB-SAVE validate_state rejects unknown job")
+	var bad_pts := CycleStateData.new()
+	bad_pts.talent_points = -1
+	_assert_eq(StringName(sm.call("validate_state", bad_pts)), &"invalid_talent_points", "JOB-SAVE validate_state rejects negative points")
+
+	for fn in ["test_job_talent_slot.tres", "test_job_talent_slot.session.json"]:
+		if ud != null and ud.file_exists(fn):
+			ud.remove(fn)
+	if gs != null and prev_state != null:
+		gs.call("set_cycle_state", prev_state)

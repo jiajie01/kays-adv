@@ -145,6 +145,8 @@ func complete_quest(quest_id: StringName) -> bool:
 	# O-04: guild_board facility multiplies quest gold rewards (baseline Lv.1 = x1.0).
 	state.gold += int(round(float(tpl.reward_gold) * FacilitySystem.get_quest_gold_mult(state)))
 	state.reputation += tpl.reward_reputation
+	# Job & Talent system: one-time talent point reward on active -> completed transition.
+	JobTalentSystem.grant_for_quest_completion(state, tpl)
 	for flag in tpl.reward_flags:
 		if not state.world_flags.has(flag):
 			state.world_flags.append(flag)

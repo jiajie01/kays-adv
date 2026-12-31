@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_mn8p0"]
+
+[resource]
+resource_name = "天陨星爆·S"
+script = ExtResource("1_mn8p0")
+id = &"kai_mage_celestial_nova_scraft"
+skill_name = "天陨星爆·S"
+kind = &"s_craft"
+role_tag = &"job_mage"
+cp_cost = 100
+delay_at = 30.0
+allow_interrupt_queue = true
+damage_ratio = 2.35
+stress_delta = 12
+overload_stress = 12
+shape = &"diamond"
+radius = 2
+notes = "凯法师专属 S 技：100 CP 插队释放（allow_interrupt_queue），菱形半径 2 高倍率轰炸（2.35 倍）并延迟 30 AT、附带 12 点过载压力。"

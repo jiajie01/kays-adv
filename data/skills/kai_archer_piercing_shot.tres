@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_qbmxm"]
+
+[resource]
+resource_name = "透甲重矢"
+script = ExtResource("1_qbmxm")
+id = &"kai_archer_piercing_shot"
+skill_name = "透甲重矢"
+role_tag = &"job_archer"
+cp_cost = 25
+cp_gain_on_hit = 10
+delay_at = 20.0
+damage_ratio = 1.25
+stress_delta = 2
+shape = &"line"
+radius = 3
+notes = "凯弓手战技 1：无需读条的 3 格直线重矢狙击，命中回 10 CP 并延迟 20 AT，远程持续压制。"

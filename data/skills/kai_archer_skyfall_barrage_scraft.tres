@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_8a7no"]
+
+[resource]
+resource_name = "苍穹箭雨·S"
+script = ExtResource("1_8a7no")
+id = &"kai_archer_skyfall_barrage_scraft"
+skill_name = "苍穹箭雨·S"
+kind = &"s_craft"
+role_tag = &"job_archer"
+cp_cost = 100
+delay_at = 40.0
+allow_interrupt_queue = true
+damage_ratio = 1.9
+stress_delta = 10
+overload_stress = 12
+shape = &"cross"
+radius = 2
+push_distance = -1
+notes = "凯弓手专属 S 技：100 CP 插队释放（allow_interrupt_queue），十字半径 2 箭雨覆盖并向中心轻聚 1 格、重延迟 40 AT、叠压 10，附带 12 点过载压力。"

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_b18ij"]
+
+[resource]
+resource_name = "弧光连矢"
+script = ExtResource("1_b18ij")
+id = &"kai_mage_arc_bolt"
+skill_name = "弧光连矢"
+kind = &"arts"
+role_tag = &"job_mage"
+cp_cost = 20
+cp_gain_on_hit = 6
+delay_at = 15.0
+cast_time_at = 15.0
+damage_ratio = 1.35
+stress_delta = 3
+shape = &"line"
+radius = 2
+notes = "凯法师战技 1：两格直线电弧读条（15 AT），低耗回 CP 并轻延迟，无友伤。"

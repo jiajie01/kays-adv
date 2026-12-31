@@ -305,6 +305,24 @@ func _run_tests() -> void:
 			_assert_true(strip2.get_global_rect().position.x > 900.0 and strip2.get_global_rect().position.y >= 0.0,
 				"V3-04 %s party strip sits inside top-right header (not off-screen)" % str(screen_id))
 
+	# Job-change sprite variants: warrior uses hero_1.png, mage/archer use dedicated sheets when present.
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"warrior"), "res://assets/battle/heroes/hero_1.png",
+		"JOB hero_1 warrior uses default sheet")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &""), "res://assets/battle/heroes/hero_1.png",
+		"JOB hero_1 empty job falls back to default sheet")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"mage"), "res://assets/battle/heroes/hero_1_mage.png",
+		"JOB hero_1 mage uses mage variant sheet")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"archer"), "res://assets/battle/heroes/hero_1_archer.png",
+		"JOB hero_1 archer uses archer variant sheet")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"unknown_job"), "res://assets/battle/heroes/hero_1.png",
+		"JOB unknown job variant falls back to default sheet")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_2", &"mage"), PixelUnitSprite.sheet_path_for(&"hero_2"),
+		"JOB non-protagonist ignores job variant path")
+	for variant_job in [&"mage", &"archer"]:
+		var vtex := load(PixelUnitSprite.sheet_path_for_unit(&"hero_1", variant_job)) as Texture2D
+		_assert_true(vtex != null and vtex.get_width() == 256 and vtex.get_height() == 320,
+			"JOB %s variant sheet exists and is 256x320" % String(variant_job))
+
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for f in _failures:
 		print("FAIL: " + f)

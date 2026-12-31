@@ -64,6 +64,25 @@ func _init_roster() -> void:
 	]
 
 
+## Syncs hero_1 (凯) job loadout, job/talent stats into roster in place.
+## rescale_hp=true on explicit job switches (keeps HP ratio, no free heal abuse).
+func apply_job_talents(st: CycleStateData, rescale_hp: bool = false) -> void:
+	for hero in roster:
+		if StringName(str(hero.get("id", ""))) == &"hero_1":
+			JobTalentSystem.apply_to_roster_entry(hero, st, rescale_hp)
+			return
+
+
+func change_protagonist_job(st: CycleStateData, job_id: StringName) -> bool:
+	if st == null or not JobTalentSystem.is_valid_job(job_id):
+		return false
+	var prev_job := JobTalentSystem.get_job_id(st)
+	if not JobTalentSystem.change_job(st, job_id):
+		return false
+	apply_job_talents(st, prev_job != job_id)
+	return true
+
+
 func _init_quest_templates() -> void:
 	var bounty := QuestData.new()
 	bounty.id = &"bounty_goblin_chief"

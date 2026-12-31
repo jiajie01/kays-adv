@@ -21,6 +21,7 @@ const FEET_Y: float = 54.0
 
 const SHADOW_TEX_PATH: String = "res://assets/battle/shadow.png"
 const HERO_SHEET_PATH: String = "res://assets/battle/heroes/%s.png"
+const HERO_JOB_SHEET_PATH: String = "res://assets/battle/heroes/%s_%s.png"
 const GOBLIN_SHEET_PATH: String = "res://assets/battle/enemies/goblin.png"
 const BOSS_SHEET_PATH: String = "res://assets/battle/enemies/boss_warden.png"
 
@@ -48,6 +49,7 @@ const VALID_STATES: Array[StringName] = [
 ]
 
 var unit_id: StringName = &""
+var job_id: StringName = &""
 var anim_state: StringName = &"idle"
 var row_index: int = ROW_IDLE
 var frame_index: int = 0
@@ -107,13 +109,25 @@ static func sheet_path_for(unit_id: StringName) -> String:
 	return ""
 
 
+## Resolves job-specific sheet for protagonist Kai (hero_1) when present on disk,
+## falling back to the default hero_1 sheet for warrior or missing art files.
+static func sheet_path_for_unit(p_unit_id: StringName, p_job_id: StringName) -> String:
+	if p_unit_id == &"hero_1" and p_job_id != &"" and p_job_id != &"warrior":
+		var candidate := HERO_JOB_SHEET_PATH % [String(p_unit_id), String(p_job_id)]
+		if ResourceLoader.exists(candidate):
+			return candidate
+	return sheet_path_for(p_unit_id)
+
+
 ## Configure which unit occupies this sprite stage. Clears sprite if unknown.
-func set_unit(p_unit_id: StringName, p_is_player: bool = true) -> void:
+func set_unit(p_unit_id: StringName, p_is_player: bool = true, p_job_id: StringName = &"") -> void:
 	_ensure_nodes()
-	if _has_unit and unit_id == p_unit_id and _sprite.texture != null:
+	var eff_job := p_job_id if p_unit_id == &"hero_1" else &""
+	if _has_unit and unit_id == p_unit_id and job_id == eff_job and _sprite.texture != null:
 		return
 	unit_id = p_unit_id
-	var path := sheet_path_for(p_unit_id)
+	job_id = eff_job
+	var path := sheet_path_for_unit(p_unit_id, eff_job)
 	var tex: Texture2D = null
 	if path != "" and ResourceLoader.exists(path):
 		tex = load(path) as Texture2D
@@ -256,6 +270,7 @@ func _clear_unit() -> void:
 	_has_unit = false
 	_hide_on_idle_return = false
 	unit_id = &""
+	job_id = &""
 	if _sprite != null:
 		_sprite.visible = false
 	if _shadow != null:

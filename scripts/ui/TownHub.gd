@@ -38,6 +38,8 @@ func _ready() -> void:
 	_load_button.name = "LoadButton"
 	_resume_button = UiBuilder.add_button(actions, "返回迷宫", Callable(self, "_on_resume_explore"), "craft")
 	_resume_button.name = "ResumeExploreButton"
+	var job_btn := UiBuilder.add_button(actions, "转职 / 天赋", Callable(self, "_on_job_talents"), "primary")
+	job_btn.name = "JobTalentButton"
 	root.add_child(actions)
 
 	UiBuilder.add_label(root, "据点设施（升级消耗金币，等级跨轮回永久继承）", 14, UiTheme.PURPLE)
@@ -158,6 +160,10 @@ func _on_enter_dungeon() -> void:
 
 func _on_cycle_summary() -> void:
 	navigate.emit(&"cycle")
+
+
+func _on_job_talents() -> void:
+	navigate.emit(&"job")
 
 
 func _on_save_game() -> void:

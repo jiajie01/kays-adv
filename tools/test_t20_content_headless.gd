@@ -43,6 +43,7 @@ func _run_tests() -> void:
 	await _test_quest_causal_flow()
 	_test_boss_phase_controller()
 	await _test_boss_battle_integration()
+	await _test_job_and_talent_system()
 
 	print("=== T-20 Content Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -393,3 +394,191 @@ func _test_boss_battle_integration() -> void:
 	var result: Dictionary = live_session.last_battle_result
 	_assert_true(bool(result.get("victory", false)), "T-20 boss result reported as victory")
 	_assert_eq(StringName(str(result.get("boss_id", ""))), &"boss_abyss_warden", "T-20 boss result carries boss_id")
+
+
+func _make_unit(hp: int, atk: float, speed: float, is_player: bool) -> Dictionary:
+	return {
+		"hp": hp, "max_hp": hp, "atk": atk, "speed": speed, "is_player": is_player,
+		"cp": 100, "stress": 0, "facing": Vector2i.RIGHT if is_player else Vector2i.LEFT,
+	}
+
+
+func _test_job_and_talent_system() -> void:
+	# --- Pure talent/job rules on an isolated CycleStateData (no GameState mutation) ---
+	var st := CycleStateData.new()
+	_assert_eq(JobTalentSystem.get_job_ids(), [&"warrior", &"mage", &"archer"], "JOB three jobs in fixed order")
+	_assert_eq(JobTalentSystem.TALENT_ORDER.size(), 11, "JOB 11 talent nodes defined")
+	_assert_eq(JobTalentSystem.get_job_id(st), &"warrior", "JOB default job is warrior")
+	_assert_eq(st.talent_points, JobTalentSystem.INITIAL_TALENT_POINTS, "JOB initial talent points is 2")
+
+	var base_w := JobTalentSystem.get_effective_stats(st, &"warrior")
+	_assert_true(int(base_w["max_hp"]) == 44 and int(base_w["atk"]) == 13 and is_equal_approx(float(base_w["speed"]), 11.0),
+		"JOB default warrior preserves legacy Kai base stats (HP44 ATK13 SPD11)")
+
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_root_atk"), "JOB learn root atk talent")
+	_assert_true(not JobTalentSystem.learn_talent(st, &"tal_root_atk"), "JOB cannot learn same talent twice")
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_war_hp"), "JOB learn warrior hp node")
+	_assert_eq(int(st.talent_points), 0, "JOB learning 2 cost-1 talents spends 2 points")
+	_assert_true(not bool(JobTalentSystem.can_learn(st, &"tal_war_master")["ok"]), "JOB master talent blocked without prerequisite")
+	_assert_eq(String(JobTalentSystem.can_learn(st, &"tal_war_atk")["reason"]), "天赋点不足（需 1）",
+		"JOB insufficient-point reason reported once prereq is met")
+
+	var w_stats := JobTalentSystem.get_effective_stats(st, &"warrior")
+	_assert_true(int(w_stats["max_hp"]) == 56 and int(w_stats["atk"]) == 15, "JOB warrior talents add HP12 and ATK2 (+root)")
+
+	JobTalentSystem.change_job(st, &"mage")
+	var m_stats := JobTalentSystem.get_effective_stats(st)
+	_assert_true(int(m_stats["max_hp"]) == 36 and int(m_stats["atk"]) == 17 and is_equal_approx(float(m_stats["speed"]), 12.0),
+		"JOB root talent carries to mage (+2 atk), warrior-only HP+12 does not")
+	_assert_true(not JobTalentSystem.change_job(st, &"paladin"), "JOB invalid job rejected")
+	_assert_eq(JobTalentSystem.get_job_id(st), &"mage", "JOB invalid change leaves current job unchanged")
+
+	var bq := QuestData.new()
+	bq.type = QuestData.QuestType.BOUNTY
+	var mq := QuestData.new()
+	mq.type = QuestData.QuestType.MAIN
+	_assert_eq(JobTalentSystem.grant_for_quest_completion(st, bq), 1, "JOB normal quest grants +1 point")
+	_assert_eq(JobTalentSystem.grant_for_quest_completion(st, mq), 2, "JOB main quest grants +2 points (1+1 bonus)")
+	_assert_eq(int(st.talent_points), 3, "JOB points after 1 normal + 1 main quest from 0 is 3")
+
+	_assert_true(not JobTalentSystem.learn_talent(st, &"tal_mag_spd"), "JOB mage spd blocked before mage atk prereq")
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_mag_atk"), "JOB learn mage atk")
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_mag_spd"), "JOB learn mage spd after prereq")
+	_assert_eq(int(st.talent_points), 1, "JOB mage atk+spd cost 1+1 from 3 points leaves 1")
+	_assert_true(not JobTalentSystem.learn_talent(st, &"tal_mag_master"), "JOB cost-2 master blocked at 1 point")
+	JobTalentSystem.grant_for_new_cycle(st)
+	_assert_eq(int(st.talent_points), 3, "JOB new cycle grants +2 points")
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_mag_master"), "JOB learn cost-2 master after cycle grant")
+	var master_stats := JobTalentSystem.get_effective_stats(st, &"mage")
+	_assert_true(int(master_stats["atk"]) == 15 + 2 + 3 + 5 and int(master_stats["max_hp"]) == 36 + 4
+		and is_equal_approx(float(master_stats["speed"]), 13.5) and is_equal_approx(float(master_stats["crit_bonus"]), 0.10),
+		"JOB full mage branch bonuses stack correctly")
+	var points_before_respec := int(st.talent_points)
+	var refund := JobTalentSystem.respec_talents(st)
+	_assert_eq(refund, 6, "JOB respec refunds exact spent points (1+1+1+1+2=6)")
+	_assert_eq(int(st.talent_points), points_before_respec + 6, "JOB respec restores point pool")
+	_assert_eq(st.unlocked_talents.size(), 0, "JOB respec clears unlocked talents")
+
+	# --- Roster entry application: identity/CP/stress preserved, HP rescale & idempotency ---
+	JobTalentSystem.change_job(st, &"archer")
+	JobTalentSystem.learn_talent(st, &"tal_root_hp")  # +8 HP -> archer max_hp = 38+8 = 46
+	var entry := {
+		"id": &"hero_1", "name": "凯", "hp": 40, "max_hp": 44, "atk": 13, "speed": 11.0,
+		"cp": 55, "stress": 30, "skill_ids": PackedStringArray(["breaker_shield_bash"]),
+		"s_craft_id": &"dawn_judgment_scraft", "is_player": true,
+	}
+	JobTalentSystem.apply_to_roster_entry(entry, st, true)
+	_assert_true(str(entry["name"]) == "凯" and int(entry["cp"]) == 55 and int(entry["stress"]) == 30,
+		"JOB roster apply keeps Kai name, CP and stress untouched")
+	_assert_true(int(entry["max_hp"]) == 46 and int(entry["hp"]) == roundi(40.0 * 46.0 / 44.0),
+		"JOB job switch rescales HP by max_hp ratio (40/44 -> 46 max)")
+	_assert_eq(StringName(str(entry["s_craft_id"])), &"kai_archer_skyfall_barrage_scraft", "JOB archer S-Craft equipped")
+	_assert_eq((entry["skill_ids"] as PackedStringArray).size(), 3, "JOB archer 3 battle skills equipped")
+	var hp_after_switch := int(entry["hp"])
+	JobTalentSystem.apply_to_roster_entry(entry, st, false)
+	_assert_eq(int(entry["hp"]), hp_after_switch, "JOB non-rescale reapply is idempotent (no free heal/drift)")
+	entry["hp"] = 0
+	JobTalentSystem.change_job(st, &"warrior")
+	JobTalentSystem.apply_to_roster_entry(entry, st, true)
+	_assert_eq(int(entry["hp"]), 0, "JOB dead Kai stays at 0 HP across job switch")
+	_assert_eq(str(entry["name"]), "凯", "JOB warrior switch still named 凯")
+
+	# --- Skill catalog: 24 .tres and new job skill contracts ---
+	var skill_dir := DirAccess.open("res://data/skills")
+	var tres_count := 0
+	if skill_dir != null:
+		for fn in skill_dir.get_files():
+			if fn.ends_with(".tres"):
+				tres_count += 1
+	_assert_eq(tres_count, 24, "JOB exactly 24 skill .tres files exported")
+	var specs: Dictionary = {}
+	for fn in skill_dir.get_files():
+		if fn.ends_with(".tres"):
+			var res: SkillData = load("res://data/skills/" + fn) as SkillData
+			if res != null:
+				specs[res.id] = res.to_spec()
+	for jid in JobTalentSystem.get_job_ids():
+		var def := JobTalentSystem.get_job_def(jid)
+		for sid_var in def.get("skill_ids", []):
+			_assert_true(specs.has(StringName(str(sid_var))), "JOB %s skill %s loaded from .tres" % [String(jid), str(sid_var)])
+		_assert_true(specs.has(StringName(str(def.get("s_craft_id", "")))), "JOB %s S-Craft loaded from .tres" % String(jid))
+
+	var ward: Dictionary = specs[&"kai_mage_star_ward"]
+	_assert_true(bool(ward["ally_only"]) and int(ward["stress_delta"]) == -18 and float(ward["damage_ratio"]) == 0.0,
+		"JOB star ward is ally-only stress relief with 0 damage")
+	var tether: Dictionary = specs[&"kai_archer_tether_shot"]
+	_assert_true(int(tether["push_distance"]) == -2 and int(tether["interrupt_on_knockback_tiles"]) == 2,
+		"JOB tether shot pulls 2 tiles with 2-tile interrupt threshold")
+	for sc_id in [&"kai_mage_celestial_nova_scraft", &"kai_archer_skyfall_barrage_scraft"]:
+		var sc: Dictionary = specs[sc_id]
+		_assert_true(StringName(str(sc["kind"])) == &"s_craft" and int(sc["cp_cost"]) == 100
+			and bool(sc["allow_interrupt_queue"]) and int(sc["overload_stress"]) == 12,
+			"JOB %s S-Craft obeys 100CP / interrupt-queue / overload-12 contract" % String(sc_id))
+
+	# --- CombatResolver integration: pull 2 tiles + ally-only stress ward ---
+	var board := GridBoard.new(7, 3)
+	var queue := ATQueue.new()
+	var units: Dictionary = {}
+	var positions := {
+		&"hero_1": Vector2i(1, 1), &"hero_2": Vector2i(1, 2), &"enemy_e": Vector2i(4, 1),
+	}
+	for uid_var in positions.keys():
+		var uid := StringName(str(uid_var))
+		var isp := uid != &"enemy_e"
+		units[uid] = _make_unit(38 if uid == &"hero_1" else 100, 12.0, 14.0, isp)
+		board.place_unit(uid, positions[uid])
+		queue.register_unit(uid, isp, 14.0)
+	units[&"hero_2"]["stress"] = 40
+	units[&"hero_2"]["hp"] = 40
+	units[&"hero_2"]["max_hp"] = 40
+	units[&"enemy_e"]["stress"] = 15
+
+	var resolver := CombatResolver.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261231
+	var tether_res: Dictionary = resolver.resolve_action(&"hero_1", tether, Vector2i(4, 1), board, queue, units, rng, {})
+	_assert_true(bool(tether_res["ok"]), "JOB CombatResolver tether shot resolves ok")
+	_assert_eq(board.get_unit_cell(&"enemy_e"), Vector2i(2, 1), "JOB tether shot pulls enemy from x=4 to x=2 (2 tiles)")
+
+	var enemy_stress_before_ward := int((units[&"enemy_e"] as Dictionary)["stress"])
+	var enemy_hp_before_ward := int((units[&"enemy_e"] as Dictionary)["hp"])
+	var ward_res: Dictionary = resolver.resolve_action(&"hero_1", ward, Vector2i(1, 1), board, queue, units, rng, {})
+	_assert_true(bool(ward_res["ok"]), "JOB CombatResolver star ward resolves ok")
+	_assert_eq(int((units[&"hero_1"] as Dictionary)["stress"]), 0,
+		"JOB star ward stress reduction clamps at 0 for caster")
+	_assert_eq(int((units[&"hero_2"] as Dictionary)["stress"]), 22, "JOB star ward reduces ally stress 40 -> 22")
+	_assert_eq(int((units[&"hero_2"] as Dictionary)["hp"]), 40, "JOB star ward deals 0 damage to ally")
+	_assert_eq(int((units[&"enemy_e"] as Dictionary)["stress"]), enemy_stress_before_ward,
+		"JOB star ward does not change enemy stress inside cross (ally_only)")
+	_assert_eq(int((units[&"enemy_e"] as Dictionary)["hp"]), enemy_hp_before_ward,
+		"JOB star ward deals no damage to enemy inside cross")
+
+	# --- BattleScene crit bonus isolation: only hero_1 gets talent crit ---
+	var gs: Node = root.get_node_or_null("GameState")
+	var prev_state: CycleStateData = gs.call("get_cycle_state") if gs != null else null
+	var crit_state := CycleStateData.new()
+	crit_state.protagonist_job_id = &"archer"
+	crit_state.unlocked_talents = [&"tal_arc_crit", &"tal_arc_spd", &"tal_arc_master"] as Array[StringName]
+	crit_state.talent_points = 1
+	if gs != null:
+		gs.call("set_cycle_state", crit_state)
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	main.call("show_screen", &"battle")
+	await process_frame
+	var battle: Control = (main.get("screens") as Dictionary)[&"battle"]
+	battle.set("unit_states", {
+		&"hero_1": {"job_id": &"archer", "is_player": true},
+		&"hero_2": {"job_id": &"", "is_player": true},
+	})
+	var base_env: Dictionary = battle.get("_light_modifiers")
+	var env_kai: Dictionary = battle.call("_env_for_attacker", &"hero_1")
+	var env_ally: Dictionary = battle.call("_env_for_attacker", &"hero_2")
+	_assert_true(absf(float(env_kai.get("player_crit_bonus", 0.0)) - (float(base_env.get("player_crit_bonus", 0.0)) + 0.18)) < 0.001,
+		"JOB hero_1 env gains archer talent crit bonus (+8% +10% = +18%)")
+	_assert_eq(env_ally, base_env, "JOB hero_2 env does not receive Kai talent crit bonus")
+	root.remove_child(main)
+	main.free()
+	if gs != null and prev_state != null:
+		gs.call("set_cycle_state", prev_state)

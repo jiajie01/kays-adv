@@ -62,7 +62,8 @@ func setup(
 	hp_ratio: float = 1.0,
 	terrain: int = GridBoard.TerrainType.NORMAL,
 	unit_id: StringName = &"",
-	facing: Vector2i = Vector2i.ZERO
+	facing: Vector2i = Vector2i.ZERO,
+	job_id: StringName = &""
 ) -> void:
 	cell = p_cell
 	_base_text = text
@@ -77,12 +78,12 @@ func setup(
 		if _hp_ratio < 0.3:
 			fill = UiTheme.GOLD
 		UiTheme.style_progress(hp_bar, fill)
-	sync_unit_sprite(unit_id, facing, is_player)
+	sync_unit_sprite(unit_id, facing, is_player, job_id)
 	clear_preview()
 
 
 ## Updates unit identity / facing without interrupting an in-flight animation.
-func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool) -> void:
+func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_job_id: StringName = &"") -> void:
 	if pixel_stage == null:
 		return
 	if unit_id == &"":
@@ -92,10 +93,10 @@ func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool) ->
 			_bound_unit_id = &""
 			return
 		_bound_unit_id = &""
-		pixel_stage.set_unit(&"", is_player)
+		pixel_stage.set_unit(&"", is_player, &"")
 		return
-	var changed := unit_id != _bound_unit_id
-	pixel_stage.set_unit(unit_id, is_player)
+	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != (p_job_id if unit_id == &"hero_1" else &"")
+	pixel_stage.set_unit(unit_id, is_player, p_job_id)
 	pixel_stage.set_flip(facing.x < 0 if facing != Vector2i.ZERO else not is_player)
 	if changed and pixel_stage.anim_state != &"idle":
 		pixel_stage.play_state(&"idle", true)

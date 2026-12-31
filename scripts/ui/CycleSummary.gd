@@ -61,6 +61,7 @@ func _on_start_next_cycle() -> void:
 		session.battle_session_active = false
 		session.pending_boss_id = &""
 		session.reset_economy_for_cycle(next_state.cycle_number)
+		session.apply_job_talents(next_state, false)
 		session.light_system = LightSystem.new(LightSystem.MAX_LIGHT, GameSession.STARTING_SUPPLIES)
 		session.log_event("遗产结算：声望转化为 +%d 遗产代币；进入第 %d 轮回，天数与委托已重置。" % [gain, next_state.cycle_number])
 	navigate.emit(&"town")

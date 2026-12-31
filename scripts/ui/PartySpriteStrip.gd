@@ -80,7 +80,7 @@ func refresh_from_roster(roster: Array) -> void:
 			_stages[uid] = stage
 		stage.z_index = i
 		stage.set_foot_anchor(STRIP_FOOT_ANCHOR)
-		stage.set_unit(uid, true)
+		stage.set_unit(uid, true, StringName(str(hero.get("job_id", ""))))
 		stage.set_flip(false)
 		var hp := int(hero.get("hp", 1))
 		if hp <= 0:

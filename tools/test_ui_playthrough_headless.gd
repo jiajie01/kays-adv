@@ -56,7 +56,7 @@ func _run_tests() -> void:
 	var gs: Node = root.get_node_or_null("GameState")
 
 	# Every screen fits the default 1280x720 viewport with no clipped buttons.
-	for id in [&"town", &"dungeon", &"camp", &"battle", &"cycle"]:
+	for id in [&"town", &"dungeon", &"camp", &"battle", &"cycle", &"job"]:
 		main.call("show_screen", id)
 		await process_frame
 		_check_layout(screens[id], id)
@@ -199,8 +199,93 @@ func _run_tests() -> void:
 	_assert_eq(int(gs.call("get_cycle_state").cycle_number), 2, "cycle summary starts next cycle")
 	_assert_eq(int(gs.call("get_cycle_state").current_day), 1, "new cycle resets day")
 
+	await _test_job_talent_ui(main, session, gs)
+
 	print("=== UI Playthrough & Layout Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for msg in _failures:
 		push_error("FAIL: %s" % msg)
 	quit(1 if not _failures.is_empty() else 0)
+
+
+func _find_named(node: Node, target_name: String) -> Node:
+	if node.name == target_name:
+		return node
+	for child in node.get_children():
+		var hit := _find_named(child, target_name)
+		if hit != null:
+			return hit
+	return null
+
+
+func _test_job_talent_ui(main: Control, session: GameSession, gs: Node) -> void:
+	main.call("show_screen", &"town")
+	await process_frame
+	var screens: Dictionary = main.get("screens")
+	var town: Control = screens[&"town"]
+	var job_entry_btn := _find_named(town, "JobTalentButton") as Button
+	_assert_true(job_entry_btn != null and job_entry_btn.text == "转职 / 天赋", "JOB-UI town hub shows 转职 / 天赋 button")
+	if job_entry_btn == null:
+		return
+
+	var st: CycleStateData = gs.call("get_cycle_state")
+	var prev_job := st.protagonist_job_id
+	var prev_pts := int(st.talent_points)
+	var prev_tals := st.unlocked_talents.duplicate()
+
+	job_entry_btn.emit_signal("pressed")
+	await process_frame
+	_assert_eq(StringName(main.get("current_screen_id")), &"job", "JOB-UI JobTalentButton navigates to job screen")
+	var job_view: Control = screens[&"job"]
+	await process_frame
+	_check_layout(job_view, &"job")
+
+	var mage_btn := _find_named(job_view, "JobButton_mage") as Button
+	_assert_true(mage_btn != null and not mage_btn.disabled, "JOB-UI JobButton_mage enabled while warrior")
+	if mage_btn != null:
+		mage_btn.emit_signal("pressed")
+		await process_frame
+	_assert_eq(JobTalentSystem.get_job_id(st), &"mage", "JOB-UI clicking mage button changes Kai to mage")
+	var hero0: Dictionary = session.roster[0]
+	_assert_true(str(hero0["name"]) == "凯" and int(hero0["max_hp"]) == 36
+		and StringName(str(hero0["s_craft_id"])) == &"kai_mage_celestial_nova_scraft",
+		"JOB-UI mage switch updates roster stats and S-Craft while keeping name 凯")
+
+	st.talent_points = maxi(int(st.talent_points), 4)
+	job_view.call("refresh")
+	await process_frame
+	var tal_btn := _find_named(job_view, "TalentButton_tal_mag_atk") as Button
+	_assert_true(tal_btn != null and not tal_btn.disabled, "JOB-UI TalentButton_tal_mag_atk enabled with points")
+	var pts_before := int(st.talent_points)
+	if tal_btn != null:
+		tal_btn.emit_signal("pressed")
+		await process_frame
+	_assert_true(st.unlocked_talents.has(&"tal_mag_atk") and int(st.talent_points) == pts_before - 1,
+		"JOB-UI clicking talent button learns talent and deducts 1 point")
+	_assert_eq(int(hero0["atk"]), 18, "JOB-UI learned mage atk talent updates live roster atk 15->18")
+	_check_layout(job_view, &"job")
+
+	var respec_btn := _find_named(job_view, "RespecButton") as Button
+	_assert_true(respec_btn != null and not respec_btn.disabled, "JOB-UI respec button enabled after learning")
+	if respec_btn != null:
+		respec_btn.emit_signal("pressed")
+		await process_frame
+	_assert_true(st.unlocked_talents.is_empty() and int(st.talent_points) == pts_before,
+		"JOB-UI respec button refunds points and clears unlocked talents")
+
+	job_view.call("_on_select_job", &"archer")
+	await process_frame
+	_assert_true(JobTalentSystem.get_job_id(st) == &"archer" and StringName(str(hero0["job_id"])) == &"archer",
+		"JOB-UI archer switch updates job_id on roster")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"archer"), "res://assets/battle/heroes/hero_1_archer.png",
+		"JOB-UI archer job maps to archer sprite sheet")
+
+	job_view.call("_on_back")
+	await process_frame
+	_assert_eq(StringName(main.get("current_screen_id")), &"town", "JOB-UI back button returns to town")
+
+	# Restore previous protagonist job/points/talents so subsequent checks see a clean state.
+	st.protagonist_job_id = prev_job
+	st.talent_points = prev_pts
+	st.unlocked_talents = prev_tals as Array[StringName]
+	session.apply_job_talents(st, true)

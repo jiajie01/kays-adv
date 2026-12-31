@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_yqbpc"]
+
+[resource]
+resource_name = "霜环禁锢"
+script = ExtResource("1_yqbpc")
+id = &"kai_mage_frost_ring"
+skill_name = "霜环禁锢"
+kind = &"arts"
+role_tag = &"job_mage"
+cp_cost = 30
+cp_gain_on_hit = 5
+delay_at = 35.0
+cast_time_at = 20.0
+damage_ratio = 1.1
+stress_delta = 8
+shape = &"cross"
+notes = "凯法师战技 2：十字范围霜环读条，重延迟 35 AT 并叠加压力，压制敌方行动节奏。"

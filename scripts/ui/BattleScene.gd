@@ -171,6 +171,8 @@ func _setup_combat() -> void:
 
 	# O-04: forge facility adds party ATK (baseline Lv.1 = +0).
 	var forge_atk := int(FacilitySystem.get_effects(GameState.get_cycle_state()).get("forge_atk_bonus", 0))
+	if session != null:
+		session.apply_job_talents(GameState.get_cycle_state(), false)
 	for hero in session.roster:
 		var copy := hero.duplicate()
 		copy["atk"] = int(copy.get("atk", 10)) + forge_atk
@@ -428,16 +430,18 @@ func _refresh_ui() -> void:
 			var hp_ratio := 1.0
 			var is_player := false
 			var facing := Vector2i.RIGHT
+			var job_id: StringName = &""
 			if uid != &"" and unit_states.has(uid):
 				var u: Dictionary = unit_states[uid]
 				facing = CombatResolver.get_facing(u)
+				job_id = StringName(str(u.get("job_id", "")))
 				var facing_glyph := _dir_glyph(facing)
 				label = "%s%s\nHP%d CP%d" % [str(u.get("name", uid)), facing_glyph, int(u.get("hp", 0)), int(u.get("cp", 0))]
 				var max_hp := maxi(1, int(u.get("max_hp", 1)))
 				hp_ratio = float(int(u.get("hp", 0))) / float(max_hp)
 				is_player = bool(u.get("is_player", false))
 			view.z_index = cell.y
-			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing)
+			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing, job_id)
 	_apply_target_preview()
 	_refresh_dashboard()
 
@@ -1271,7 +1275,7 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 			return
 		used_s_craft_interrupt = true
 
-	var outcome := resolver.resolve_action(attacker_id, skill_spec, target_cell, board, at_queue, unit_states, _rng, _light_modifiers)
+	var outcome := resolver.resolve_action(attacker_id, skill_spec, target_cell, board, at_queue, unit_states, _rng, _env_for_attacker(attacker_id))
 	if not bool(outcome["ok"]):
 		var reason := str(outcome.get("reason", ""))
 		if reason == "insufficient_cp":
@@ -1428,6 +1432,19 @@ func _try_boss_counter_interrupt() -> void:
 		return
 	boss_phase.consume_counter_interrupt()
 	_append_log("%s 反制插队：立刻还击！" % str(unit_states[boss_id].get("name", boss_id)))
+
+
+## Job talent crit bonus applies ONLY to Kai's actions (never leaks to party via shared env).
+func _env_for_attacker(attacker_id: StringName) -> Dictionary:
+	if attacker_id != &"hero_1" or not unit_states.has(attacker_id):
+		return _light_modifiers
+	var job_id := StringName(str((unit_states[attacker_id] as Dictionary).get("job_id", "warrior")))
+	var crit := JobTalentSystem.crit_bonus_for(GameState.get_cycle_state(), job_id)
+	if crit <= 0.0:
+		return _light_modifiers
+	var env: Dictionary = _light_modifiers.duplicate()
+	env["player_crit_bonus"] = clampf(float(env.get("player_crit_bonus", 0.0)) + crit, 0.0, 1.0)
+	return env
 
 
 func _end_battle(victory: bool) -> void:

@@ -13,6 +13,10 @@ extends Resource
 @export var hero_bond_levels: Dictionary = {}
 @export var legacy_tokens: int = 0
 @export var carried_item_ids: Array[StringName] = []
+## Protagonist (hero_1 "凯") job & talent Meta progression (preserved across cycles).
+@export var protagonist_job_id: StringName = &"warrior"
+@export var talent_points: int = 2
+@export var unlocked_talents: Array[StringName] = []
 
 # 当前轮回状态区（Cycle Local）
 @export var current_day: int = 1

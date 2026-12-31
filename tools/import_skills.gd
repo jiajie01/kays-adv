@@ -83,6 +83,7 @@ func _run_import() -> int:
 	var companions: Array = parsed.get("companions", [])
 	var companion_count := 0
 	var used_s_crafts: Dictionary = {}
+	var companion_kits: Dictionary = {}
 	for item in companions:
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
@@ -113,6 +114,7 @@ func _run_import() -> int:
 			push_error("S-Craft %s is already assigned to companion %s" % [String(s_craft), String(used_s_crafts[s_craft])])
 			return 1
 		used_s_crafts[s_craft] = companion_id
+		companion_kits[companion_id] = {"skill_ids": ids, "s_craft_id": s_craft}
 		var sc_entry: Dictionary = skill_entries[s_craft]
 		if StringName(str(sc_entry.get("kind", "skill"))) != &"s_craft":
 			push_error("Companion %s s_craft_id %s must have kind \"s_craft\"" % [String(companion_id), String(s_craft)])
@@ -158,10 +160,63 @@ func _run_import() -> int:
 			return 1
 		companion_count += 1
 
+	# Protagonist job classes (warrior / mage / archer): each owns 3 battle skills + 1 exclusive S-Craft.
+	# Their S-Crafts are registered in used_s_crafts so they pass the exclusive assignment check
+	# below without disturbing the 4-companion template contracts.
+	var job_classes: Array = parsed.get("job_classes", [])
+	for j_item in job_classes:
+		if typeof(j_item) != TYPE_DICTIONARY:
+			continue
+		var job_id := String(str(j_item.get("id", "")))
+		if job_id.is_empty():
+			push_error("Job class with empty id")
+			return 1
+		var j_ids: Array = j_item.get("skill_ids", [])
+		if j_ids.size() != 3:
+			push_error("Job %s must define exactly 3 battle skills" % job_id)
+			return 1
+		var seen_job_skills: Dictionary = {}
+		for sid_var in j_ids:
+			var sid_j := StringName(str(sid_var))
+			if not skill_ids.has(sid_j) or seen_job_skills.has(sid_j):
+				push_error("Job %s invalid or duplicate battle skill %s" % [job_id, String(sid_j)])
+				return 1
+			if StringName(str((skill_entries[sid_j] as Dictionary).get("kind", "skill"))) == &"s_craft":
+				push_error("Job %s battle skill %s must not be s_craft" % [job_id, String(sid_j)])
+				return 1
+			seen_job_skills[sid_j] = true
+		var j_sc := StringName(str(j_item.get("s_craft_id", "")))
+		var reused_full_kit := false
+		if used_s_crafts.has(j_sc):
+			# Allow a job to mirror an existing companion's S-Craft only when it mirrors
+			# that companion's full 3-skill kit as well (e.g. Kai warrior == hero_1 template).
+			for cid in companion_kits.keys():
+				var ck: Dictionary = companion_kits[cid]
+				if ck["s_craft_id"] == j_sc:
+					var ck_ids: Array = ck["skill_ids"]
+					var same_kit := ck_ids.size() == 3
+					for k_idx in range(mini(ck_ids.size(), j_ids.size())):
+						if str(ck_ids[k_idx]) != str(j_ids[k_idx]):
+							same_kit = false
+					if same_kit and j_ids.size() == ck_ids.size():
+						reused_full_kit = true
+		if j_sc == &"" or not skill_ids.has(j_sc) or (used_s_crafts.has(j_sc) and not reused_full_kit):
+			push_error("Job %s missing or duplicate S-Craft %s" % [job_id, String(j_sc)])
+			return 1
+		var jsc_entry: Dictionary = skill_entries[j_sc]
+		if StringName(str(jsc_entry.get("kind", "skill"))) != &"s_craft" \
+			or int(jsc_entry.get("cp_cost", 0)) != 100 \
+			or not bool(jsc_entry.get("allow_interrupt_queue", false)) \
+			or int(jsc_entry.get("overload_stress", 0)) <= 0:
+			push_error("Job %s S-Craft %s violates S-Craft contract" % [job_id, String(j_sc)])
+			return 1
+		if not used_s_crafts.has(j_sc):
+			used_s_crafts[j_sc] = "job:" + job_id
+
 	for sid in skill_entries:
 		var entry: Dictionary = skill_entries[sid]
 		if StringName(str(entry.get("kind", "skill"))) == &"s_craft" and not used_s_crafts.has(sid):
-			push_error("S-Craft %s is not assigned to any companion" % String(sid))
+			push_error("S-Craft %s is not assigned to any companion or job" % String(sid))
 			return 1
 
 	print("Imported %d skills and %d companions into %s" % [imported, companion_count, OUT_DIR])

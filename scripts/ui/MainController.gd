@@ -10,6 +10,7 @@ const SCREEN_PATHS: Dictionary = {
 	&"camp": "res://scenes/dungeon/CampView.tscn",
 	&"battle": "res://scenes/battle/BattleScene.tscn",
 	&"cycle": "res://scenes/cycle/CycleSummary.tscn",
+	&"job": "res://scenes/town/JobTalentView.tscn",
 }
 
 var session: GameSession
@@ -20,6 +21,7 @@ var current_screen_id: StringName = &""
 func _ready() -> void:
 	session = GameSession.new()
 	GameState.reset_cycle_state(1)
+	session.apply_job_talents(GameState.get_cycle_state(), false)
 	QuestManager.register_quest_templates(session.quest_templates)
 
 	if not EventBus.days_advanced.is_connected(Callable(self, "_on_days_advanced")):

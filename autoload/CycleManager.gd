@@ -17,6 +17,10 @@ func start_next_cycle() -> CycleStateData:
 	next_cycle.hero_bond_levels = current.hero_bond_levels.duplicate(true)
 	next_cycle.legacy_tokens = current.legacy_tokens
 	next_cycle.carried_item_ids = current.carried_item_ids.duplicate()
+	next_cycle.protagonist_job_id = current.protagonist_job_id
+	next_cycle.unlocked_talents = current.unlocked_talents.duplicate()
+	next_cycle.talent_points = current.talent_points
+	JobTalentSystem.grant_for_new_cycle(next_cycle)
 
 	next_cycle.current_day = 1
 	next_cycle.doom_day_limit = current.doom_day_limit

@@ -92,7 +92,7 @@ func _run_tests() -> void:
 	var companions: Array[CompanionData] = _load_companions()
 	var catalog: Dictionary = _catalog()
 	_assert_eq(companions.size(), 4, "T-19 four companion .tres exported")
-	_assert_eq(catalog.size(), 16, "T-19 12 battle skills + 4 dedicated S-Crafts exported")
+	_assert_eq(catalog.size(), 24, "T-19 full catalog has 24 entries (18 battle skills + 6 S-Crafts)")
 
 	var roles: Dictionary = {}
 	var all_skill_ids: Dictionary = {}
@@ -139,7 +139,7 @@ func _run_tests() -> void:
 	var session: GameSession = main.get("session")
 	_assert_eq(session.roster.size(), 4, "T-19 session roster loads 4 companions")
 	var battle_catalog: Dictionary = battle.get("_skill_catalog")
-	_assert_eq(battle_catalog.size(), 16, "T-19 battle scene loads full skill catalog")
+	_assert_eq(battle_catalog.size(), 24, "T-19 battle scene loads full 24-skill catalog")
 
 	# Verify each companion sees its own 3 exported skills, dedicated S-Craft and matching button labels.
 	for hero in session.roster:

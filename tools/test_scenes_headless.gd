@@ -29,9 +29,9 @@ func _run_tests() -> void:
 
 	_assert_eq(StringName(main.get("current_screen_id")), &"town", "boots on TownHub")
 	var screens: Dictionary = main.get("screens")
-	_assert_eq(screens.size(), 5, "all five screens instantiated")
+	_assert_eq(screens.size(), 6, "all six screens instantiated")
 
-	for id in [&"dungeon", &"camp", &"battle", &"cycle", &"town"]:
+	for id in [&"dungeon", &"camp", &"battle", &"cycle", &"job", &"town"]:
 		main.call("show_screen", id)
 		await process_frame
 		_assert_eq(StringName(main.get("current_screen_id")), id, "screen switch %s" % str(id))

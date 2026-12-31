@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_o4ri4"]
+
+[resource]
+resource_name = "缚影钩矢"
+script = ExtResource("1_o4ri4")
+id = &"kai_archer_tether_shot"
+skill_name = "缚影钩矢"
+role_tag = &"job_archer"
+cp_cost = 20
+cp_gain_on_hit = 12
+delay_at = 25.0
+damage_ratio = 0.85
+stress_delta = 4
+push_distance = -2
+notes = "凯弓手战技 2：单体钩索拉拽 2 格并延迟 25 AT，拉动 >=2 格或撞墙冲击可打断读条，命中回 12 CP。"

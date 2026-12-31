@@ -94,6 +94,12 @@ func validate_state(state: CycleStateData) -> StringName:
 		return &"invalid_world_flags"
 	if not (state.carried_item_ids is Array):
 		return &"invalid_carried_item_ids"
+	if String(state.protagonist_job_id) == "" or not JobTalentSystem.is_valid_job(state.protagonist_job_id):
+		return &"invalid_protagonist_job_id"
+	if state.talent_points < 0:
+		return &"invalid_talent_points"
+	if not (state.unlocked_talents is Array):
+		return &"invalid_unlocked_talents"
 	for key in state.quest_states.keys():
 		if not (state.quest_states[key] is Dictionary):
 			return &"invalid_quest_runtime"
@@ -178,6 +184,12 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 		return false
 	if snap.get("light") == null or snap.get("supplies") == null or snap.get("current_node") == null:
 		return false
+
+	# Sync job/talent-driven max_hp & skills from loaded .tres Meta BEFORE clamping HP below,
+	# so job-specific HP values restore against the correct max_hp after dual-file load.
+	var gs: Node = GameState
+	if session.has_method("apply_job_talents") and gs != null and gs.has_method("get_cycle_state"):
+		session.call("apply_job_talents", gs.call("get_cycle_state"), false)
 
 	# Update existing roster dictionaries in place so references held by views stay valid.
 	for saved_hero in snap["roster"]:
