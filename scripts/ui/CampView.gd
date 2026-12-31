@@ -9,6 +9,7 @@ var _dialogue_label: Label
 var _log_label: Label
 var _party_box: VBoxContainer
 var _party_rows: Dictionary = {}
+var _party_strip: PartySpriteStrip
 
 
 func _ready() -> void:
@@ -16,6 +17,7 @@ func _ready() -> void:
 
 	var header := UiTheme.make_header(root, "营地 · 营火与同伴", UiTheme.GOLD, 19)
 	_status_label = header.get_child(0)
+	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 
 	var rule_section := UiTheme.make_section(root, "休整规则", UiTheme.CYAN)
 	_rule_label = UiBuilder.add_label(rule_section, "", 14, UiTheme.MUTED)
@@ -55,6 +57,8 @@ func refresh() -> void:
 	var relief := CampResolver.STRESS_RELIEF + int(eff.get("camp_stress_bonus", 0))
 	_rule_label.text = "营地生火（消耗 1 补给与 1 天，全队回复 %d%% 最大 HP、降低 %d 压力）" % [heal_pct, relief]
 	_refresh_party_rows()
+	if _party_strip != null:
+		_party_strip.refresh_from_roster(session.roster)
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 5))
 	_log_label.text = "记录：\n" + "\n".join(tail)
 

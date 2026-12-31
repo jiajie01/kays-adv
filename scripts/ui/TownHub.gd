@@ -12,6 +12,7 @@ var _save_button: Button
 var _load_button: Button
 var _resume_button: Button
 var _log_label: Label
+var _party_strip: PartySpriteStrip
 
 
 func _ready() -> void:
@@ -19,6 +20,7 @@ func _ready() -> void:
 
 	var header := UiTheme.make_header(root, "据点 · 委托板与设施", UiTheme.GOLD, 19)
 	_summary_label = header.get_child(0)
+	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 	UiBuilder.add_label(root, "委托板（接取后按天数倒计时演化）", 15, UiTheme.CYAN)
 
 	_quest_box = VBoxContainer.new()
@@ -58,6 +60,8 @@ func refresh() -> void:
 		_load_button.disabled = not SaveManager.has_save()
 	if _resume_button != null:
 		_resume_button.text = "继续战斗" if session.battle_session_active else "返回迷宫"
+	if _party_strip != null:
+		_party_strip.refresh_from_roster(session.roster)
 
 	UiBuilder.clear_children(_quest_box)
 	for tpl in session.quest_templates:

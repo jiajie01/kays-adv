@@ -1,7 +1,18 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/UnitView.gd" id="1_unit"]
+[ext_resource type="Script" path="res://scripts/ui/PixelUnitSprite.gd" id="2_pxs"]
 
 [node name="UnitView" type="Button"]
-custom_minimum_size = Vector2(120, 46)
+custom_minimum_size = Vector2(120, 64)
+texture_filter = 1
 script = ExtResource("1_unit")
+
+[node name="PixelStage" type="Control" parent="."]
+layout_mode = 0
+offset_left = 2.0
+offset_top = 0.0
+offset_right = 54.0
+offset_bottom = 64.0
+mouse_filter = 2
+script = ExtResource("2_pxs")

@@ -116,6 +116,8 @@ func _ready() -> void:
 
 func reset_battle() -> void:
 	_cancel_feedback_transients()
+	for cell in _cell_views:
+		(_cell_views[cell] as Button).reset_unit_visual()
 	selected_skill_index = SLOT_BASIC
 	_hovered_skill_index = HOVER_NONE
 	_hover_at_tags.clear()
@@ -305,6 +307,9 @@ func _bind_skill_hover_target(btn: Button, index: int) -> void:
 
 func _build_ui() -> void:
 	var root := UiBuilder.make_root(self, 6)
+	# Keep the opaque themed backdrop at child index 0 (behind FxLayer from .tscn).
+	if root.get_parent() != null and root.get_parent().get_parent() is Control:
+		move_child(root.get_parent().get_parent(), 0)
 
 	var banner := UiTheme.make_header(root, "战术指挥 · 7×3 战场", UiTheme.GOLD, 19)
 	_banner_label = banner.get_child(0)
@@ -323,6 +328,8 @@ func _build_ui() -> void:
 		for x in range(board.width):
 			var cell := Vector2i(x, y)
 			var view: Button = unit_view.instantiate()
+			# Explicit Y order: lower grid rows draw above upper rows.
+			view.z_index = y
 			view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			view.pressed.connect(Callable(self, "_on_cell_pressed").bind(cell))
 			view.cell_hovered.connect(Callable(self, "_on_cell_hover"))
@@ -369,9 +376,13 @@ func _build_ui() -> void:
 	_log_label = UiBuilder.add_label(log_section, "", 13)
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
-	_fx_layer = Control.new()
+	_fx_layer = get_node_or_null("FxLayer") as Control
+	if _fx_layer == null:
+		_fx_layer = Control.new()
+		_fx_layer.name = "FxLayer"
+		add_child(_fx_layer)
 	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_fx_layer)
+	_fx_layer.z_index = 20
 	_fx_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_refresh_ui()
 
@@ -416,14 +427,17 @@ func _refresh_ui() -> void:
 			var label := _terrain_glyph(terrain)
 			var hp_ratio := 1.0
 			var is_player := false
+			var facing := Vector2i.RIGHT
 			if uid != &"" and unit_states.has(uid):
 				var u: Dictionary = unit_states[uid]
-				var facing_glyph := _dir_glyph(CombatResolver.get_facing(u))
+				facing = CombatResolver.get_facing(u)
+				var facing_glyph := _dir_glyph(facing)
 				label = "%s%s\nHP%d CP%d" % [str(u.get("name", uid)), facing_glyph, int(u.get("hp", 0)), int(u.get("cp", 0))]
 				var max_hp := maxi(1, int(u.get("max_hp", 1)))
 				hp_ratio = float(int(u.get("hp", 0))) / float(max_hp)
 				is_player = bool(u.get("is_player", false))
-			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain)
+			view.z_index = cell.y
+			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing)
 	_apply_target_preview()
 	_refresh_dashboard()
 
@@ -886,6 +900,19 @@ func _on_combat_event(ev: Dictionary) -> void:
 			_spawn_banner("INTERRUPT!")
 
 
+## V3-04: lowest local Y that FX labels/banners may occupy without covering AT slots.
+func _at_safe_bottom_local() -> float:
+	if _fx_layer == null or not is_instance_valid(_fx_layer):
+		return 0.0
+	var fx_top := _fx_layer.get_global_rect().position.y
+	var bottom := 0.0
+	if _at_bar != null and is_instance_valid(_at_bar):
+		bottom = maxf(bottom, _at_bar.get_global_rect().end.y - fx_top)
+	if _preview_label != null and is_instance_valid(_preview_label):
+		bottom = maxf(bottom, _preview_label.get_global_rect().end.y - fx_top)
+	return bottom + 4.0
+
+
 func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int) -> void:
 	if _fx_layer == null or cell.x < 0 or not is_inside_tree():
 		return
@@ -900,16 +927,27 @@ func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: in
 	label.add_theme_constant_override("outline_size", 3)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.add_child(label)
+	var label_size := label.get_minimum_size()
+	label.size = label_size
 	# Convert global rect center into _fx_layer-local coordinates so float text
-	# always lands on the struck tile regardless of panel margins.
-	var local_center := view.get_global_rect().get_center() - _fx_layer.get_global_rect().position
-	var start := local_center - Vector2(24.0, 10.0)
+	# always lands on the struck tile regardless of panel margins, clamped below AT.
+	var cell_origin := view.get_global_rect().position - _fx_layer.get_global_rect().position
+	# Stagger simultaneous float texts (damage + CRIT/INTERRUPT) so they never stack.
+	const STAGGER_OFFSETS: Array[Vector2] = [
+		Vector2(-16, 0), Vector2(24, -4), Vector2(-4, -14), Vector2(36, 6)
+	]
+	var stagger := STAGGER_OFFSETS[_float_text_spawn_count % STAGGER_OFFSETS.size()]
+	var safe_bottom := _at_safe_bottom_local()
+	var start := cell_origin + Vector2(28.0 + stagger.x - label_size.x * 0.5, 4.0 + stagger.y)
+	start.x = clampf(start.x, 4.0, maxf(4.0, _fx_layer.size.x - label_size.x - 4.0))
+	start.y = clampf(start.y, safe_bottom, maxf(safe_bottom, _fx_layer.size.y - label_size.y - 4.0))
 	label.position = start
 	_float_text_spawn_count += 1
 	_last_float_text_cell = cell
+	var end_pos := start - Vector2(0.0, minf(30.0, maxf(4.0, start.y - safe_bottom)))
 	var tween := create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(label, "position", start - Vector2(0.0, 36.0), 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "position", end_pos, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tween.tween_property(label, "modulate:a", 0.0, 0.65).set_delay(0.2)
 	var label_ref: WeakRef = weakref(label)
 	tween.chain().tween_callback(func() -> void:
@@ -935,8 +973,17 @@ func _spawn_banner(text: String) -> void:
 	banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	banner.offset_left = -150.0
 	banner.offset_right = 150.0
-	banner.offset_top = 64.0
-	banner.offset_bottom = 100.0
+	# Anchor over the middle of the tactical grid (well below the AT bar at y~87..148)
+	# so the banner never covers AT slots or the preview line.
+	var fx_top := _fx_layer.get_global_rect().position.y
+	var grid_center_y := fx_top + 200.0
+	if _cell_views.has(Vector2i(0, 1)) and _cell_views.has(Vector2i(0, 2)):
+		var r1: Rect2 = (_cell_views[Vector2i(0, 1)] as Control).get_global_rect()
+		var r2: Rect2 = (_cell_views[Vector2i(0, 2)] as Control).get_global_rect()
+		grid_center_y = (r1.get_center().y + r2.get_center().y) * 0.5 - fx_top
+	var banner_top := maxf(_at_safe_bottom_local(), grid_center_y - 18.0)
+	banner.offset_top = banner_top
+	banner.offset_bottom = banner_top + 36.0
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.add_child(banner)
@@ -961,12 +1008,19 @@ func _flash_target_cell(cell: Vector2i) -> void:
 		return
 	if _flash_overlays.has(cell) and is_instance_valid(_flash_overlays[cell]):
 		return
-	# Overlay rect avoids fighting UnitView.modulate (owned by _refresh_ui / apply_preview).
+	# V3-04: unit-local flash rect (not full-cell, never near AT bar) and does not
+	# fight UnitView tint (owned by _refresh_ui / apply_preview).
 	var overlay := ColorRect.new()
 	overlay.color = Color(1.0, 1.0, 1.0, 0.42)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	view.add_child(overlay)
-	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var px := view.get("pixel_stage") as PixelUnitSprite
+	if px != null and px.has_unit_sprite():
+		overlay.position = px.position + px.get_sprite_rect_local().position
+		overlay.size = px.get_sprite_rect_local().size
+	else:
+		overlay.position = Vector2(6.0, 8.0)
+		overlay.size = Vector2(maxf(16.0, view.size.x - 12.0), maxf(16.0, view.size.y - 16.0))
 	_flash_overlays[cell] = overlay
 
 
@@ -1084,6 +1138,10 @@ func _begin_turn() -> void:
 	_hovered_skill_index = HOVER_NONE
 	_last_hovered_skill_index = HOVER_NONE
 	_hover_at_tags.clear()
+	var turn_view: Button = _cell_views.get(board.get_unit_cell(active_actor))
+	if turn_view != null and turn_view.get("pixel_stage") != null:
+		if (turn_view.get("pixel_stage") as PixelUnitSprite).anim_state == &"defense":
+			turn_view.play_unit_state(&"idle")
 	_sync_skills_for_actor()
 	if bool(unit_states[active_actor].get("is_player", false)):
 		_refresh_ui()
@@ -1161,6 +1219,9 @@ func _on_guard() -> void:
 	var actor: Dictionary = unit_states[active_actor]
 	actor["cp"] = mini(100, int(actor.get("cp", 0)) + 20)
 	_append_log("%s 防御蓄力，CP 恢复至 %d。" % [str(actor.get("name", active_actor)), int(actor["cp"])])
+	var guard_view: Button = _cell_views.get(board.get_unit_cell(active_actor))
+	if guard_view != null:
+		guard_view.play_unit_state(&"defense")
 	at_queue.consume_turn(active_actor)
 	if _count_side(true) == 0:
 		_end_battle(false)
@@ -1207,20 +1268,37 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 		return
 
 	_clear_target_preview()
+	# V3-03: drive attacker animation (arts / cast_time -> cast, otherwise attack).
+	var attacker_view: Button = _cell_views.get(board.get_unit_cell(attacker_id))
+	if attacker_view != null:
+		var is_arts := str(skill_spec.get("kind", "skill")) == "arts" or float(skill_spec.get("cast_time_at", 0.0)) > 0.0
+		attacker_view.play_unit_state(&"cast" if is_arts else &"attack")
 	var events: Array[Dictionary] = outcome["events"]
 	for ev in events:
 		if ev.has("unit_id"):
 			ev["fx_cell"] = board.get_unit_cell(StringName(str(ev["unit_id"])))
 		elif ev.has("target_id"):
 			ev["fx_cell"] = board.get_unit_cell(StringName(str(ev["target_id"])))
+	var displaced_targets: Array[StringName] = []
 	for ev in events:
 		EventBus.combat_event.emit(ev)
 		if ev["type"] == &"downed":
 			var uid: StringName = ev["unit_id"]
+			var down_view: Button = _cell_views.get(board.get_unit_cell(uid))
+			if down_view != null:
+				down_view.play_unit_state(&"hurt-death", true, true)
 			board.remove_unit(uid)
 			at_queue.set_alive(uid, false)
 			_append_log("%s 倒下。" % str(unit_states[uid].get("name", uid)))
 		elif ev["type"] == &"damage":
+			var dmg_uid := StringName(str(ev["unit_id"]))
+			if unit_states.has(dmg_uid) and int(unit_states[dmg_uid].get("hp", 0)) > 0:
+				var hurt_view: Button = _cell_views.get(board.get_unit_cell(dmg_uid))
+				if hurt_view != null:
+					hurt_view.play_unit_state(&"hurt")
+		if ev["type"] == &"displaced" and ev.has("target_id"):
+			displaced_targets.append(StringName(str(ev["target_id"])))
+		if ev["type"] == &"damage":
 			var dmg_suffix := ""
 			if bool(ev.get("back_attack", false)):
 				dmg_suffix += "（背击）"
@@ -1242,6 +1320,11 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 				str(unit_states.get(ev["unit_id"], {}).get("name", ev["unit_id"])),
 				str(ev["state"])
 			])
+	for move_uid in displaced_targets:
+		if unit_states.has(move_uid) and int(unit_states[move_uid].get("hp", 0)) > 0:
+			var run_view: Button = _cell_views.get(board.get_unit_cell(move_uid))
+			if run_view != null:
+				run_view.play_unit_state(&"run")
 
 	if boss_phase != null:
 		_update_boss_phase()

@@ -1,11 +1,15 @@
 extends Button
 
-## Grid cell view (O-01: themed tile with HP gauge & terrain tint).
+## Grid cell view (O-01 themed tile + HP gauge + V3-03 48px pixel unit sprite).
 ## Clicking selects the cell as an action target; preview decorations visualize
-## AoE rings, push/pull arrows and wall impact.
+## AoE rings, push/pull arrows and wall impact. Sprite tint uses self_modulate so
+## the child PixelUnitSprite never inherits button tinting.
 
 signal cell_hovered(cell: Vector2i)
 signal cell_unhovered(cell: Vector2i)
+
+const SPRITE_LEFT_MARGIN: float = 56.0
+const CELL_FOOT_ANCHOR: Vector2 = Vector2(26.0, 52.0)
 
 var cell: Vector2i = Vector2i.ZERO
 var _base_text: String = ""
@@ -14,21 +18,37 @@ var _is_player: bool = false
 var _hp_ratio: float = 1.0
 var _terrain: int = GridBoard.TerrainType.NORMAL
 var hp_bar: ProgressBar
+var pixel_stage: PixelUnitSprite
+var _bound_unit_id: StringName = &""
+var _run_return_tween: Tween
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(120, 62)
+	custom_minimum_size = Vector2(120, 64)
 	mouse_entered.connect(_emit_hover)
 	mouse_exited.connect(_emit_unhover)
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_theme_font_size_override("font_size", 12)
 	add_theme_color_override("font_color", UiTheme.TEXT)
 
+	pixel_stage = get_node_or_null("PixelStage") as PixelUnitSprite
+	if pixel_stage == null:
+		pixel_stage = PixelUnitSprite.new()
+		pixel_stage.name = "PixelStage"
+		pixel_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(pixel_stage)
+	pixel_stage.position = Vector2(2.0, 0.0)
+	pixel_stage.size = Vector2(52.0, 64.0)
+	pixel_stage.custom_minimum_size = Vector2(52.0, 64.0)
+	pixel_stage.set_foot_anchor(CELL_FOOT_ANCHOR)
+
 	hp_bar = ProgressBar.new()
+	hp_bar.name = "HpBar"
 	hp_bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	hp_bar.offset_left = 5.0
-	hp_bar.offset_right = -5.0
-	hp_bar.offset_top = -8.0
-	hp_bar.offset_bottom = -4.0
+	hp_bar.offset_left = SPRITE_LEFT_MARGIN
+	hp_bar.offset_right = -6.0
+	hp_bar.offset_top = -7.0
+	hp_bar.offset_bottom = -3.0
 	hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(hp_bar)
 	UiTheme.style_progress(hp_bar, UiTheme.GREEN)
@@ -40,7 +60,9 @@ func setup(
 	is_active: bool,
 	is_player: bool,
 	hp_ratio: float = 1.0,
-	terrain: int = GridBoard.TerrainType.NORMAL
+	terrain: int = GridBoard.TerrainType.NORMAL,
+	unit_id: StringName = &"",
+	facing: Vector2i = Vector2i.ZERO
 ) -> void:
 	cell = p_cell
 	_base_text = text
@@ -50,11 +72,60 @@ func setup(
 	_terrain = terrain
 	if hp_bar != null:
 		hp_bar.value = _hp_ratio * 100.0
+		hp_bar.visible = unit_id != &""
 		var fill := UiTheme.GREEN if is_player else UiTheme.RED
 		if _hp_ratio < 0.3:
 			fill = UiTheme.GOLD
 		UiTheme.style_progress(hp_bar, fill)
+	sync_unit_sprite(unit_id, facing, is_player)
 	clear_preview()
+
+
+## Updates unit identity / facing without interrupting an in-flight animation.
+func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool) -> void:
+	if pixel_stage == null:
+		return
+	if unit_id == &"":
+		# Keep playing an in-flight death animation on a just-cleared tile; once
+		# PixelUnitSprite auto-hides it, subsequent refreshes reset cleanly.
+		if pixel_stage.has_unit_sprite() and pixel_stage.anim_state == &"hurt-death":
+			_bound_unit_id = &""
+			return
+		_bound_unit_id = &""
+		pixel_stage.set_unit(&"", is_player)
+		return
+	var changed := unit_id != _bound_unit_id
+	pixel_stage.set_unit(unit_id, is_player)
+	pixel_stage.set_flip(facing.x < 0 if facing != Vector2i.ZERO else not is_player)
+	if changed and pixel_stage.anim_state != &"idle":
+		pixel_stage.play_state(&"idle", true)
+	_bound_unit_id = unit_id
+
+
+func reset_unit_visual() -> void:
+	if _run_return_tween != null and _run_return_tween.is_valid():
+		_run_return_tween.kill()
+	_run_return_tween = null
+	_bound_unit_id = &""
+	if pixel_stage != null:
+		pixel_stage.set_unit(&"")
+
+
+func play_unit_state(state: StringName, force_restart: bool = true, hide_after: bool = false) -> void:
+	if pixel_stage == null or not pixel_stage.has_unit_sprite():
+		return
+	pixel_stage.play_state(state, force_restart, hide_after)
+	if _run_return_tween != null and _run_return_tween.is_valid():
+		_run_return_tween.kill()
+		_run_return_tween = null
+	# Guard stance persists until the unit's next turn; run bursts settle back.
+	if state == &"run" and is_inside_tree():
+		_run_return_tween = create_tween()
+		_run_return_tween.tween_interval(0.48)
+		_run_return_tween.tween_callback(func() -> void:
+			if pixel_stage != null and pixel_stage.has_unit_sprite() and pixel_stage.anim_state == &"run":
+				pixel_stage.play_state(&"idle", true)
+		)
 
 
 func clear_preview() -> void:
@@ -74,15 +145,26 @@ func _apply_visual(arrow: String, aoe: bool, wall_damage: int, destination: bool
 		suffix += " 撞墙-%d" % wall_damage
 	self.text = prefix + _base_text + suffix
 
+	modulate = Color.WHITE
+	var accent := UiTheme.BORDER_LIGHT
 	if _active:
-		modulate = UiTheme.GOLD
+		self_modulate = Color(1.0, 0.96, 0.84)
+		add_theme_color_override("font_color", UiTheme.GOLD)
+		accent = UiTheme.GOLD
 	elif _is_player:
-		modulate = UiTheme.CYAN
+		self_modulate = Color.WHITE
+		add_theme_color_override("font_color", Color(0.78, 0.95, 1.0))
+		accent = UiTheme.CYAN
 	else:
-		modulate = UiTheme.RED
+		self_modulate = Color.WHITE
+		add_theme_color_override("font_color", Color(1.0, 0.80, 0.78))
+		accent = UiTheme.RED
 
 	var sb := StyleBoxFlat.new()
 	sb.set_content_margin_all(4)
+	sb.content_margin_left = SPRITE_LEFT_MARGIN
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 8
 	sb.corner_radius_top_left = 8
 	sb.corner_radius_top_right = 8
 	sb.corner_radius_bottom_left = 8
@@ -90,25 +172,24 @@ func _apply_visual(arrow: String, aoe: bool, wall_damage: int, destination: bool
 	if aoe:
 		sb.bg_color = Color(0.45, 0.10, 0.12, 0.62)
 		sb.border_color = UiTheme.RED
-		sb.border_width_left = 2
-		sb.border_width_top = 2
-		sb.border_width_right = 2
-		sb.border_width_bottom = 2
 	elif destination:
 		sb.bg_color = Color(0.14, 0.26, 0.40, 0.62)
 		sb.border_color = UiTheme.CYAN
-		sb.border_width_left = 2
-		sb.border_width_top = 2
-		sb.border_width_right = 2
-		sb.border_width_bottom = 2
 	else:
 		sb.bg_color = _terrain_bg()
-		sb.border_color = _terrain_border()
-		sb.border_width_left = 2 if _active else 1
-		sb.border_width_top = 2 if _active else 1
-		sb.border_width_right = 2 if _active else 1
-		sb.border_width_bottom = 2 if _active else 1
+		sb.border_color = accent if _active else _terrain_border().darkened(0.2)
+	var bw := 2 if (_active or aoe or destination) else 1
+	sb.border_width_left = bw
+	sb.border_width_top = bw
+	sb.border_width_right = bw
+	sb.border_width_bottom = bw
 	add_theme_stylebox_override("normal", sb)
+	var hover_sb: StyleBoxFlat = sb.duplicate() as StyleBoxFlat
+	hover_sb.border_color = accent
+	hover_sb.bg_color = hover_sb.bg_color.lightened(0.06)
+	add_theme_stylebox_override("hover", hover_sb)
+	add_theme_stylebox_override("pressed", hover_sb)
+	add_theme_stylebox_override("focus", hover_sb)
 
 
 func _terrain_bg() -> Color:

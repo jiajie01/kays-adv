@@ -194,6 +194,111 @@ func _run_tests() -> void:
 	battle.call("_on_cell_hover", Vector2i(5, 0))
 	_assert_eq((battle.get("_hovered_cell") as Vector2i), Vector2i(5, 0), "O-01 cell hover handler accepts tile signal")
 
+	# ---------- V3-03 / V3-04: pixel battle sprites, anchors and FX bounds ----------
+	_assert_eq(int(ProjectSettings.get_setting("rendering/textures/canvas_textures/default_texture_filter", -1)), 0,
+		"V3-03 project default texture filter is Nearest (0)")
+	_assert_true(battle.y_sort_enabled, "V3-04 BattleScene root has Y-Sort enabled")
+	_assert_true(dungeon.y_sort_enabled, "V3-04 DungeonMap root has Y-Sort enabled")
+	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]:
+		var sheet_path := PixelUnitSprite.sheet_path_for(hid)
+		var tex := load(sheet_path) as Texture2D
+		_assert_true(tex != null and tex.get_width() == 192 and tex.get_height() == 240,
+			"V3-03 %s sheet is 192x240 (4x5 of 48px)" % str(hid))
+	var hero_stage := hero_tile.get("pixel_stage") as PixelUnitSprite
+	_assert_true(hero_stage != null and hero_stage.has_unit_sprite(), "V3-03 hero tile hosts a live PixelUnitSprite")
+	if hero_stage != null:
+		var spr := hero_stage.get_sprite_node()
+		var shd := hero_stage.get_shadow_node()
+		_assert_true(spr != null and spr.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and spr.hframes == 4 and spr.vframes == 5,
+			"V3-03 hero Sprite2D uses Nearest and 4x5 hframes/vframes")
+		_assert_true(shd != null and shd.visible and shd.texture != null, "V3-04 hero contact shadow is visible with texture")
+		_assert_true(hero_tile.size.x > 0.0 and hero_tile.get_global_rect().encloses(Rect2(hero_stage.get_foot_global_position() - Vector2(0, 1), Vector2(1, 1))),
+			"V3-04 hero foot anchor is inside its grid tile")
+	_assert_eq(hero_tile.z_index, 0, "V3-04 row 0 tiles z_index 0")
+	_assert_eq((cell_views[Vector2i(0, 2)] as Control).z_index, 2, "V3-04 row 2 tiles z_index 2 (Y order)")
+
+	# Standalone deterministic state-machine walk: idle/run/attack|cast/defense/hurt-death.
+	var probe := PixelUnitSprite.new()
+	probe.custom_minimum_size = Vector2(64, 64)
+	root.add_child(probe)
+	probe.size = Vector2(64, 64)
+	probe.set_unit(&"hero_2", true)
+	probe.set_foot_anchor(Vector2(28, 54))
+	probe.play_state(&"idle", true)
+	_assert_eq(probe.row_index, 0, "V3-03 idle maps to row 0")
+	probe.play_state(&"run", true)
+	_assert_eq(probe.row_index, 1, "V3-03 run maps to row 1")
+	probe.play_state(&"attack", true)
+	_assert_eq(probe.row_index, 2, "V3-03 attack maps to row 2")
+	probe.advance_frame(1.0)
+	_assert_eq(probe.anim_state, &"idle", "V3-03 attack finishes back to idle")
+	probe.play_state(&"cast", true)
+	_assert_eq(probe.row_index, 2, "V3-03 cast shares row 2 attack/cast frames")
+	_assert_eq(probe.anim_state, &"cast", "V3-03 cast logical state preserved")
+	probe.play_state(&"defense", true)
+	_assert_eq(probe.row_index, 3, "V3-03 defense maps to row 3")
+	probe.play_state(&"hurt-death", true, false)
+	_assert_eq(probe.row_index, 4, "V3-03 hurt-death maps to row 4")
+	probe.advance_frame(3.0)
+	_assert_true(probe.has_unit_sprite() and probe.frame_index == 3, "V3-03 hurt-death holds final frame without hide_after")
+	probe.play_state(&"hurt-death", true, true)
+	probe.advance_frame(3.0)
+	_assert_true(not probe.has_unit_sprite(), "V3-03 hurt-death with hide_after clears sprite after hold")
+	# Boundary clamp: extreme anchor stays inside the stage bounds.
+	probe.set_unit(&"hero_1", true)
+	probe.set_foot_anchor(Vector2(-999.0, 9999.0))
+	_assert_true(probe.get_sprite_rect_local().position.y >= -0.01 and probe.get_foot_anchor().x >= 23.9,
+		"V3-04 foot anchor clamped inside stage bounds")
+	probe.queue_free()
+
+	# FX placement: banner, float text and flash never overlap the AT bar.
+	var at_bar_ctrl: Control = battle.get("_at_bar")
+	var fx_layer_ctrl: Control = battle.get("_fx_layer")
+	if at_bar_ctrl != null and fx_layer_ctrl != null:
+		var at_bottom := at_bar_ctrl.get_global_rect().end.y
+		battle.call("_spawn_banner", "INTERRUPT!")
+		battle.call("_spawn_float_text", Vector2i(5, 0), "-12345", Color(1, 0.3, 0.3), 17)
+		battle.call("_flash_target_cell", Vector2i(1, 0))
+		var found_banner_below_at := false
+		var found_float_below_at := false
+		for child in fx_layer_ctrl.get_children():
+			if child is Label and (child as Label).text == "INTERRUPT!":
+				var l := child as Label
+				if l.get_global_rect().position.y >= at_bottom and absf(l.offset_left + 150.0) < 0.01:
+					found_banner_below_at = true
+			if child is Label and (child as Label).text == "-12345":
+				if (child as Label).get_global_rect().position.y >= at_bottom:
+					found_float_below_at = true
+		_assert_true(found_banner_below_at, "V3-04 INTERRUPT! banner sits below AT bar without covering slots")
+		_assert_true(found_float_below_at, "V3-04 float text starts below AT bar safe boundary")
+		var flash_map: Dictionary = battle.get("_flash_overlays")
+		_assert_true(flash_map.has(Vector2i(1, 0)), "V3-04 flash overlay spawned on target cell")
+		if flash_map.has(Vector2i(1, 0)):
+			var frect := (flash_map[Vector2i(1, 0)] as ColorRect).get_global_rect()
+			var vrect := hero_tile.get_global_rect()
+			_assert_true(vrect.encloses(frect) and frect.size.x < vrect.size.x, "V3-04 flash overlay restricted to unit sprite body")
+
+	# Non-grid camp / dungeon / town share identical foot anchor and contact shadows.
+	var anchor_ys: Array[float] = []
+	for screen_id in [&"camp", &"dungeon", &"town"]:
+		var scr: Control = screens[screen_id]
+		var strip := scr.get("_party_strip") as PartySpriteStrip
+		_assert_true(strip != null and strip.get_stage(&"hero_1") != null, "V3-04 %s has party sprite strip" % str(screen_id))
+		if strip != null:
+			var st := strip.get_stage(&"hero_1")
+			if st != null:
+				anchor_ys.append(st.get_foot_global_position().y)
+				_assert_true(st.get_shadow_node() != null and st.get_shadow_node().visible,
+					"V3-04 %s hero contact shadow visible" % str(screen_id))
+	if anchor_ys.size() >= 2:
+		# Screens have identical top margin so their strip foot baselines match.
+		_assert_true(absf(anchor_ys[0] - anchor_ys[1]) < 1.0, "V3-04 camp and dungeon foot baselines match")
+	for screen_id in [&"camp", &"dungeon", &"town"]:
+		var strip2 := (screens[screen_id] as Control).get("_party_strip") as PartySpriteStrip
+		if strip2 != null:
+			_assert_true(strip2.get_global_rect().position.x > 900.0 and strip2.get_global_rect().position.y >= 0.0,
+				"V3-04 %s party strip sits inside top-right header (not off-screen)" % str(screen_id))
+
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for f in _failures:
 		print("FAIL: " + f)

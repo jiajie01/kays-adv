@@ -12,8 +12,8 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **V3-01** | A | Git 工作区提交与基线锁定 | Git commit、`docs/PLAYTEST_ISSUES.md` | P-09, P-10 | `git status` 干净（排除 `.godot/` 与 `logs/`）；记录 commit hash | DONE | 基线提交 `78df22d`；核对 `unpack_mvp_archive.sh` 存在 M0 漂移并加非空目录拒绝覆盖护栏（`--force` / `FORCE_UNPACK=1` 显式放行） |
 | **V3-02** | A | O-02 人工试玩与 hover 预览抽查 | `docs/PLAYTEST_ISSUES.md`（关闭 O-02） | V3-01 | Godot 4.7.2 真机验证技能悬停、AT 条高亮、`actor_facing` 网格红圈、CP 不足提示 | DONE | computer-use 驱动 Godot 4.7.2 全屏实机 + OS 真实鼠标逐项核对；关闭 O-02，归档 P-11；门禁 13 步全绿（949 断言） |
-| **V3-03** | B | 48px 五行战斗帧接入（hero_1 ~ hero_4） | `scenes/battle/UnitView.tscn`、`scripts/ui/UnitView.gd`、`assets/` | V3-02 | `idle` / `run` / `attack\|cast` / `defense` / `hurt-death` 状态切换正常；门禁退出码 `0` | TODO | 透明背景、最近邻过滤（无抗锯齿/渐变） |
-| **V3-04** | B | 脚底锚点、阴影、边界与 Y-Sort 校准 | `scenes/battle/BattleScene.tscn`、`UnitView.tscn`、`DungeonMap.tscn` | V3-03 | 单位不漂浮、不穿模；顿帧闪白与伤害飘字不遮挡关键 AT 槽位 | TODO | 统一 7×3 网格与营地/据点角色锚点及接触阴影 |
+| **V3-03** | B | 48px 五行战斗帧接入（hero_1 ~ hero_4） | `scenes/battle/UnitView.tscn`、`scripts/ui/UnitView.gd`、`assets/` | V3-02 | `idle` / `run` / `attack\|cast` / `defense` / `hurt-death` 状态切换正常；门禁退出码 `0` | DONE | 192×240 RGBA 五行四帧透明 PNG（Nearest / 无 mipmap / 无损导入）已接入 `UnitView` 并同步敌人精灵；状态机切换、朝向翻转与动作驱动验证通过，门禁退出码 0 |
+| **V3-04** | B | 脚底锚点、阴影、边界与 Y-Sort 校准 | `scenes/battle/BattleScene.tscn`、`UnitView.tscn`、`DungeonMap.tscn` | V3-03 | 单位不漂浮、不穿模；顿帧闪白与伤害飘字不遮挡关键 AT 槽位 | DONE | 统一脚底锚点与接触阴影（网格 + `PartySpriteStrip` 营地/迷宫/据点顶栏挂件）、行级 Y-Sort/边界钳制；闪白限制在精灵本体矩形，飘字与 INTERRUPT! 横幅钳制在 AT 条安全下沿以下 |
 | **V3-05** | C | 拉扯打断、S 技过载与 Boss 反制调优 | `data/skills/mvp_skills.json`、`BossPhaseController.gd` | V3-02 | 重跑 `tools/import_skills.gd` 与 13 步门禁全绿 | TODO | 核心公式保持最小克制改动，优先调 JSON 数值 |
 | **V3-06** | C | 设施收益与轮回继承曲线复核 | `scripts/town/FacilitySystem.gd`、`CampResolver.gd` | V3-05 | 无单调刷钱解；`save_slot_1.tres` 与 `session.json` 读档恢复一致 | TODO | 重点核对疗养院降压、金币/声望产出与继承比例 |
 
@@ -43,4 +43,6 @@
 
 - `YYYY-MM-DD | Task ID | Commit Hash | Gate Exit Code | 变更摘要与遗留项`
 - 2026-12-31 | V3-01 | 78df22d54fd649d4f7ecb7999d03f5d99a5fbd41（基线提交）；批次 A 提交见下行 | 0 | P-09/P-10 提交锁基线；确认 unpack_mvp_archive.sh 与当前代码存在 M0 漂移（12/16 文件不一致、缺 project.godot 等），加入非空目录覆盖保护。遗留：脚本保留为 M0 历史快照（非当前工程一键导出器）。
-- 2026-12-31 | V3-02 | 批次 A 提交（hash 见批次 B 记录补录） | 0 | Godot 4.7.2 全屏实机 + OS 真实鼠标完成 O-02 全项核对并关闭 O-02；修复真机发现的 P-11（技能按钮移向格子预览回退普攻、禁用按钮 hover 捕获、暂离/继续战斗纯 UI 通路、DungeonMap 读取按钮）；门禁 13 步全绿合计 949 断言。
+- 2026-12-31 | V3-02 | 55dc6bc80961be947a994a54cc17e847d924a945 | 0 | Godot 4.7.2 全屏实机 + OS 真实鼠标完成 O-02 全项核对并关闭 O-02；修复真机发现的 P-11（技能按钮移向格子预览回退普攻、禁用按钮 hover 捕获、暂离/继续战斗纯 UI 通路、DungeonMap 读取按钮）；门禁 13 步全绿合计 949 断言。
+
+- 2026-12-31 | V3-03, V3-04 | 批次 B 提交（hash 见补录行） | 0 | 生成并导入 hero_1~hero_4（另含 goblin、boss_warden 与接触阴影）48px×5 行×4 帧透明 PNG，`project.godot` 默认 Nearest；新增 `PixelUnitSprite.gd` 与 `UnitView`/`BattleScene` 动作状态接线；新增 `PartySpriteStrip` 统一营地/迷宫/据点顶栏锚点与阴影；闪白/飘字/INTERRUPT! 横幅避让 AT 条。门禁 13 步全绿，共 987 断言（test_o01_visual 83/83）。遗留：无。

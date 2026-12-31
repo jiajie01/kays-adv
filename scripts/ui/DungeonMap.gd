@@ -17,6 +17,7 @@ var _rng: RandomNumberGenerator = null
 var _route_box: HBoxContainer
 var _light_bar: ProgressBar
 var _risk_label: Label
+var _party_strip: PartySpriteStrip
 
 
 func _ready() -> void:
@@ -24,6 +25,7 @@ func _ready() -> void:
 
 	var header := UiTheme.make_header(root, "迷宫走廊 · 光暗与路线", UiTheme.GOLD, 19)
 	_status_label = header.get_child(0)
+	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 
 	var route_section := UiTheme.make_section(root, "节点路线图", UiTheme.CYAN)
 	_corridor_label = UiBuilder.add_label(route_section, "", 14, UiTheme.MUTED)
@@ -84,6 +86,8 @@ func refresh() -> void:
 		float(mods["encounter_rate_mult"]),
 		"已点燃" if ls.torch_lit else "未点燃",
 	]
+	if _party_strip != null:
+		_party_strip.refresh_from_roster(session.roster)
 	_camp_button.disabled = not session.camp_resolver.can_camp(session.current_node_info()["kind"])
 	if _continue_battle_button != null:
 		_continue_battle_button.disabled = not session.battle_session_active
