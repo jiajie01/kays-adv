@@ -55,8 +55,10 @@ func refresh() -> void:
 	if session == null:
 		return
 	var st: CycleStateData = GameState.get_cycle_state()
-	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 补给 %d" % [
-		st.cycle_number, st.current_day, st.gold, st.reputation, session.get_supplies()
+	var tide_hint := TideResonanceSystem.town_bond_hint(session.roster, st)
+	var tide_suffix := (" · " + tide_hint) if tide_hint != "" else ""
+	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 补给 %d%s" % [
+		st.cycle_number, st.current_day, st.gold, st.reputation, session.get_supplies(), tide_suffix
 	]
 	if _load_button != null:
 		_load_button.disabled = not SaveManager.has_save()

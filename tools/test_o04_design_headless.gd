@@ -600,12 +600,12 @@ func _run_tests() -> void:
 	await process_frame
 	var camp: Control = main.get("screens")[&"camp"]
 	_assert_true(str(camp.get("_rule_label").text).contains("30%"), "O-04 camp hint reflects sanitarium Lv2 heal 30%")
-	_assert_true(str(camp.get("_rule_label").text).contains("25 压力"), "O-04 camp hint reflects sanitarium Lv2 destress 25")
+	_assert_true(str(camp.get("_rule_label").text).contains("29 压力"), "O-04 camp hint reflects sanitarium Lv2 destress 25 + 溟月潮汐共鸣 +4")
 	session.roster[0]["hp"] = 10
 	session.roster[0]["stress"] = 70
 	camp.call("_on_rest")
 	_assert_eq(int(session.roster[0]["hp"]), 23, "O-04 camp rest heals 30% at sanitarium Lv2 (10 -> 23 of 44)")
-	_assert_eq(int(session.roster[0]["stress"]), 45, "O-04 camp rest destresses 25 at sanitarium Lv2 (70 -> 45)")
+	_assert_eq(int(session.roster[0]["stress"]), 41, "O-04 camp rest destresses 29 at sanitarium Lv2 (70 -> 41: 25 + 溟月潮汐共鸣 4)")
 
 	print("=== O-04 Design Items Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])

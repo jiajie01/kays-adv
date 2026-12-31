@@ -1,0 +1,58 @@
+# kays-adv V0.4 阶段待做任务台账
+
+- **项目**：Godot 4.7.2 单机回合制 JRPG（`kays-adv`）
+- **当前基线**：提交 `b18d608`（2026-12-31）；MVP、V0.2、V0.3 与 POST-V0.3（凯三职业游侠装束 v3 正式立绘、数据驱动职业/天赋树、单人队动态编队）已完成；`./run_headless_checks.sh` 13 步全绿（1107 项断言，`combined_exit_code=0`）。
+- **核心门禁**：`./run_headless_checks.sh`（默认保持 `scripts/combat/` 核心数学公式零非必要改动；技能/职业/天赋/同伴变更只改 `data/skills/mvp_skills.json` 后经 `tools/import_skills.gd` 重导 `.tres`）。
+- **阶段目标**：从「框架与闭环」转入「**内容量产、视听成型与架构减负**」。
+
+---
+
+## 一、 现状盘点与已确认缺口
+
+| 维度 | 当前状态 | 缺口 / 风险 |
+| :--- | :--- | :--- |
+| **队伍成员** | `companions` 现有凯（`hero_1`，三职业）与溟月（`hero_2`，海嗣术士）双人队；V4-01 已接入补给联动、潮汐共鸣池与羁绊 | 两人队已可协同（`star_ward` / `swift_draw` 可覆盖队友）；后续如加回第 3 人仍需逐个设计 |
+| **营火文案** | `scripts/dungeon/CampResolver.gd` 固定 3 条文本 | 仍为「队员整理绷带」「有人递来备用钩锁」等多人语境 |
+| **敌人与遭遇** | `BattleScene.gd` 写死 1 套普通战（3 只哥布林共 96 HP）与关底 Boss（180 HP + 2 小怪 + 反制插队） | 缺少数据驱动遭遇表，且数值未按单人/双人队重新校准 |
+| **敌人美术** | `assets/battle/enemies/goblin.png`、`boss_warden.png` | 仍为 `tools/generate_sprites.py` 占位表，与凯 v3 正式立绘反差明显 |
+| **音频系统** | 全仓库无 Audio / SFX / BGM | 缺少操作、命中、打断、S 技插队与场景 BGM 反馈 |
+| **迷宫与道具** | `GameSession.gd` 仅 1 条固定 6 节点走廊；`CycleStateData.carried_item_ids` 预留未用 | 缺乏多路线/区域变体与消耗品/遗物纵深 |
+| **代码规模** | `scripts/ui/BattleScene.gd` 已达 **1541 行** | 同时承担布局、预览、特效、回合与 Boss 流程，后续扩展前需拆分 |
+
+---
+
+## 二、 V0.4 待做任务总表
+
+| Task ID | 优先级 | 任务名称 | 核心交付物（路径） | 依赖 | 验收标准 / 门禁 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **V4-01** | P0 | 设计并接入第 2 名同伴（`hero_2`） | `data/skills/mvp_skills.json`、`assets/battle/heroes/hero_2.png`、`data/skills/companions/hero_2.tres`、`scripts/town/TideResonanceSystem.gd` | b18d608 | 新增 3 战技 + 1 专属 S 技（100 CP / 插队 / 过载 12），立绘 256×320 RGBA 脚底锚点 `(32,54)`；`import_skills.gd` 与 13 步门禁全绿 | DONE | 已完成：溟月（海嗣术士）接入补给联动（`supplies_cost`/`supply_style`/`supply_fallback`/`ally_stress_relief`）、潮汐共鸣池（补给充足 +6/+8 AT、营地降压 +4）、示弱认错态（+25% 承伤、认错飘字、2 回合消退）、读条被断 50% / 撤离止损 30% CP 返还、Meta 羁绊 `hero_bond_levels["hero_2"]`；占位动作帧立绘（正式 5 行动作帧待美术后续同名覆盖）；`TideResonanceSystem` 纯逻辑不改 `scripts/combat/` |
+| **V4-02** | P0 | 敌人遭遇数据化与兵种多样性 | `data/encounters/`（新增 JSON 配置）、`scripts/ui/BattleScene.gd` | b18d608 | 抽离 `_setup_normal_encounter()` 为配置驱动，至少提供 3 组不同地形+兵种组合（前排盾/远程/读条怪）；无头校验通过 | TODO | 保留默认遭遇作为回归基准，避免破坏现有测试断言 |
+| **V4-03** | P0 | 单人/双人队数值与 Boss 曲线复核 | `data/skills/mvp_skills.json`、`data/encounters/`、`scripts/combat/BossPhaseController.gd` | V4-01, V4-02 | 确认 1 人凯与 2 人队均可合理攻略普通战与 `boss_abyss_warden`（无死局或无脑碾压）；门禁全绿 | TODO | 重点核对普通哥布林总 HP（96）、Boss 总 HP（180）与 P2/P3 反制伤害在低人数下的容错 |
+| **V4-04** | P1 | 替换敌方正式立绘 | `assets/battle/enemies/goblin.png`、`assets/battle/enemies/boss_warden.png` | b18d608 | 复用凯 v3 抠图与缩放管线导出 256×320 RGBA（Nearest / 无 mipmap / 脚底锚点 `(32,54)`）；实机截图无绿边切边 | TODO | 优先替换 `boss_warden.png` 与 `goblin.png`；若 V4-02 新增兵种同步规划贴图 |
+| **V4-05** | P1 | 接入基础音频系统（SFX + BGM） | `autoload/AudioManager.gd`、`project.godot`、`assets/audio/` | b18d608 | 支持点击/切屏、普攻/重击、`INTERRUPT!`、S 技插队、胜利/撤退 SFX 及据点/迷宫/Boss BGM；无头模式下安全静音不报错 | TODO | Autoload 仅管播放信号与音量开关，可从 `EventBus.combat_event` / `battle_ended` 挂接；需提供静音开关 |
+| **V4-06** | P1 | 营火对话动态化与轻量剧情演出 | `scripts/dungeon/CampResolver.gd`、`scripts/ui/CampView.gd`、`scripts/ui/MainController.gd` | V4-01 | 营火台词按当前队伍人数/角色区分（单人独白 vs 多人互动）；委托完成/危机演化/Boss 战前增加简短事件提示 | TODO | 保留 `CampResolver` 纯逻辑可测性，支持 `rng` 注入 |
+| **V4-07** | P2 | 拆分 `BattleScene.gd` 预览与特效模块 | `scripts/ui/BattlePreviewController.gd`、`scripts/ui/BattleFXLayer.gd`、`scripts/ui/BattleScene.gd` | V4-02 | `BattleScene.gd` 明显瘦身；AT/网格悬停预览、顿帧、闪白、震屏、飘字、横幅行为与现有测试完全一致 | TODO | 纯结构重构，禁止混入新玩法；完成后复跑 `test_p1_feedback` 与 `test_p0_wiring_feedback` |
+| **V4-08** | P2 | 多路线迷宫模板与基础消耗品/遗物 | `scripts/ui/GameSession.gd`、`scripts/resources/CycleStateData.gd`、`scenes/dungeon/` | V4-03 | 至少支持 2 套节点路线模板（可按委托切换）；落地最简道具（如补给药、降压香、跨轮回护符）并接入 `carried_item_ids` | TODO | 道具存档同步写入主档/`session.json`，保持防刷钱闭环与 Meta/Cycle Local 隔离 |
+| **V4-09** | P2 | 整轮回真机通关验收 | `docs/PLAYTEST_ISSUES.md` | V4-01 ~ V4-06 | 在 Godot 4.7.2 真机手打「据点 → 委托演化危机 → Boss 讨伐 → 轮回结算 → 二周目继承」，记录节奏、金币、天赋点与 UI 问题 | TODO | 重点验证 `V3-06` 经济曲线在完整轮回中的体感，以及音频与正式敌方立绘表现 |
+
+---
+
+## 三、 推荐执行批次与红线
+
+### 批次 A：队伍、遭遇与平衡（V4-01 ~ V4-03）
+1. **先角色后数值**：优先落地 `hero_2`，再基于真实 2 人队与 1 人队对比调整 `data/encounters/` 与 Boss 曲线。
+2. **数据唯一源**：技能、职业、天赋与同伴一律编辑 `data/skills/mvp_skills.json`，然后执行 `tools/import_skills.gd`（自动校验 schema 并清理孤儿 `.tres`）。
+
+### 批次 B：视听与叙事成型（V4-04 ~ V4-06）
+1. **美术规范**：所有战斗角色/敌人贴图保持 `256×320` RGBA（`64×64` 单格、`4列×5行`、脚底锚点 `(32,54)`、Nearest / 无 mipmap）。
+2. **无头兼容**：`AudioManager` 在无音频设备或 `--headless` 下必须零报错静默运行，不能污染门禁日志。
+
+### 批次 C：架构减负、纵深扩展与验收（V4-07 ~ V4-09）
+1. **重构独立提交**：`V4-07` 与功能批次分离提交，方便回归定位。
+2. **门禁验证**：每批改动完成后必须执行 `./run_headless_checks.sh`，确认 `combined_exit_code=0` 且无新增 `SCRIPT ERROR`。
+
+---
+
+## 四、 执行记录（每轮完成后追加）
+
+- `YYYY-MM-DD | Task ID | Commit Hash | Gate Exit Code | 变更摘要与遗留项`

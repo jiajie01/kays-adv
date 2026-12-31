@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_i0y8c"]
+
+[resource]
+resource_name = "归墟合流·S"
+script = ExtResource("1_i0y8c")
+id = &"mingyue_abyss_confluence_scraft"
+skill_name = "归墟合流·S"
+kind = &"s_craft"
+role_tag = &"tide_sorceress"
+cp_cost = 100
+delay_at = 35.0
+allow_interrupt_queue = true
+damage_ratio = 2.2
+stress_delta = 12
+overload_stress = 12
+shape = &"diamond"
+radius = 2
+supplies_cost = 2
+supply_style = &"overdraft"
+ally_stress_relief = 8
+notes = "溟月专属 S 技：100 CP 插队释放，菱形半径 2 共鸣爆发（2.2 倍）并延迟 35 AT；消耗 2 补给并为全队降压 8；补给不足时仍可强开（耗尽余粮并进入 2 回合示弱认错态），附带 12 点过载压力。"

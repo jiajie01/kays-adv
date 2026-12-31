@@ -112,7 +112,7 @@ func _run_tests() -> void:
 
 	# Camp & cycle: party gauges + section panels fill their screens.
 	var camp: Control = screens[&"camp"]
-	_assert_eq((camp.get("_party_box") as VBoxContainer).get_child_count(), 1, "O-01 camp shows 1 party row (Kai solo)")
+	_assert_eq((camp.get("_party_box") as VBoxContainer).get_child_count(), 2, "O-01 camp shows 2 party rows (凯 + 溟月)")
 	_assert_eq((camp.get("_dialogue_label") as Label).get_theme_color("font_color"), UiTheme.GOLD,
 		"O-01 camp dialogue uses gold accent")
 	var cycle: Control = screens[&"cycle"]
@@ -126,9 +126,9 @@ func _run_tests() -> void:
 	_assert_true(str((battle.get("_banner_label") as Label).text).contains("战术指挥"), "O-01 battle banner rendered")
 	_assert_true(str((battle.get("_banner_label") as Label).text).contains("第 1 轮"), "O-01 battle banner shows round")
 	var roster_box: VBoxContainer = battle.get("_roster_box")
-	_assert_eq(roster_box.get_child_count(), 4, "O-01 dashboard lists 1 ally + 3 enemies")
+	_assert_eq(roster_box.get_child_count(), 5, "O-01 dashboard lists 2 allies + 3 enemies")
 	var roster_rows: Dictionary = battle.get("_roster_rows")
-	_assert_eq(roster_rows.size(), 4, "O-01 dashboard row cache populated")
+	_assert_eq(roster_rows.size(), 5, "O-01 dashboard row cache populated")
 	var grid_bottom := 0.0
 	for cell in (battle.get("_cell_views") as Dictionary).keys():
 		var view: Button = (battle.get("_cell_views") as Dictionary)[cell]
@@ -322,11 +322,14 @@ func _run_tests() -> void:
 		var vtex := load(PixelUnitSprite.sheet_path_for_unit(&"hero_1", variant_job)) as Texture2D
 		_assert_true(vtex != null and vtex.get_width() == 256 and vtex.get_height() == 320,
 			"JOB %s variant sheet exists and is 256x320" % String(variant_job))
+	_assert_eq(PixelUnitSprite.sheet_path_for(&"hero_2"), "res://assets/battle/heroes/hero_2.png",
+		"V4-01 companion hero_2 resolves to its own sprite sheet")
 
 	for formal_path in [
 		"res://assets/battle/heroes/hero_1.png",
 		"res://assets/battle/heroes/hero_1_mage.png",
 		"res://assets/battle/heroes/hero_1_archer.png",
+		"res://assets/battle/heroes/hero_2.png",
 	]:
 		var ftex := load(formal_path) as Texture2D
 		_assert_true(ftex != null, "JOB formal sheet loads: " + formal_path)

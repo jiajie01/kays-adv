@@ -21,6 +21,7 @@ var current_screen_id: StringName = &""
 func _ready() -> void:
 	session = GameSession.new()
 	GameState.reset_cycle_state(1)
+	TideResonanceSystem.ensure_meta(GameState.get_cycle_state())
 	session.apply_job_talents(GameState.get_cycle_state(), false)
 	QuestManager.register_quest_templates(session.quest_templates)
 
@@ -103,6 +104,7 @@ func load_progress() -> bool:
 
 	# Restored run resumes from town overview; never re-enter a half-loaded battle.
 	session.battle_session_active = false
+	TideResonanceSystem.ensure_meta(GameState.get_cycle_state())
 	QuestManager.register_quest_templates(session.quest_templates)
 	for key in screens:
 		if screens[key].has_method("refresh"):

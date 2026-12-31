@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_w0ixy"]
+
+[resource]
+resource_name = "溯流牵引"
+script = ExtResource("1_w0ixy")
+id = &"mingyue_tide_pull"
+skill_name = "溯流牵引"
+kind = &"arts"
+role_tag = &"tide_sorceress"
+cp_cost = 20
+cp_gain_on_hit = 5
+delay_at = 20.0
+damage_ratio = 0.85
+stress_delta = 3
+shape = &"line"
+radius = 2
+push_distance = -2
+notes = "溟月战技 1：直线两格潮汐拖拽，将命中目标向自身拉近至多 2 格并延迟 20 AT（低 CP，不消耗补给），用于对齐撞墙路线与制造打断窗口。"

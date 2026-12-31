@@ -32,6 +32,19 @@ extends Resource
 @export var friendly_fire: bool = false
 @export var ally_only: bool = false
 
+@export_group("Supply")
+## V4-01: party supplies (白饭) cost. 0 = free. Rules live in TideResonanceSystem (presentation/tuning layer).
+@export var supplies_cost: int = 0
+## Supply handling when supplies are short:
+##   strict    -> blocked when supplies < supplies_cost (default)
+##   optional  -> downgraded to `supply_fallback` overrides with 0 supply cost
+##   overdraft -> allowed while short; pays all remaining supplies and marks overdraft (weak apology state)
+@export var supply_style: StringName = &"strict"
+## Spec overrides applied when an `optional` skill is downgraded for lack of supplies.
+@export var supply_fallback: Dictionary = {}
+## Flat stress relief applied to all living allies after the skill resolves (e.g. S-Craft group stabilise).
+@export var ally_stress_relief: int = 0
+
 @export_multiline var notes: String
 
 func to_spec() -> Dictionary:
@@ -57,4 +70,8 @@ func to_spec() -> Dictionary:
 		"cast_time_at": cast_time_at,
 		"interrupt_on_knockback_tiles": interrupt_on_knockback_tiles,
 		"allow_interrupt_queue": allow_interrupt_queue,
+		"supplies_cost": supplies_cost,
+		"supply_style": supply_style,
+		"supply_fallback": supply_fallback.duplicate(true),
+		"ally_stress_relief": ally_stress_relief,
 	}

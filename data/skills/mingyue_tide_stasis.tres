@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="SkillData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/SkillData.gd" id="1_j8wo3"]
+
+[resource]
+resource_name = "渊沫滞留"
+script = ExtResource("1_j8wo3")
+id = &"mingyue_tide_stasis"
+skill_name = "渊沫滞留"
+kind = &"arts"
+role_tag = &"tide_sorceress"
+cp_cost = 30
+delay_at = 35.0
+cast_time_at = 20.0
+damage_ratio = 0.95
+stress_delta = 8
+shape = &"diamond"
+supplies_cost = 1
+notes = "溟月战技 3：菱形区域读条（20 AT）压制，延迟 35 AT 并叠压，消耗 1 补给；补给归零时禁止再次强读，读条被断触发认错并返还部分 CP。"

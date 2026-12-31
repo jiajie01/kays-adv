@@ -299,6 +299,11 @@ func _spec_for_slot(index: int) -> Dictionary:
 	return {}
 
 
+## V4-01: party supplies (白饭) shared with CampResolver / session sidecar; never a new resource.
+func _party_supplies() -> int:
+	return session.get_supplies() if session != null else 0
+
+
 func _init_skill_buttons() -> void:
 	if _skill_box == null:
 		return
@@ -432,9 +437,12 @@ func _refresh_ui() -> void:
 		_banner_label.text = "战术指挥 · %s%s · 第 %d 轮" % [
 			encounter, phase_note, int(at_queue._round_index) if at_queue != null else 1
 		]
-	_status_label.text = "7×3 战斗网格 · 当前行动：%s%s（HP %d / CP %d / 压力 %d） · 光照 %s（暴击 %+d%% / 敌方压力 ×%.2f）" % [
-		role_prefix, actor_name, int(actor.get("hp", 0)), int(actor.get("cp", 0)), int(actor.get("stress", 0)),
-		light_tier, crit_pct, enemy_stress_mult
+	var weak_note := ""
+	if int(actor.get("tide_weak_rounds", 0)) > 0:
+		weak_note = " · 示弱认错(%d)" % int(actor.get("tide_weak_rounds", 0))
+	_status_label.text = "7×3 战斗网格 · 当前行动：%s%s（HP %d / CP %d / 压力 %d%s） · 补给 %d · 光照 %s（暴击 %+d%% / 敌方压力 ×%.2f）" % [
+		role_prefix, actor_name, int(actor.get("hp", 0)), int(actor.get("cp", 0)), int(actor.get("stress", 0)), weak_note,
+		_party_supplies(), light_tier, crit_pct, enemy_stress_mult
 	]
 
 	_refresh_at_bar()
@@ -478,10 +486,13 @@ func _refresh_ui() -> void:
 		else:
 			var sc_cost := int(s_craft.get("cp_cost", 100))
 			var sc_prefix := "▶ " if selected_skill_index == SLOT_SCRAFT else ""
-			_scraft_button.text = "%sS 技：%s (%d CP 插队)" % [
-				sc_prefix, str(s_craft.get("name", s_craft.get("id", ""))), sc_cost
+			var sc_supply := int(s_craft.get("supplies_cost", 0))
+			var sc_supply_note := (" / 粮%d" % sc_supply) if sc_supply > 0 else ""
+			var sc_prep := TideResonanceSystem.prepare_skill(s_craft, _party_supplies())
+			_scraft_button.text = "%sS 技：%s (%d CP 插队%s)" % [
+				sc_prefix, str(s_craft.get("name", s_craft.get("id", ""))), sc_cost, sc_supply_note
 			]
-			_scraft_button.disabled = finished or not bool(actor.get("is_player", false)) or int(actor.get("cp", 0)) < sc_cost
+			_scraft_button.disabled = finished or not bool(actor.get("is_player", false)) or int(actor.get("cp", 0)) < sc_cost or not bool(sc_prep.get("allowed", true))
 	for i in range(_skill_buttons.size()):
 		var btn: Button = _skill_buttons[i]
 		if i >= skills.size():
@@ -489,13 +500,22 @@ func _refresh_ui() -> void:
 			btn.disabled = true
 			continue
 		var spec: Dictionary = skills[i]
-		var cost := int(spec.get("cp_cost", 0))
+		var prep := TideResonanceSystem.prepare_skill(spec, _party_supplies())
+		var eff_spec: Dictionary = prep.get("spec", spec)
+		var cost := int(eff_spec.get("cp_cost", 0))
 		var affordable := int(actor.get("cp", 0)) >= cost
 		var prefix := "▶ " if selected_skill_index == i else ""
-		btn.text = "%s%s (CP %d / %s)" % [
-			prefix, str(spec.get("name", spec.get("id", ""))), cost, str(spec.get("shape", ""))
+		var supply_note := ""
+		var supply_cost_raw := int(spec.get("supplies_cost", 0))
+		if supply_cost_raw > 0:
+			if bool(prep.get("downgraded", false)):
+				supply_note = " / 粮%d→应急降格" % supply_cost_raw
+			else:
+				supply_note = " / 粮%d" % supply_cost_raw
+		btn.text = "%s%s (CP %d / %s%s)" % [
+			prefix, str(spec.get("name", spec.get("id", ""))), cost, str(spec.get("shape", "")), supply_note
 		]
-		btn.disabled = finished or not bool(actor.get("is_player", false)) or not affordable
+		btn.disabled = finished or not bool(actor.get("is_player", false)) or not affordable or not bool(prep.get("allowed", true))
 
 	_log_label.text = "选择行动后点击目标格；悬停技能可预览 AT 与范围影响。\n" + _log_text
 
@@ -1219,7 +1239,16 @@ func _on_skill_selected(index: int) -> void:
 	if index < 0 or index >= skills.size():
 		return
 	var actor: Dictionary = unit_states.get(active_actor, {})
-	if int(actor.get("cp", 0)) < int(skills[index].get("cp_cost", 0)):
+	var prep := TideResonanceSystem.prepare_skill(skills[index], _party_supplies())
+	if not bool(prep.get("allowed", true)):
+		_append_log("补给不足，无法施放「%s」（需要 %d 补给，当前 %d）。" % [
+			str(skills[index].get("name", skills[index].get("id", ""))),
+			int(skills[index].get("supplies_cost", 0)), _party_supplies()
+		])
+		_refresh_ui()
+		return
+	var eff_spec: Dictionary = prep.get("spec", skills[index])
+	if int(actor.get("cp", 0)) < int(eff_spec.get("cp_cost", 0)):
 		_append_log("CP 不足，无法选择该技能。")
 		_refresh_ui()
 		return
@@ -1240,6 +1269,13 @@ func _on_scraft_selected() -> void:
 	if not bool(unit_states.get(active_actor, {}).get("is_player", false)):
 		return
 	var actor: Dictionary = unit_states[active_actor]
+	var sc_prep := TideResonanceSystem.prepare_skill(s_craft, _party_supplies())
+	if not bool(sc_prep.get("allowed", true)):
+		_append_log("补给不足，无法施放 S 技「%s」（需要 %d 补给，当前 %d）。" % [
+			str(s_craft.get("name", "S 技")), int(s_craft.get("supplies_cost", 0)), _party_supplies()
+		])
+		_refresh_ui()
+		return
 	var cost := int(s_craft.get("cp_cost", 100))
 	if int(actor.get("cp", 0)) < cost:
 		_append_log("S 技「%s」需要 %d CP（当前 %d）。" % [
@@ -1286,6 +1322,22 @@ func _on_cell_pressed(cell: Vector2i) -> void:
 
 
 func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cell: Vector2i) -> void:
+	# V4-01: supply gate / downgrade / overdraft resolved in the tuning layer (core math untouched).
+	var prep := TideResonanceSystem.prepare_skill(skill_spec, _party_supplies())
+	if not bool(prep.get("allowed", true)):
+		_append_log("%s 无法施放「%s」：补给不足（需要 %d，当前 %d）。" % [
+			str(unit_states.get(attacker_id, {}).get("name", attacker_id)),
+			str(skill_spec.get("name", skill_spec.get("id", ""))),
+			int(skill_spec.get("supplies_cost", 0)), _party_supplies()
+		])
+		_refresh_ui()
+		return
+	var supply_charged := int(prep.get("supplies_cost", 0))
+	var supply_downgraded := bool(prep.get("downgraded", false))
+	var supply_overdraft := bool(prep.get("overdraft", false))
+	if supply_downgraded:
+		skill_spec = prep.get("spec", skill_spec)
+
 	var used_s_craft_interrupt := false
 	if bool(skill_spec.get("allow_interrupt_queue", false)):
 		if int(unit_states[attacker_id].get("cp", 0)) < 100:
@@ -1307,6 +1359,39 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 		_refresh_ui()
 		return
 
+	# V4-01: charge party supplies after a successful resolve; sync tide weak/apology states.
+	var acted_name := str(unit_states.get(attacker_id, {}).get("name", attacker_id))
+	if supply_charged > 0 and session != null:
+		session.set_supplies(maxi(0, session.get_supplies() - supply_charged))
+	var supplies_after := _party_supplies()
+	if supply_downgraded:
+		_append_log("补给不足，%s 的「%s」自动降格为低耗应急共鸣。" % [acted_name, str(skill_spec.get("name", ""))])
+	elif supply_overdraft:
+		_append_log("%s 强开「%s」透支补给（剩余白饭耗尽）！" % [acted_name, str(skill_spec.get("name", ""))])
+	var attacker_is_tide := TideResonanceSystem.is_tide_sorceress(attacker_id, unit_states.get(attacker_id, {}))
+	var cp_spent := int(skill_spec.get("cp_cost", 0))
+	if attacker_is_tide:
+		unit_states[attacker_id]["tide_last_cp_spent"] = cp_spent
+		if int(unit_states[attacker_id].get("hp", 0)) > 0:
+			var weak_rounds := TideResonanceSystem.weak_rounds_for(supplies_after, supply_overdraft)
+			if weak_rounds > 0:
+				var bond_lv := TideResonanceSystem.bond_level(GameState.get_cycle_state())
+				var ap := TideResonanceSystem.apply_apology(unit_states[attacker_id], &"overdraft" if supply_overdraft else &"low_supplies", bond_lv, _rng)
+				_append_log("%s 进入示弱认错态（%d 回合）：%s" % [acted_name, weak_rounds, str(ap["line"])])
+				_spawn_float_text(board.get_unit_cell(attacker_id), TideResonanceSystem.APOLOGY_LABEL, Color(0.55, 0.85, 1.0), 15)
+
+	var ally_relief := int(skill_spec.get("ally_stress_relief", 0))
+	if ally_relief > 0:
+		for uid in unit_states:
+			var ally: Dictionary = unit_states[uid]
+			if bool(ally.get("is_player", false)) and int(ally.get("hp", 0)) > 0:
+				var before_stress := int(ally.get("stress", 0))
+				ally["stress"] = maxi(0, before_stress - ally_relief)
+				var relieved := before_stress - int(ally["stress"])
+				if relieved > 0:
+					_spawn_float_text(board.get_unit_cell(uid), "稳压 -%d" % relieved, Color(0.55, 0.9, 1.0), 14)
+		_append_log("%s 共鸣稳压：全队压力 -%d。" % [acted_name, ally_relief])
+
 	_clear_target_preview()
 	# V3-03: drive attacker animation (arts / cast_time -> cast, otherwise attack).
 	var attacker_view: Button = _cell_views.get(board.get_unit_cell(attacker_id))
@@ -1314,6 +1399,8 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 		var is_arts := str(skill_spec.get("kind", "skill")) == "arts" or float(skill_spec.get("cast_time_at", 0.0)) > 0.0
 		attacker_view.play_unit_state(&"cast" if is_arts else &"attack")
 	var events: Array[Dictionary] = outcome["events"]
+	events = TideResonanceSystem.amplify_weak_damage(events, unit_states, TideResonanceSystem.TIDE_HERO_ID)
+	outcome["events"] = events
 	for ev in events:
 		if ev.has("unit_id"):
 			ev["fx_cell"] = board.get_unit_cell(StringName(str(ev["unit_id"])))
@@ -1344,6 +1431,8 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 				dmg_suffix += "（背击）"
 			if bool(ev.get("crit", false)):
 				dmg_suffix += "（暴击）"
+			if bool(ev.get("weak_amplified", false)):
+				dmg_suffix += "（示弱承伤）"
 			_append_log("%s 受到 %d 点伤害（HP %d）%s" % [
 				str(unit_states.get(ev["unit_id"], {}).get("name", ev["unit_id"])),
 				int(ev["amount"]), int(ev["hp"]), dmg_suffix
@@ -1354,7 +1443,19 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 				ATQueue.MAX_DELAY_PER_TARGET
 			])
 		elif ev["type"] == &"cast_interrupted":
-			_append_log("%s 的读条被打断！" % str(unit_states.get(ev["target_id"], {}).get("name", ev["target_id"])))
+			var interrupted_uid := StringName(str(ev.get("target_id", "")))
+			_append_log("%s 的读条被打断！" % str(unit_states.get(interrupted_uid, {}).get("name", interrupted_uid)))
+			if TideResonanceSystem.is_tide_sorceress(interrupted_uid, unit_states.get(interrupted_uid, {})):
+				var tide_unit: Dictionary = unit_states[interrupted_uid]
+				var spent := int(tide_unit.get("tide_last_cp_spent", 0))
+				var refund := TideResonanceSystem.refund_cp(tide_unit, spent, TideResonanceSystem.INTERRUPT_CP_REFUND_RATIO)
+				tide_unit["tide_last_cp_spent"] = 0
+				TideResonanceSystem.apply_apology(tide_unit, &"cast_interrupted", TideResonanceSystem.bond_level(GameState.get_cycle_state()), _rng)
+				if refund > 0:
+					_append_log("%s 读条被断触发认错，返还 %d CP（现 %d）。" % [
+						str(tide_unit.get("name", interrupted_uid)), refund, int(tide_unit.get("cp", 0))
+					])
+				_spawn_float_text(board.get_unit_cell(interrupted_uid), TideResonanceSystem.APOLOGY_LABEL, Color(0.55, 0.85, 1.0), 15)
 		elif ev["type"] == &"stress_break":
 			_append_log("%s 压力检定：%s" % [
 				str(unit_states.get(ev["unit_id"], {}).get("name", ev["unit_id"])),
@@ -1372,6 +1473,13 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 			_try_boss_counter_interrupt()
 
 	at_queue.consume_turn(attacker_id)
+	# V4-01: 潮汐共鸣 — 补给充足时溟月施法 / 调律后行动条微幅加速（羁绊 Lv.3 解锁共鸣残响）。
+	if attacker_is_tide and int(unit_states[attacker_id].get("hp", 0)) > 0 and TideResonanceSystem.is_supply_sufficient(_party_supplies()):
+		var bond_lv_now := TideResonanceSystem.bond_level(GameState.get_cycle_state())
+		var haste_at := TideResonanceSystem.cast_haste_at(bond_lv_now)
+		if at_queue.apply_haste_progress(attacker_id, haste_at):
+			var echo_note := "（共鸣残响）" if TideResonanceSystem.is_echo_unlocked(GameState.get_cycle_state()) else ""
+			_append_log("%s 潮汐共鸣：补给充足，行动条推进 +%.0f AT%s。" % [acted_name, haste_at, echo_note])
 	if _count_side(true) == 0:
 		_end_battle(false)
 	elif _count_side(false) == 0:
@@ -1408,6 +1516,10 @@ func _finish_turn_round_tracking() -> void:
 	if alive > 0 and all_acted:
 		_round_acted.clear()
 		at_queue.start_round_reset()
+		for uid in unit_states:
+			var tide_u: Dictionary = unit_states[uid]
+			if int(tide_u.get("tide_weak_rounds", 0)) > 0 and TideResonanceSystem.tick_weak_round(tide_u):
+				_append_log("%s 的示弱认错态消退。" % str(tide_u.get("name", uid)))
 		if boss_phase != null:
 			boss_phase.on_round_reset()
 
@@ -1503,6 +1615,9 @@ func _sync_roster_from_battle() -> void:
 			hero["hp"] = int(unit_states[uid].get("hp", 0))
 			hero["cp"] = int(unit_states[uid].get("cp", 0))
 			hero["stress"] = int(unit_states[uid].get("stress", 0))
+			# V4-01: Cycle Local temporary states stay with the roster for the sidecar snapshot.
+			hero["tide_weak_rounds"] = int(unit_states[uid].get("tide_weak_rounds", 0))
+			hero["tide_apology_state"] = bool(unit_states[uid].get("tide_apology_state", false))
 
 
 func _append_log(line: String) -> void:
@@ -1519,11 +1634,30 @@ func _on_suspend_battle() -> void:
 		navigate.emit(&"dungeon")
 		return
 	session.battle_session_active = true
+	_settle_tide_stop_loss()
 	_hovered_skill_index = HOVER_NONE
 	_clear_target_preview()
 	_refresh_at_bar()
 	session.log_event("小队暂时撤出交战线观察局势（战斗现场保留）。")
 	navigate.emit(&"dungeon")
+
+
+## V4-01: 认错态下主动撤离 / 暂离止损，返还部分 CP 消耗防止连续断法雪崩（一次性）。
+func _settle_tide_stop_loss() -> int:
+	if not unit_states.has(TideResonanceSystem.TIDE_HERO_ID):
+		return 0
+	var tide: Dictionary = unit_states[TideResonanceSystem.TIDE_HERO_ID]
+	var weak := int(tide.get("tide_weak_rounds", 0)) > 0
+	var spent := int(tide.get("tide_last_cp_spent", 0))
+	if not weak and spent <= 0:
+		return 0
+	var refund := 0
+	if weak and spent > 0:
+		refund = TideResonanceSystem.refund_cp(tide, spent, TideResonanceSystem.RETREAT_CP_REFUND_RATIO)
+		_append_log("溟月 撤离止损触发认错结算，返还 %d CP。" % refund)
+	TideResonanceSystem.clear_weak_state(tide)
+	tide["tide_last_cp_spent"] = 0
+	return refund
 
 
 func _on_retreat() -> void:
@@ -1532,6 +1666,7 @@ func _on_retreat() -> void:
 	if boss_id != &"":
 		battle_result["boss_id"] = boss_id
 	battle_result["light_tier"] = str(_light_modifiers.get("tier", "bright"))
+	_settle_tide_stop_loss()
 	_sync_roster_from_battle()
 	# V3-06: mid-battle retreat uses the exact same expedition tax as corridor retreat
 	# (eliminating battle-retreat tax avoidance).

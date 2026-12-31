@@ -121,9 +121,9 @@
 - **新增职业步骤**：① 在 `skills` 中配好新战技与专属 S 技；② 在 `job_classes` 追加一项（按主角视觉契约 v2，新职业贴图只做**新武器变体**：服装与母版一致，仅换武器；设置 `sprite_sheet` 或放置 `hero_1_<id>.png` 到 `assets/battle/heroes/`）；③ 在 `talent_tree.branches` 与 `nodes` 中追加该职业分支与天赋；④ 运行 `godot --headless --path . --script res://tools/import_skills.gd` 导出 `.tres` 并自动校验 schema，无需修改任何 `.gd` 代码。若新职业贴图尚未出图，战斗格会自动回退到默认 `hero_1.png` 而不会空白。
 - **新增天赋步骤**：只需在 `talent_tree.nodes` 追加节点并指定 `branch`、`cost`、`req`/`reqs`、`job`（或继承分支）与 `bonus` 即可；洗点与跨轮回继承自动覆盖新节点。
 
-#### `companions` 队伍同伴（当前状态：仅保留主角凯单人队伍）
+#### `companions` 队伍同伴（当前状态：凯 `hero_1` + 溟月 `hero_2` 双人队）
 
-为配合逐个角色重新设计，当前 `companions` 数组仅保留 `hero_1`（凯，作为队伍种子与默认导表项），原 `hero_2`（艾拉）、`hero_3`（拜恩）、`hero_4`（希尔）三名同伴及其 12 个专属技能、同伴 `.tres` 和 `hero_2~4.png` 立绘已全部移除。凯的三职业（`job_classes`）与天赋树（`talent_tree`）不受影响。当前导表结果为 **12 个技能 `.tres`（9 战技 + 3 个凯职业 S 技）+ 1 个同伴 `.tres`**。
+`companions` 现有 `hero_1`（凯，队伍种子与默认导表项）与 `hero_2`（溟月，海嗣术士，V4-01 接入）。原 `hero_3`（拜恩）、`hero_4`（希尔）及其专属技能、同伴 `.tres` 和立绘文件已移除。凯的三职业（`job_classes`）与天赋树（`talent_tree`）不受影响。当前导表结果为 **16 个技能 `.tres`（凯 9 战技 + 3 职业 S 技 + 溟月 3 战技 + 1 专属 S 技）+ 2 个同伴 `.tres`**。
 
 ```json
 {
@@ -136,13 +136,42 @@
       "skill_ids": ["breaker_shield_bash", "piercing_lunge", "iron_wall_counter"],
       "s_craft_id": "dawn_judgment_scraft",
       "max_hp": 44, "cp": 20, "stress": 0, "atk": 13, "speed": 11.0
+    },
+    {
+      "id": "hero_2",
+      "name": "溟月",
+      "role": "tide_sorceress",
+      "role_label": "海嗣术士 · 共鸣控场",
+      "skill_ids": ["mingyue_tide_pull", "mingyue_tide_infusion", "mingyue_tide_stasis"],
+      "s_craft_id": "mingyue_abyss_confluence_scraft",
+      "max_hp": 32, "cp": 20, "stress": 0, "atk": 12, "speed": 12.5
     }
   ]
 }
 ```
 
-- **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（1 人单人队可正常探索、扎营、战斗、转职与存读档；未来加回任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
-- **以后逐个加回新角色的步骤**：① 为新角色起一个不冲突的同伴 ID（如 `hero_2`，主角始终占 `hero_1`），在 `skills` 中配 3 个新战技 + 1 个专属 S 技（不同同伴间战技/S 技不重复，S 技需 `cp_cost=100`、`allow_interrupt_queue=true`、`overload_stress>0`）；② 在 `companions` 追加一项（含 `skill_ids`/`s_craft_id`/`max_hp`/`atk`/`speed` 等）；③ 将新角色的 256×320 透明立绘放到 `assets/battle/heroes/<同伴id>.png`（如 `hero_2.png`，运行时自动按 ID 选表）；④ 运行 `tools/import_skills.gd` 重新导出 `.tres`。无需改动 `BattleScene` 等战斗代码。
+**溟月（`hero_2` · 海嗣术士）角色设定**
+- **定位**：后排共鸣控场 / 读条施法 / 补给联动（推荐站位 `x = 0~2`）。核心资源绑定**队伍补给（白饭）**，复用 `GameSession.light_system.supplies`、`CampResolver` 与 `session.json` 侧车，不新造独立资源。
+- **性格与状态反馈**：补给充足时主动辅助、动作轻快；补给不足（`<= 1`）或 CP 见底 / 强开透支时缩尾示弱认错，战斗日志与飘字「认错…」、状态栏/营地行显示「示弱认错」。
+- **天赋「潮汐共鸣池」**（`scripts/town/TideResonanceSystem.gd`，纯逻辑 `RefCounted`，不改 `scripts/combat/` 任何核心数学）：
+  - 补给充足（`>= 3`）时，溟月施法 / 调律行动后行动条微幅加速：`+6 AT`；羁绊 Lv.3 解锁「共鸣残响」后为 `+8 AT`。
+  - 溟月在队且补给充足时，营地扎营降压收益 `+4`（`camp_bonuses_for` 叠加到 `CampResolver.resolve_rest` 的 `bonuses`）。
+  - 补给见底（施法后余粮 `<= 1`）或强开透支时，溟月进入 `2` 回合**示弱认错态**：自身承受伤害 `+25%`（`amplify_weak_damage` 在表现层对 `CombatResolver` 事件后处理，必要时补 `downed`，不重复核心 `downed`）；状态栏/营地展示，回合重置 `tick_weak_round`，营地休整或撤离/暂离结算清除。
+  - 主动取消读条（读条被 `>= 2` 格位移/眩晕打断）或撤离止损时返还部分 CP 消耗：读条被断返还 `50%`（`INTERRUPT_CP_REFUND_RATIO`），撤离 / 暂离止损一次性返还 `30%`（`RETREAT_CP_REFUND_RATIO`）。
+- **轮回边界**：补给 / HP / CP / 压力 / 临时虚弱与认错态（`tide_weak_rounds`、`tide_apology_state`）属 **Cycle Local**，进入新轮回由 `CycleSummary` 调 `TideResonanceSystem.reset_cycle_local(session.roster)` 清空（战斗侧车快照同样持久化并在 `apply_session_snapshot` 恢复）；`hero_bond_levels["hero_2"]` 属 **Meta**，跨轮回保留，解锁认错台词（Lv.3「共鸣残响」新增 2 条）与被动加成，营地休整 `register_camp_bond` 每次 `+1`（上限 Lv.5）。
+- **技能配置（`supplies_cost` / `supply_style` / `supply_fallback` / `ally_stress_relief` 为 V4-01 新增技能字段）**：
+
+| 技能 | 类型 | CP | 补给 | 规则 | 要点 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 溯流牵引 `mingyue_tide_pull` | 战技 | 20 | 0 | `strict` | 直线 2 格，拉近 2 格 + 延迟 20 AT，2 格位移打断读条；`cp_gain_on_hit: 5` |
+| 群潮灌注 `mingyue_tide_infusion` | 战技 | 25 | 1 | `optional` | 菱形 r1 友方（`ally_only` + `friendly_fire`）：降压 14、加速 +18 AT、+12% 速度 1 回合；补给不足自动降格为 `supply_fallback`：15 CP、降压 6、+8 AT、无速度 Buff、耗粮 0 |
+| 渊沫滞留 `mingyue_tide_stasis` | 战技 | 30 | 1 | `strict` | 菱形 r1 读条（20 AT）压制：延迟 35 AT + 叠压 8；补给归零禁止施放，读条被断触发认错并返还 CP |
+| 归墟合流·S `mingyue_abyss_confluence_scraft` | S 技 | 100 | 2 | `overdraft` | 菱形 r2 大范围共鸣（2.2 倍）、延迟 35 AT、插队释放、过载 12；`ally_stress_relief: 8` 全队稳压；缺粮仍可强开（耗尽余粮并进入示弱认错态） |
+
+- **补给字段语义**：`supplies_cost` 为施放消耗的队伍补给数；`supply_style` 为 `strict`（不足禁止）/ `optional`（不足时按 `supply_fallback` 内的标量覆盖项降格，`supplies_cost` 归 0）/ `overdraft`（不足时仍可强开，扣除余粮并标记透支）；`ally_stress_relief` 为结算后对全体存活友方的固定降压。技能校验 / 降格 / 透支 / 认错飘字全部位于 `TideResonanceSystem` 与 `BattleScene` / `CampView` 表现调律层，`SkillData.to_spec()` 与 `tools/import_skills.gd` 负责导出与 schema 校验。
+- **美术接入**：`assets/battle/heroes/hero_2.png` 为 `256×320` RGBA 帧表（`64×64` 单格、`4 列×5 行`、脚底锚点 `(32,54)`），当前为基于立绘的占位动作帧（idle / run / cast / defense / hurt），正式 5 行动作帧后续可同名覆盖；`PixelUnitSprite.sheet_path_for(&"hero_2")` 自动选择该表，并预留「撒娇待机 / 慌张认错」状态反馈扩展位。
+- **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（1 人单人队与凯 + 溟月双人队均可正常探索、扎营、战斗、转职与存读档；未来追加任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
+- **以后逐个加回新角色的步骤**：① 为新角色起一个不冲突的同伴 ID（如 `hero_3`，主角始终占 `hero_1`），在 `skills` 中配 3 个新战技 + 1 个专属 S 技（不同同伴间战技/S 技不重复，S 技需 `cp_cost=100`、`allow_interrupt_queue=true`、`overload_stress>0`）；② 在 `companions` 追加一项（含 `skill_ids`/`s_craft_id`/`max_hp`/`atk`/`speed` 等）；③ 将新角色的 256×320 透明立绘放到 `assets/battle/heroes/<同伴id>.png`（如 `hero_3.png`，运行时自动按 ID 选表）；④ 运行 `tools/import_skills.gd` 重新导出 `.tres`。无需改动 `BattleScene` 等战斗代码。
 - **自动清理孤儿 `.tres`**：`import_skills.gd` 在全部 schema 校验通过后，会对比本次导出的技能 ID 与同伴 ID 列表，自动删除 `data/skills/` 与 `data/skills/companions/` 下已不再出现在 JSON 中的残留 `.tres`（校验失败时不会删除任何文件），因此从 JSON 删除角色后重跑导表即可彻底清干净资源。
 
 主角职业与天赋持久化在 `CycleStateData` 跨轮回继承区（Meta）：`protagonist_job_id`（默认 `&"warrior"`）、`talent_points`（默认 `2`，新档初始值由 `economy.initial_points` 配置约束）、`unlocked_talents`（`Array[StringName]`）；HP/CP/压力仍存 `.session.json` 侧车快照。天赋树规则由纯逻辑 `scripts/town/JobTalentSystem.gd`（`RefCounted`）计算，不改 `CombatResolver` 核心公式；暴击天赋通过 `BattleScene._env_for_attacker` 只对 `hero_1` 生效。
@@ -168,6 +197,8 @@
 | :--- | :--- | :--- |
 | **跨轮回继承区（Meta Progression）** | `cycle_number`、`unlocked_endings`、`permanent_flags`、`building_levels`、`hero_bond_levels`、`legacy_tokens`、`carried_item_ids`、`protagonist_job_id`、`talent_points`、`unlocked_talents` | **永不清空**，`cycle_number + 1`，字典执行深拷贝；新轮回 `talent_points + 2` |
 | **当前轮回状态区（Cycle Local）** | `current_day`、`gold`、`reputation`、`world_flags`、`roster_runtime`、`quest_states` | **每次轮回重置**，天数归 `1`，清空委托与当周目标记 |
+
+> V4-01 补充：溟月（`hero_2`）的临时「示弱认错」态（`tide_weak_rounds` / `tide_apology_state` / `tide_apology_reason`）与 `tide_last_cp_spent` 属 **Cycle Local**——写入 `session.json` 战斗侧车并在 `apply_session_snapshot` 恢复，进入新轮回由 `CycleSummary` 调用 `TideResonanceSystem.reset_cycle_local(session.roster)` 清空，营地休整/撤离止损同样清除；`hero_bond_levels["hero_2"]`（溟月羁绊等级，营地休整 `+1`，上限 Lv.5，Lv.3 解锁「共鸣残响」）属 **Meta**，跨轮回保留。
 
 ---
 

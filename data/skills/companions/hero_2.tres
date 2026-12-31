@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="CompanionData" format=3]
+
+[ext_resource type="Script" path="res://scripts/resources/CompanionData.gd" id="1_aq6ig"]
+
+[resource]
+resource_name = "溟月"
+script = ExtResource("1_aq6ig")
+id = &"hero_2"
+companion_name = "溟月"
+role = &"tide_sorceress"
+role_label = "海嗣术士 · 共鸣控场"
+skill_ids = PackedStringArray("mingyue_tide_pull", "mingyue_tide_infusion", "mingyue_tide_stasis")
+s_craft_id = &"mingyue_abyss_confluence_scraft"
+max_hp = 32
+cp = 20
+atk = 12
+speed = 12.5
+notes = "海嗣术士：溯流牵引拉拽对齐撞墙，群潮灌注为友方降压提速，渊沫滞留耗粮读条压制；S 技归墟合流·S 100 CP 插队大范围共鸣并全队稳压，缺粮强开进入示弱认错态。核心资源绑定队伍补给（白饭），不新造独立资源。"

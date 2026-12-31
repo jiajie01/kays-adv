@@ -40,6 +40,35 @@ func _run_import() -> int:
 		skill_ids[skill_id] = true
 		skill_entries[skill_id] = item
 
+		# V4-01: supply metadata schema (rules live in TideResonanceSystem, not core combat math).
+		var supply_cost := int(item.get("supplies_cost", 0))
+		var supply_style := str(item.get("supply_style", "strict"))
+		var supply_fallback_var: Variant = item.get("supply_fallback", {})
+		if supply_cost < 0:
+			push_error("Skill %s supplies_cost must be >= 0 (got %d)" % [String(skill_id), supply_cost])
+			return 1
+		if not (supply_style in ["strict", "optional", "overdraft"]):
+			push_error("Skill %s has unknown supply_style '%s'" % [String(skill_id), supply_style])
+			return 1
+		if supply_style != "strict" and supply_cost <= 0:
+			push_error("Skill %s supply_style '%s' requires supplies_cost > 0" % [String(skill_id), supply_style])
+			return 1
+		if not (supply_fallback_var is Dictionary):
+			push_error("Skill %s supply_fallback must be an object" % String(skill_id))
+			return 1
+		var supply_fallback: Dictionary = supply_fallback_var
+		if supply_style == "optional" and supply_fallback.is_empty():
+			push_error("Skill %s supply_style optional must define supply_fallback" % String(skill_id))
+			return 1
+		for fk in supply_fallback.keys():
+			var fv: Variant = supply_fallback[fk]
+			if not (fv is int or fv is float or fv is bool or fv is String):
+				push_error("Skill %s supply_fallback.%s must be a scalar override" % [String(skill_id), str(fk)])
+				return 1
+		if int(item.get("ally_stress_relief", 0)) < 0:
+			push_error("Skill %s ally_stress_relief must be >= 0" % String(skill_id))
+			return 1
+
 		var res := Resource.new()
 		var script_path := "res://scripts/resources/SkillData.gd"
 		if ResourceLoader.exists(script_path):
@@ -70,6 +99,10 @@ func _run_import() -> int:
 			"cast_time_at": float(item.get("cast_time_at", 0.0)),
 			"interrupt_on_knockback_tiles": int(item.get("interrupt_on_knockback_tiles", 2)),
 			"allow_interrupt_queue": bool(item.get("allow_interrupt_queue", false)),
+			"supplies_cost": supply_cost,
+			"supply_style": StringName(supply_style),
+			"supply_fallback": supply_fallback.duplicate(true),
+			"ally_stress_relief": int(item.get("ally_stress_relief", 0)),
 		}
 		for k in props:
 			res.set(k, props[k])

@@ -43,7 +43,11 @@ func _ready() -> void:
 
 
 func _camp_bonuses() -> Dictionary:
-	return FacilitySystem.get_effects(GameState.get_cycle_state())
+	var base := FacilitySystem.get_effects(GameState.get_cycle_state())
+	if session == null:
+		return base
+	# V4-01: 溟月在队且补给充足时，营地降压收益略微放大。
+	return TideResonanceSystem.camp_bonuses_for(session.roster, session.get_supplies(), base)
 
 
 func refresh() -> void:
@@ -89,7 +93,8 @@ func _refresh_party_rows() -> void:
 		var hp := int(hero.get("hp", 0))
 		var max_hp := maxi(1, int(hero.get("max_hp", 1)))
 		row["name"].text = "%s [%s]" % [str(hero.get("name", uid)), str(hero.get("role_label", ""))]
-		row["stat"].text = "HP %d/%d · 压 %d" % [hp, max_hp, int(hero.get("stress", 0))]
+		var weak_suffix := " · 示弱认错" if int(hero.get("tide_weak_rounds", 0)) > 0 else ""
+		row["stat"].text = "HP %d/%d · 压 %d%s" % [hp, max_hp, int(hero.get("stress", 0)), weak_suffix]
 		var bar: ProgressBar = row["bar"]
 		bar.value = clampf(float(hp) / float(max_hp), 0.0, 1.0) * 100.0
 
@@ -105,13 +110,22 @@ func _on_rest() -> void:
 
 	session.set_supplies(int(result["supplies_left"]))
 	GameState.advance_days(int(result["days_spent"]))
-	_dialogue_label.text = str(result["dialogue"])
+	var dialogue_text := str(result["dialogue"])
+	if TideResonanceSystem.roster_has_tide_sorceress(session.roster):
+		if TideResonanceSystem.is_supply_sufficient(session.get_supplies()):
+			dialogue_text += "\n溟月：「收到，共鸣频道已经对齐啦～」"
+		elif TideResonanceSystem.is_supply_low(session.get_supplies()):
+			dialogue_text += "\n溟月：「对不起，白饭不够，潮汐要散掉啦……」"
+	_dialogue_label.text = dialogue_text
 	var summary: Array[String] = []
 	for entry in result["results"]:
 		summary.append("%s HP+%d 压力-%d" % [
 			str(entry["unit_id"]), int(entry["hp_gain"]), int(entry["stress_relief"])
 		])
 	session.log_event("营地休整：" + "，".join(summary))
+	if TideResonanceSystem.roster_has_tide_sorceress(session.roster):
+		var bond_lv := TideResonanceSystem.register_camp_bond(GameState.get_cycle_state())
+		session.log_event("溟月在营火旁对齐了共鸣频道，羁绊提升至 Lv.%d。" % bond_lv)
 	refresh()
 
 

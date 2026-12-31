@@ -55,11 +55,17 @@ func resolve_rest(
 		var next_stress := maxi(0, after_flat_stress - deep_relief)
 		unit["hp"] = healed_hp
 		unit["stress"] = next_stress
+		# V4-01: rest clears Mingyue's temporary weak / apology state (Cycle Local only).
+		var cleared_tide_weak := false
+		if int(unit.get("tide_weak_rounds", 0)) > 0 or bool(unit.get("tide_apology_state", false)):
+			TideResonanceSystem.clear_weak_state(unit)
+			cleared_tide_weak = true
 		results.append({
 			"unit_id": StringName(str(unit.get("id", ""))),
 			"hp_gain": healed_hp - before_hp,
 			"stress_relief": before_stress - next_stress,
 			"deep_stress_relief": deep_relief,
+			"tide_weak_cleared": cleared_tide_weak,
 			"hp": healed_hp,
 			"stress": next_stress,
 		})

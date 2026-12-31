@@ -129,15 +129,17 @@ func _run_tests() -> void:
 	battle.call("reset_battle")
 	await process_frame
 	var fresh_states: Dictionary = battle.get("unit_states")
-	_assert_eq(fresh_states.size(), 4, "reset_battle restores all 4 units (Kai + 3 enemies)")
-	_assert_eq(int(battle.get("board")._occupants.size()), 4, "reset_battle restores 4 board occupants")
+	_assert_eq(fresh_states.size(), 5, "reset_battle restores all 5 units (Kai + 溟月 + 3 enemies)")
+	_assert_eq(int(battle.get("board")._occupants.size()), 5, "reset_battle restores 5 board occupants")
 	_assert_eq(int(battle.get("skills").size()), 3, "reset_battle does not duplicate skills")
 
 	# O-03: AT rounds actually advance. One round ends once every alive unit has
 	# finished a counted AT turn; the 1-per-round S-Craft interrupt cap resets then.
 	var at_queue: ATQueue = battle.get("at_queue")
 	_assert_eq(int(at_queue._round_index), 1, "O-03 fresh battle starts at round 1")
-	_assert_eq(StringName(battle.get("active_actor")), &"hero_1", "O-03 protagonist Kai opens round 1 in solo party")
+	_assert_eq(StringName(battle.get("active_actor")), &"hero_2", "O-03 faster tide sorceress opens round 1 in duo party")
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
 	fresh_states[&"hero_1"]["cp"] = 100
 	battle.call("_refresh_ui")
 	battle.call("_on_scraft_selected")
@@ -162,17 +164,20 @@ func _run_tests() -> void:
 	_assert_eq(int(fresh_states[&"hero_1"]["cp"]), 100, "O-03 rejected S-Craft keeps CP")
 	_assert_eq(int(fresh_states[&"enemy_3"]["hp"]), enemy_hp_after_first, "O-03 rejected S-Craft deals no damage")
 
-	# Fresh battle for clean solo round-advance check (enemy turns chain synchronously).
+	# Fresh battle for clean duo round-advance check (enemy turns chain synchronously).
 	session.roster[0]["hp"] = int(session.roster[0]["max_hp"])
+	session.roster[1]["hp"] = int(session.roster[1]["max_hp"])
 	battle.call("reset_battle")
 	await process_frame
 	fresh_states = battle.get("unit_states")
 	at_queue = battle.get("at_queue")
 	var guard_calls := 0
-	while int(at_queue._round_index) == 1 and guard_calls < 12 and not bool(battle.get("finished")):
+	while int(at_queue._round_index) == 1 and guard_calls < 20 and not bool(battle.get("finished")):
 		guard_calls += 1
-		fresh_states[&"hero_1"]["hp"] = int(fresh_states[&"hero_1"]["max_hp"])
-		battle.set("active_actor", &"hero_1")
+		var loop_actor := StringName(battle.get("active_actor"))
+		if not bool(fresh_states.get(loop_actor, {}).get("is_player", false)):
+			break
+		fresh_states[loop_actor]["hp"] = int(fresh_states[loop_actor]["max_hp"])
 		battle.call("_sync_skills_for_actor")
 		battle.call("_on_guard")
 		await process_frame

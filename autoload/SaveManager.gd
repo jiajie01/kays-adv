@@ -154,6 +154,9 @@ func capture_session_snapshot(session) -> Dictionary:
 			"hp": int(hero.get("hp", 0)),
 			"cp": int(hero.get("cp", 0)),
 			"stress": int(hero.get("stress", 0)),
+			# V4-01: Cycle Local temporary tide states (weak / apology) live in the sidecar.
+			"tide_weak_rounds": int(hero.get("tide_weak_rounds", 0)),
+			"tide_apology_state": bool(hero.get("tide_apology_state", false)),
 		})
 	return {
 		"version": SESSION_SNAPSHOT_VERSION,
@@ -202,6 +205,8 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 				hero["hp"] = clampi(int(saved_hero.get("hp", hero.get("hp", max_hp))), 0, max_hp)
 				hero["cp"] = clampi(int(saved_hero.get("cp", hero.get("cp", 0))), 0, 100)
 				hero["stress"] = clampi(int(saved_hero.get("stress", hero.get("stress", 0))), 0, 100)
+				hero["tide_weak_rounds"] = clampi(int(saved_hero.get("tide_weak_rounds", 0)), 0, 10)
+				hero["tide_apology_state"] = bool(saved_hero.get("tide_apology_state", false))
 				break
 
 	var ls = session.light_system

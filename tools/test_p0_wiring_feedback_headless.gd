@@ -155,7 +155,7 @@ func _run_tests() -> void:
 	main.call("show_screen", &"battle")
 	await process_frame
 	var battle: Control = screens[&"battle"]
-	_assert_eq(StringName(battle.get("active_actor")), &"hero_1", "battle starts with protagonist Kai active in solo party")
+	_assert_eq(StringName(battle.get("active_actor")), &"hero_2", "battle starts with faster tide sorceress active in duo party")
 	battle.set("skills", [(battle.get("_skill_catalog") as Dictionary)[&"piercing_lunge"] as Dictionary, {}, {}])
 	battle.call("_refresh_ui")
 	var unit_states: Dictionary = battle.get("unit_states")

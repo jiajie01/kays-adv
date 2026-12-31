@@ -300,16 +300,18 @@ func _test_boss_battle_integration() -> void:
 	await process_frame
 	var normal_states: Dictionary = battle.get("unit_states")
 	_assert_true(not normal_states.has(&"boss_abyss_warden"), "T-20 normal battle has no boss unit")
-	_assert_eq(normal_states.size(), 4, "T-20 normal battle has 1 hero (Kai) + 3 enemies")
+	_assert_eq(normal_states.size(), 5, "T-20 normal battle has 2 heroes (凯 + 溟月) + 3 enemies")
 
 	# Boss encounter setup through pending_boss_id.
 	live_session.pending_boss_id = &"boss_abyss_warden"
-	live_session.roster[0]["hp"] = int(live_session.roster[0]["max_hp"]) if live_session.roster.size() > 0 else 44
+	for hero in live_session.roster:
+		hero["hp"] = int(hero["max_hp"])
 	battle.call("reset_battle")
 	await process_frame
 	var states: Dictionary = battle.get("unit_states")
-	states[&"hero_1"]["max_hp"] = 500
-	states[&"hero_1"]["hp"] = 500
+	for hid in [&"hero_1", &"hero_2"]:
+		states[hid]["max_hp"] = 500
+		states[hid]["hp"] = 500
 	var at_queue: ATQueue = battle.get("at_queue")
 	_assert_true(states.has(&"boss_abyss_warden"), "T-20 boss encounter spawns boss_abyss_warden")
 	_assert_true(states.has(&"boss_add_1") and states.has(&"boss_add_2"), "T-20 boss encounter spawns two adds")
@@ -317,8 +319,8 @@ func _test_boss_battle_integration() -> void:
 	_assert_eq(int(states[&"boss_abyss_warden"]["hp"]), 180, "T-20 boss starts at 180 HP")
 	_assert_eq(int(states[&"boss_abyss_warden"]["atk"]), 14, "T-20 boss starts at 14 ATK")
 	_assert_true(battle.get("boss_phase") != null, "T-20 boss encounter attaches phase controller")
-	_assert_eq(int(battle.get("board")._occupants.size()), 4, "T-20 boss board has 4 occupants (Kai + boss + 2 adds)")
-	_assert_true(states.has(&"hero_1") and not states.has(&"hero_2") and not states.has(&"hero_4"), "T-20 solo party places only Kai on board")
+	_assert_eq(int(battle.get("board")._occupants.size()), 5, "T-20 boss board has 5 occupants (2 heroes + boss + 2 adds)")
+	_assert_true(states.has(&"hero_1") and states.has(&"hero_2") and not states.has(&"hero_4"), "T-20 duo party places 凯 and 溟月 on board")
 	battle.set("active_actor", &"hero_1")
 	battle.call("_sync_skills_for_actor")
 	battle.call("_refresh_ui")
@@ -339,12 +341,12 @@ func _test_boss_battle_integration() -> void:
 
 	# The S-Craft follow-up turn lets the queued boss counter resolve.
 	var hero_hp_before := 0
-	for hid in [&"hero_1"]:
+	for hid in [&"hero_1", &"hero_2"]:
 		hero_hp_before += int(states[hid]["hp"])
 	battle.call("_on_guard")
 	await process_frame
 	var hero_hp_after := 0
-	for hid in [&"hero_1"]:
+	for hid in [&"hero_1", &"hero_2"]:
 		hero_hp_after += int(states[hid]["hp"])
 	_assert_true(hero_hp_after < hero_hp_before, "T-20 boss counter turn attacks a hero")
 	_assert_true(not bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 boss counter turn consumed")
@@ -352,16 +354,21 @@ func _test_boss_battle_integration() -> void:
 
 	# Phase 3: entering it forces an interrupt immediately.
 	live_session.pending_boss_id = &"boss_abyss_warden"
-	live_session.roster[0]["hp"] = int(live_session.roster[0]["max_hp"]) if live_session.roster.size() > 0 else 44
+	for hero in live_session.roster:
+		hero["hp"] = int(hero["max_hp"])
 	battle.call("reset_battle")
 	await process_frame
 	states = battle.get("unit_states")
-	states[&"hero_1"]["max_hp"] = 500
-	states[&"hero_1"]["hp"] = 500
+	for hid in [&"hero_1", &"hero_2"]:
+		states[hid]["max_hp"] = 500
+		states[hid]["hp"] = 500
 	at_queue = battle.get("at_queue")
 	phase_ctrl = battle.get("boss_phase")
 	states[&"boss_abyss_warden"]["hp"] = 100  # after S-Craft (~39 left) drops below 30% (54)
 	states[&"hero_1"]["cp"] = 100
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
+	battle.call("_refresh_ui")
 	battle.call("_on_scraft_selected")
 	battle.call("_on_cell_pressed", Vector2i(5, 1))
 	await process_frame
@@ -495,14 +502,14 @@ func _test_job_and_talent_system() -> void:
 	_assert_eq(int(entry["hp"]), 0, "JOB dead Kai stays at 0 HP across job switch")
 	_assert_eq(str(entry["name"]), "凯", "JOB warrior switch still named 凯")
 
-	# --- Skill catalog: 24 .tres and new job skill contracts ---
+	# --- Skill catalog: 16 .tres (Kai 12 + 溟月 4) and new job skill contracts ---
 	var skill_dir := DirAccess.open("res://data/skills")
 	var tres_count := 0
 	if skill_dir != null:
 		for fn in skill_dir.get_files():
 			if fn.ends_with(".tres"):
 				tres_count += 1
-	_assert_eq(tres_count, 12, "JOB exactly 12 skill .tres files exported after removing old companions")
+	_assert_eq(tres_count, 16, "JOB exactly 16 skill .tres files exported (Kai 12 + 溟月 4)")
 	var specs: Dictionary = {}
 	for fn in skill_dir.get_files():
 		if fn.ends_with(".tres"):
