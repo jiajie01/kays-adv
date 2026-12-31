@@ -71,3 +71,7 @@
 ### AGENTS.md Post-task wrap-up rule (cfaf9dd)
 - AGENTS.md section 6 now mandates, after EVERY task: update `docs/V0_4_TASK_LEDGER.md` (status + execution record), `docs/V0_3_TASK_LEDGER.md` (append record), `docs/WORKBUDDY_TASK_LEDGER.md` (gate status + summary) and the workspace memory log; commit the work first, then commit the ledger backfill with the work commit hash (`git rev-parse HEAD`) recorded; local commits only (never push); finish with `git status --short` clean and report the hashes.
 
+### Remote sync status (origin/main behind 35 commits)
+- All work + ledgers are committed locally (`main` at 53b0f98, clean tree). `git push origin main` **fails in this environment**: HTTPS to github.com via the local proxy returns 504 / schannel TLS handshake error (and direct HTTPS times out); SSH to github.com on port 22 connects but `~/.ssh/id_ed25519` is not authorized for the account (`Permission denied (publickey)`).
+- To continue on another machine before the remote is reachable: use the offline bundle `C:/Users/Z/WorkBuddy/2026-12-30-21-02-02/downloads/kays-adv-main-53b0f98.bundle` (`git clone kays-adv-main-53b0f98.bundle kays-adv` or `git fetch <bundle> main`). Once network/credentials are fixed: `git push origin main` (35 commits).
+
