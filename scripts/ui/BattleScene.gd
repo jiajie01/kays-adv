@@ -47,6 +47,7 @@ var _scraft_button: Button
 var _cell_views: Dictionary = {}
 var _log_text: String = ""
 var _log_label: Label
+var _log_toggle: Button
 var _preview_label: Label
 var _rng: RandomNumberGenerator
 
@@ -92,155 +93,37 @@ func _ready() -> void:
 
 ## V4-07: legacy underscore state properties are delegated to the extracted
 ## preview/FX modules so existing tests and callers keep their exact contract.
+const PREVIEW_PROPS := [
+	"hovered_skill_index", "last_hovered_skill_index", "hovered_cell", "hover_at_tags",
+	"preview_aoe_cells", "preview_range_cells", "preview_arrow", "preview_wall_damage", "preview_destination",
+]
+const FX_PROPS := [
+	"damage_fx_count", "interrupt_fx_count", "hitstop_count", "shake_count", "last_fx_event",
+	"hitstop_batch_running", "hitstop_active", "hitstop_pending_duration", "hitstop_pending_amplitude",
+	"last_hitstop_duration", "paused_fx_tweens", "flash_overlays", "shake_origin", "shake_running",
+	"shake_tween", "float_text_spawn_count", "last_float_text_cell", "crit_fx_count", "back_attack_fx_count",
+]
+
+
 func _get(property: StringName) -> Variant:
-	if _preview != null:
-		match property:
-			&"_hovered_skill_index":
-				return _preview.hovered_skill_index
-			&"_last_hovered_skill_index":
-				return _preview.last_hovered_skill_index
-			&"_hovered_cell":
-				return _preview.hovered_cell
-			&"_hover_at_tags":
-				return _preview.hover_at_tags
-			&"_preview_aoe_cells":
-				return _preview.preview_aoe_cells
-			&"_preview_arrow":
-				return _preview.preview_arrow
-			&"_preview_wall_damage":
-				return _preview.preview_wall_damage
-			&"_preview_destination":
-				return _preview.preview_destination
-	if _fx != null:
-		match property:
-			&"_damage_fx_count":
-				return _fx.damage_fx_count
-			&"_interrupt_fx_count":
-				return _fx.interrupt_fx_count
-			&"_hitstop_count":
-				return _fx.hitstop_count
-			&"_shake_count":
-				return _fx.shake_count
-			&"_last_fx_event":
-				return _fx.last_fx_event
-			&"_hitstop_batch_running":
-				return _fx.hitstop_batch_running
-			&"_hitstop_active":
-				return _fx.hitstop_active
-			&"_hitstop_pending_duration":
-				return _fx.hitstop_pending_duration
-			&"_hitstop_pending_amplitude":
-				return _fx.hitstop_pending_amplitude
-			&"_last_hitstop_duration":
-				return _fx.last_hitstop_duration
-			&"_paused_fx_tweens":
-				return _fx.paused_fx_tweens
-			&"_flash_overlays":
-				return _fx.flash_overlays
-			&"_shake_origin":
-				return _fx.shake_origin
-			&"_shake_running":
-				return _fx.shake_running
-			&"_shake_tween":
-				return _fx.shake_tween
-			&"_float_text_spawn_count":
-				return _fx.float_text_spawn_count
-			&"_last_float_text_cell":
-				return _fx.last_float_text_cell
-			&"_crit_fx_count":
-				return _fx.crit_fx_count
-			&"_back_attack_fx_count":
-				return _fx.back_attack_fx_count
+	var key := String(property).trim_prefix("_")
+	if _preview != null and PREVIEW_PROPS.has(key):
+		return _preview.get(key)
+	if _fx != null and FX_PROPS.has(key):
+		return _fx.get(key)
 	return null
 
 
 func _set(property: StringName, value: Variant) -> bool:
-	if _preview != null:
-		match property:
-			&"_hovered_skill_index":
-				_preview.hovered_skill_index = int(value)
-				return true
-			&"_last_hovered_skill_index":
-				_preview.last_hovered_skill_index = int(value)
-				return true
-			&"_hovered_cell":
-				_preview.hovered_cell = value as Vector2i
-				return true
-			&"_hover_at_tags":
-				_preview.hover_at_tags = value as Dictionary
-				return true
-			&"_preview_aoe_cells":
-				_preview.preview_aoe_cells = value
-				return true
-			&"_preview_arrow":
-				_preview.preview_arrow = str(value)
-				return true
-			&"_preview_wall_damage":
-				_preview.preview_wall_damage = int(value)
-				return true
-			&"_preview_destination":
-				_preview.preview_destination = value as Vector2i
-				return true
-	if _fx != null:
-		match property:
-			&"_damage_fx_count":
-				_fx.damage_fx_count = int(value)
-				return true
-			&"_interrupt_fx_count":
-				_fx.interrupt_fx_count = int(value)
-				return true
-			&"_hitstop_count":
-				_fx.hitstop_count = int(value)
-				return true
-			&"_shake_count":
-				_fx.shake_count = int(value)
-				return true
-			&"_last_fx_event":
-				_fx.last_fx_event = value as Dictionary
-				return true
-			&"_hitstop_batch_running":
-				_fx.hitstop_batch_running = bool(value)
-				return true
-			&"_hitstop_active":
-				_fx.hitstop_active = bool(value)
-				return true
-			&"_hitstop_pending_duration":
-				_fx.hitstop_pending_duration = float(value)
-				return true
-			&"_hitstop_pending_amplitude":
-				_fx.hitstop_pending_amplitude = float(value)
-				return true
-			&"_last_hitstop_duration":
-				_fx.last_hitstop_duration = float(value)
-				return true
-			&"_paused_fx_tweens":
-				_fx.paused_fx_tweens = value as Array[Tween]
-				return true
-			&"_flash_overlays":
-				_fx.flash_overlays = value as Dictionary
-				return true
-			&"_shake_origin":
-				_fx.shake_origin = value as Vector2
-				return true
-			&"_shake_running":
-				_fx.shake_running = bool(value)
-				return true
-			&"_shake_tween":
-				_fx.shake_tween = value as Tween
-				return true
-			&"_float_text_spawn_count":
-				_fx.float_text_spawn_count = int(value)
-				return true
-			&"_last_float_text_cell":
-				_fx.last_float_text_cell = value as Vector2i
-				return true
-			&"_crit_fx_count":
-				_fx.crit_fx_count = int(value)
-				return true
-			&"_back_attack_fx_count":
-				_fx.back_attack_fx_count = int(value)
-				return true
+	var key := String(property).trim_prefix("_")
+	if _preview != null and PREVIEW_PROPS.has(key):
+		_preview.set(key, value)
+		return true
+	if _fx != null and FX_PROPS.has(key):
+		_fx.set(key, value)
+		return true
 	return false
+
 
 
 func reset_battle() -> void:
@@ -444,11 +327,12 @@ func _init_skill_buttons() -> void:
 	if _skill_box == null:
 		return
 	_attack_button = UiBuilder.add_button(_skill_box, "普通攻击 (0 CP / +15 CP)", Callable(self, "_on_basic_attack_selected"), "primary")
+	UiTheme.style_battle_button(_attack_button, "primary", 13)
 	_bind_skill_hover_target(_attack_button, -1)
 	_skill_buttons.clear()
 	for i in range(3):
 		var btn := UiBuilder.add_button(_skill_box, "", Callable(self, "_on_skill_selected").bind(i))
-		UiTheme.style_button(btn, "normal", 13)
+		UiTheme.style_battle_button(btn, "normal", 13)
 		_bind_skill_hover_target(btn, i)
 		_skill_buttons.append(btn)
 
@@ -475,19 +359,48 @@ func _build_ui() -> void:
 	if root.get_parent() != null and root.get_parent().get_parent() is Control:
 		move_child(root.get_parent().get_parent(), 0)
 
-	var banner := UiTheme.make_header(root, "战术指挥 · 7×3 战场", UiTheme.GOLD, 19)
-	_banner_label = banner.get_child(0)
-	_status_label = UiBuilder.add_label(root, "", 13, UiTheme.MUTED)
+	# V4-12: layout = slim top HUD (banner + actor status) / thin AT timeline /
+	# enlarged centre grid / compact bottom skill bar + roster. The battle log is
+	# collapsed behind a toggle so no debug text wall competes with the board.
+	var top_panel := PanelContainer.new()
+	top_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.GOLD.darkened(0.35), false, 1))
+	root.add_child(top_panel)
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 12)
+	top_panel.add_child(top_row)
+	_banner_label = Label.new()
+	_banner_label.name = "BattleBanner"
+	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiTheme.style_label(_banner_label, 16, UiTheme.GOLD)
+	top_row.add_child(_banner_label)
+	_status_label = Label.new()
+	_status_label.name = "ActorStatus"
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_status_label.clip_text = true
+	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiTheme.style_label(_status_label, 12, UiTheme.MUTED)
+	top_row.add_child(_status_label)
+
 	_at_bar = ATBar.new()
 	root.add_child(_at_bar)
 	_at_label = _at_bar.summary_label
-	_preview_label = UiBuilder.add_label(root, "", 12, UiTheme.GOLD)
+
+	_preview_label = Label.new()
+	_preview_label.name = "PreviewHint"
+	_preview_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview_label.custom_minimum_size = Vector2(0, 18)
+	_preview_label.clip_text = true
+	_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiTheme.style_label(_preview_label, 12, UiTheme.GOLD)
+	root.add_child(_preview_label)
 
 	var unit_view: PackedScene = load("res://scenes/battle/UnitView.tscn")
 	for y in range(board.height):
 		var row := HBoxContainer.new()
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 4)
+		row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 5)
 		root.add_child(row)
 		for x in range(board.width):
 			var cell := Vector2i(x, y)
@@ -495,6 +408,7 @@ func _build_ui() -> void:
 			# Explicit Y order: lower grid rows draw above upper rows.
 			view.z_index = y
 			view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			view.pressed.connect(Callable(self, "_on_cell_pressed").bind(cell))
 			view.cell_hovered.connect(Callable(self, "_on_cell_hover"))
 			view.cell_unhovered.connect(Callable(self, "_on_cell_unhover"))
@@ -502,43 +416,53 @@ func _build_ui() -> void:
 			_cell_views[cell] = view
 
 	var command_panel := PanelContainer.new()
-	command_panel.add_theme_stylebox_override("panel", UiTheme.panel_box(false, UiTheme.BORDER))
+	command_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.BATTLE_EDGE, true, 1))
 	var command_box := VBoxContainer.new()
 	command_box.add_theme_constant_override("separation", 4)
 	command_panel.add_child(command_box)
 	root.add_child(command_panel)
 
 	_skill_box = HBoxContainer.new()
-	_skill_box.add_theme_constant_override("separation", 4)
+	_skill_box.add_theme_constant_override("separation", 5)
 	command_box.add_child(_skill_box)
 	_sync_skills_for_actor()
 	_init_skill_buttons()
 
 	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
-	_guard_button = UiBuilder.add_button(actions, "防御蓄力 (+20 CP，推进 AT)", Callable(self, "_on_guard"), "ally")
-	_scraft_button = UiBuilder.add_button(actions, "S 技", Callable(self, "_on_scraft_selected"), "craft")
+	actions.add_theme_constant_override("separation", 5)
+	_guard_button = _add_battle_button(actions, "防御蓄力 (+20 CP，推进 AT)", Callable(self, "_on_guard"), "ally")
+	_scraft_button = _add_battle_button(actions, "S 技", Callable(self, "_on_scraft_selected"), "craft")
 	_bind_skill_hover_target(_scraft_button, SLOT_SCRAFT)
-	UiBuilder.add_button(actions, "暂离现场", Callable(self, "_on_suspend_battle"), "normal")
-	UiBuilder.add_button(actions, "撤退", Callable(self, "_on_retreat"), "danger")
+	_add_battle_button(actions, "暂离现场", Callable(self, "_on_suspend_battle"), "normal")
+	_add_battle_button(actions, "撤退", Callable(self, "_on_retreat"), "danger")
 	command_box.add_child(actions)
 
-	# O-01: bottom dashboard fills the previously empty lower area of the battle screen.
+	# O-01: bottom dashboard fills the lower area of the battle screen.
 	var lower := HBoxContainer.new()
 	lower.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lower.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lower.add_theme_constant_override("separation", 8)
 	root.add_child(lower)
 
-	var roster_section := UiTheme.make_section(lower, "小队态势 / 敌方情报", UiTheme.CYAN)
+	var roster_section := UiTheme.make_battle_section(lower, "小队态势 / 敌方情报", UiTheme.CYAN)
 	_roster_box = VBoxContainer.new()
 	_roster_box.add_theme_constant_override("separation", 2)
 	_roster_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	roster_section.add_child(_roster_box)
 
-	var log_section := UiTheme.make_section(lower, "战斗记录 / 战术提示", UiTheme.GOLD)
-	_log_label = UiBuilder.add_label(log_section, "", 13)
+	var log_col := VBoxContainer.new()
+	log_col.add_theme_constant_override("separation", 4)
+	log_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lower.add_child(log_col)
+	_log_toggle = _add_battle_button(log_col, "▸ 战斗记录", Callable(self, "_on_toggle_log"), "normal")
+	_log_toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	UiTheme.style_battle_button(_log_toggle, "normal", 12)
+	_log_label = UiBuilder.add_label(log_col, "", 12)
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_log_label.clip_text = true
+	_log_label.visible = false
 
 	_fx_layer = get_node_or_null("FxLayer") as Control
 	if _fx_layer == null:
@@ -549,6 +473,19 @@ func _build_ui() -> void:
 	_fx = _fx_layer as BattleFXLayer
 	_fx.setup(self)
 	_refresh_ui()
+
+
+func _add_battle_button(parent: Control, text: String, callback: Callable, kind: String = "normal") -> Button:
+	var button := UiBuilder.add_button(parent, text, callback, kind)
+	UiTheme.style_battle_button(button, kind, 13)
+	return button
+
+
+func _on_toggle_log() -> void:
+	if _log_label == null or _log_toggle == null:
+		return
+	_log_label.visible = not _log_label.visible
+	_log_toggle.text = "▾ 战斗记录" if _log_label.visible else "▸ 战斗记录"
 
 
 func refresh() -> void:
@@ -576,9 +513,9 @@ func _refresh_ui() -> void:
 	var weak_note := ""
 	if int(actor.get("tide_weak_rounds", 0)) > 0:
 		weak_note = " · 示弱认错(%d)" % int(actor.get("tide_weak_rounds", 0))
-	_status_label.text = "7×3 战斗网格 · 当前行动：%s%s（HP %d / CP %d / 压力 %d%s） · 补给 %d · 光照 %s（暴击 %+d%% / 敌方压力 ×%.2f）" % [
-		role_prefix, actor_name, int(actor.get("hp", 0)), int(actor.get("cp", 0)), int(actor.get("stress", 0)), weak_note,
-		_party_supplies(), light_tier, crit_pct, enemy_stress_mult
+	_status_label.text = "当前行动：%s%s（HP %d/%d · CP %d · 压力 %d%s）· 补给 %d · 光照 %s（暴击 %+d%% / 敌压 ×%.2f）" % [
+		role_prefix, actor_name, int(actor.get("hp", 0)), int(actor.get("max_hp", 1)), int(actor.get("cp", 0)),
+		int(actor.get("stress", 0)), weak_note, _party_supplies(), light_tier, crit_pct, enemy_stress_mult
 	]
 
 	_refresh_at_bar()
@@ -612,11 +549,13 @@ func _refresh_ui() -> void:
 	_apply_target_preview()
 	_refresh_dashboard()
 
+	var player_turn := bool(actor.get("is_player", false)) and not finished
+	var actor_cp := int(actor.get("cp", 0))
 	if _attack_button != null:
 		_attack_button.text = ("▶ " if selected_skill_index == SLOT_BASIC else "") + "普通攻击 (0 CP / +15 CP)"
-		_attack_button.disabled = finished or not bool(actor.get("is_player", false))
+		_attack_button.disabled = not player_turn
 	if _guard_button != null:
-		_guard_button.disabled = finished or not bool(actor.get("is_player", false))
+		_guard_button.disabled = not player_turn
 	if _scraft_button != null:
 		if s_craft.is_empty():
 			_scraft_button.text = "S 技：—"
@@ -627,21 +566,30 @@ func _refresh_ui() -> void:
 			var sc_supply := int(s_craft.get("supplies_cost", 0))
 			var sc_supply_note := (" / 粮%d" % sc_supply) if sc_supply > 0 else ""
 			var sc_prep := TideResonanceSystem.prepare_skill(s_craft, _party_supplies())
-			_scraft_button.text = "%sS 技：%s (%d CP 插队%s)" % [
-				sc_prefix, str(s_craft.get("name", s_craft.get("id", ""))), sc_cost, sc_supply_note
+			var sc_disabled := not player_turn or actor_cp < sc_cost or not bool(sc_prep.get("allowed", true))
+			var sc_lock := ""
+			if player_turn and actor_cp < sc_cost:
+				sc_lock = "（CP 不足 %d/%d）" % [actor_cp, sc_cost]
+			elif player_turn and not bool(sc_prep.get("allowed", true)):
+				sc_lock = "（补给不足 %d/%d）" % [_party_supplies(), sc_supply]
+			_scraft_button.text = "%sS 技：%s (%d CP 插队%s)%s" % [
+				sc_prefix, str(s_craft.get("name", s_craft.get("id", ""))), sc_cost, sc_supply_note, sc_lock
 			]
-			_scraft_button.disabled = finished or not bool(actor.get("is_player", false)) or int(actor.get("cp", 0)) < sc_cost or not bool(sc_prep.get("allowed", true))
+			_scraft_button.tooltip_text = ("无法施放：" + sc_lock) if sc_lock != "" else ""
+			_scraft_button.disabled = sc_disabled
 	for i in range(_skill_buttons.size()):
 		var btn: Button = _skill_buttons[i]
 		if i >= skills.size():
 			btn.text = "—"
 			btn.disabled = true
+			btn.tooltip_text = ""
 			continue
 		var spec: Dictionary = skills[i]
 		var prep := TideResonanceSystem.prepare_skill(spec, _party_supplies())
 		var eff_spec: Dictionary = prep.get("spec", spec)
 		var cost := int(eff_spec.get("cp_cost", 0))
-		var affordable := int(actor.get("cp", 0)) >= cost
+		var affordable := actor_cp >= cost
+		var allowed := bool(prep.get("allowed", true))
 		var prefix := "▶ " if selected_skill_index == i else ""
 		var supply_note := ""
 		var supply_cost_raw := int(spec.get("supplies_cost", 0))
@@ -650,12 +598,23 @@ func _refresh_ui() -> void:
 				supply_note = " / 粮%d→应急降格" % supply_cost_raw
 			else:
 				supply_note = " / 粮%d" % supply_cost_raw
-		btn.text = "%s%s (CP %d / %s%s)" % [
-			prefix, str(spec.get("name", spec.get("id", ""))), cost, str(spec.get("shape", "")), supply_note
+		# V4-12: label the grey-out reason right on the skill chip (missing CP / supplies).
+		var lock_note := ""
+		if player_turn:
+			if not affordable:
+				lock_note = "（CP 不足 %d/%d）" % [actor_cp, cost]
+			elif not allowed:
+				lock_note = "（补给不足 %d/%d）" % [_party_supplies(), supply_cost_raw]
+		btn.text = "%s%s (CP %d / %s%s)%s" % [
+			prefix, str(spec.get("name", spec.get("id", ""))), cost, str(spec.get("shape", "")), supply_note, lock_note
 		]
-		btn.disabled = finished or not bool(actor.get("is_player", false)) or not affordable or not bool(prep.get("allowed", true))
+		btn.tooltip_text = ("无法施放：" + lock_note) if lock_note != "" else ""
+		btn.disabled = not player_turn or not affordable or not allowed
 
-	_log_label.text = "选择行动后点击目标格；悬停技能可预览 AT 与范围影响。\n" + _log_text
+	if _log_label != null:
+		# V4-12: collapsed log shows only the latest few entries (kept compact).
+		var log_lines := _log_text.split("\n")
+		_log_label.text = "选择行动后点击目标格；悬停技能可预览范围/推拉与 AT。\n" + "\n".join(log_lines.slice(0, 6))
 
 
 ## O-01: compact HP/CP/stress dashboard filling the battle screen's lower area.
@@ -702,10 +661,14 @@ func _refresh_dashboard() -> void:
 		var u: Dictionary = unit_states[uid]
 		var hp := int(u.get("hp", 0))
 		var max_hp := maxi(1, int(u.get("max_hp", 1)))
-		row["name"].text = "%s%s" % [str(u.get("name", uid)), " ▶" if uid == active_actor else ""]
+		var is_active := uid == active_actor
+		var base_color := UiTheme.CYAN if bool(u.get("is_player", false)) else UiTheme.RED
+		row["name"].text = "%s%s" % [str(u.get("name", uid)), " ▶" if is_active else ""]
+		row["name"].add_theme_color_override("font_color", UiTheme.GOLD if is_active else base_color)
 		row["stat"].text = "HP %d/%d · CP %d · 压 %d" % [
 			hp, max_hp, int(u.get("cp", 0)), int(u.get("stress", 0))
 		]
+		row["stat"].add_theme_color_override("font_color", UiTheme.TEXT if is_active else UiTheme.MUTED)
 		var bar: ProgressBar = row["bar"]
 		bar.value = clampf(float(hp) / float(max_hp), 0.0, 1.0) * 100.0
 		var fill := UiTheme.GREEN if bool(u.get("is_player", false)) else UiTheme.RED
@@ -716,22 +679,25 @@ func _refresh_dashboard() -> void:
 
 func _create_roster_row(uid: StringName) -> Dictionary:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 5)
+	row.add_theme_constant_override("separation", 6)
 	var is_player := bool(unit_states.get(uid, {}).get("is_player", false))
-	var name_label := UiBuilder.add_label(row, str(unit_states.get(uid, {}).get("name", uid)), 12,
+	var name_label := UiBuilder.add_label(row, str(unit_states.get(uid, {}).get("name", uid)), 11,
 		UiTheme.CYAN if is_player else UiTheme.RED)
-	name_label.custom_minimum_size = Vector2(110, 0)
+	name_label.custom_minimum_size = Vector2(108, 0)
 	name_label.size_flags_horizontal = Control.SIZE_FILL
+	name_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var bar := ProgressBar.new()
 	bar.min_value = 0.0
 	bar.max_value = 100.0
-	bar.custom_minimum_size = Vector2(70, 8)
+	bar.custom_minimum_size = Vector2(120, 8)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(bar)
 	var stat_label := UiBuilder.add_label(row, "", 11, UiTheme.MUTED)
-	stat_label.custom_minimum_size = Vector2(160, 0)
+	stat_label.custom_minimum_size = Vector2(190, 0)
 	stat_label.size_flags_horizontal = Control.SIZE_FILL
+	stat_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_roster_box.add_child(row)
 	return {"name": name_label, "bar": bar, "stat": stat_label}
 
@@ -812,8 +778,8 @@ func _at_safe_bottom_local() -> float:
 	return _fx.at_safe_bottom_local()
 
 
-func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int) -> void:
-	_fx.spawn_float_text(cell, text, color, font_size)
+func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int, kind: StringName = &"damage") -> void:
+	_fx.spawn_float_text(cell, text, color, font_size, kind)
 
 
 func _spawn_banner(text: String) -> void:
@@ -1104,7 +1070,7 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 				var bond_lv := TideResonanceSystem.bond_level(GameState.get_cycle_state())
 				var ap := TideResonanceSystem.apply_apology(unit_states[attacker_id], &"overdraft" if supply_overdraft else &"low_supplies", bond_lv, _rng)
 				_append_log("%s 进入示弱认错态（%d 回合）：%s" % [acted_name, weak_rounds, str(ap["line"])])
-				_spawn_float_text(board.get_unit_cell(attacker_id), TideResonanceSystem.APOLOGY_LABEL, Color(0.55, 0.85, 1.0), 15)
+				_spawn_float_text(board.get_unit_cell(attacker_id), TideResonanceSystem.APOLOGY_LABEL, BattleFXLayer.FLOAT_KINDS[&"supply"]["color"], 15, &"supply")
 
 	var ally_relief := int(skill_spec.get("ally_stress_relief", 0))
 	if ally_relief > 0:
@@ -1115,7 +1081,7 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 				ally["stress"] = maxi(0, before_stress - ally_relief)
 				var relieved := before_stress - int(ally["stress"])
 				if relieved > 0:
-					_spawn_float_text(board.get_unit_cell(uid), "稳压 -%d" % relieved, Color(0.55, 0.9, 1.0), 14)
+					_spawn_float_text(board.get_unit_cell(uid), "稳压 -%d" % relieved, BattleFXLayer.FLOAT_KINDS[&"supply"]["color"], 14, &"supply")
 		_append_log("%s 共鸣稳压：全队压力 -%d。" % [acted_name, ally_relief])
 
 	_clear_target_preview()
@@ -1185,7 +1151,7 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 					_append_log("%s 读条被断触发认错，返还 %d CP（现 %d）。" % [
 						str(tide_unit.get("name", interrupted_uid)), refund, int(tide_unit.get("cp", 0))
 					])
-				_spawn_float_text(board.get_unit_cell(interrupted_uid), TideResonanceSystem.APOLOGY_LABEL, Color(0.55, 0.85, 1.0), 15)
+				_spawn_float_text(board.get_unit_cell(interrupted_uid), TideResonanceSystem.APOLOGY_LABEL, BattleFXLayer.FLOAT_KINDS[&"supply"]["color"], 15, &"supply")
 		elif ev["type"] == &"stress_break":
 			_append_log("%s 压力检定：%s" % [
 				str(unit_states.get(ev["unit_id"], {}).get("name", ev["unit_id"])),

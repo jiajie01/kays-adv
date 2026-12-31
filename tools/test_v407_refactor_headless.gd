@@ -36,7 +36,9 @@ func _assert_false(cond: bool, label: String) -> void:
 
 func _run_tests() -> void:
 	_test_module_boundaries()
+	_test_v412_sources()
 	await _test_live_contract()
+	await _test_v412_ui_ux_live()
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for msg in _failures:
 		print("  FAIL: %s" % msg)
@@ -81,6 +83,298 @@ func _find_child_label(parent: Node, text: String) -> Label:
 		if child is Label and child.text == text:
 			return child as Label
 	return null
+
+
+## V4-12: battle interaction refactor — layout / unified battle theme / richer hover preview / typed float text.
+func _test_v412_sources() -> void:
+	var theme_src := _read_text("res://scripts/ui/UiTheme.gd")
+	var bar_src := _read_text("res://scripts/ui/ATBar.gd")
+	var scene_src := _read_text("res://scripts/ui/BattleScene.gd")
+	var preview_src := _read_text("res://scripts/ui/BattlePreviewController.gd")
+	var fx_src := _read_text("res://scripts/ui/BattleFXLayer.gd")
+	for key in ["BATTLE_PANEL", "BATTLE_PANEL_ALT", "BATTLE_PANEL_DEEP", "BATTLE_EDGE",
+			"battle_box(", "battle_panel_box(", "battle_slot_box(", "style_battle_button(", "make_battle_section("]:
+		_assert_true(theme_src.contains(key), "V4-12 UiTheme exposes %s" % key)
+	_assert_true(bar_src.contains("extends PanelContainer"), "V4-12 ATBar is a thin PanelContainer timeline")
+	_assert_true(bar_src.contains("UiTheme.battle_panel_box("), "V4-12 ATBar uses shared battle panel StyleBoxFlat")
+	_assert_true(bar_src.contains("UiTheme.battle_slot_box("), "V4-12 ATBar slot chips use shared battle slot StyleBoxFlat")
+	_assert_true(scene_src.contains("UiTheme.style_battle_button("), "V4-12 BattleScene styles its controls with the battle theme")
+	_assert_false(scene_src.contains("UiTheme.panel_box("), "V4-12 BattleScene no longer uses default panel_box")
+	_assert_true(scene_src.contains("_on_toggle_log"), "V4-12 BattleScene collapses the battle log behind a toggle")
+	_assert_true(scene_src.contains("lock_note"), "V4-12 BattleScene labels greyed-out reasons (CP / supplies)")
+	_assert_true(preview_src.contains("preview_range_cells") and preview_src.contains("_apply_skill_range_preview"),
+		"V4-12 preview module owns skill-range highlight")
+	_assert_true(preview_src.contains("skill_hover_hint("), "V4-12 preview module explains hovered skill state")
+	for kind in ["&\"damage\"", "&\"crit\"", "&\"back\"", "&\"wall\"", "&\"interrupt\"", "&\"supply\""]:
+		_assert_true(fx_src.contains(kind), "V4-12 FX float palette defines %s kind" % kind)
+	_assert_true(fx_src.contains("FLOAT_STAGGER"), "V4-12 FX float texts stagger per cell lane")
+	_assert_true(fx_src.contains("_wall_pending"), "V4-12 FX tracks wall impacts from displaced events")
+
+
+func _test_v412_ui_ux_live() -> void:
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	main.call("show_screen", &"battle")
+	await process_frame
+	await process_frame
+	var battle: Control = (main.get("screens") as Dictionary)[&"battle"]
+	var session: GameSession = main.get("session")
+	var views: Dictionary = battle.get("_cell_views")
+	var board: GridBoard = battle.get("board")
+	var states: Dictionary = battle.get("unit_states")
+	var at_bar: ATBar = battle.get("_at_bar")
+
+	# ---- 1. layout: slim top HUD + thin AT timeline + enlarged grid + compact bottom ----
+	var grid_top := INF
+	var grid_bottom := 0.0
+	var min_cell_height := INF
+	for c in views:
+		var r: Rect2 = (views[c] as Control).get_global_rect()
+		grid_top = minf(grid_top, r.position.y)
+		grid_bottom = maxf(grid_bottom, r.end.y)
+		min_cell_height = minf(min_cell_height, r.size.y)
+	var banner_l := battle.get("_banner_label") as Label
+	var status_l := battle.get("_status_label") as Label
+	_assert_true(at_bar.get_global_rect().end.y <= grid_top, "V4-12 AT timeline sits above the grid")
+	_assert_true(at_bar.get_global_rect().size.y <= 36.0, "V4-12 AT timeline is thin (<= 36px tall)")
+	_assert_true(min_cell_height >= 96.0, "V4-12 centre grid tiles are enlarged (>= 96px tall)")
+	_assert_true(grid_bottom - grid_top >= 300.0, "V4-12 centre grid dominates the screen height")
+	_assert_true(absf(status_l.get_global_rect().position.y - banner_l.get_global_rect().position.y) <= 6.0
+		and status_l.get_global_rect().position.x > banner_l.get_global_rect().end.x - 1.0,
+		"V4-12 banner + current-actor status share one slim top strip")
+	_assert_true(status_l.text.contains("当前行动："), "V4-12 status strip highlights the current actor")
+	var roster_box: VBoxContainer = battle.get("_roster_box")
+	_assert_eq(roster_box.get_child_count(), 5, "V4-12 compact roster still lists 5 combatants")
+	var roster_bottom := 0.0
+	for row in roster_box.get_children():
+		roster_bottom = maxf(roster_bottom, (row as Control).get_global_rect().end.y)
+	_assert_true(roster_bottom > grid_bottom, "V4-12 roster sits below the enlarged grid")
+	_assert_true(roster_bottom <= 708.5 and roster_bottom >= 520.0, "V4-12 bottom roster stays in the lower band")
+	var log_label: Label = battle.get("_log_label")
+	var log_toggle: Button = battle.get("_log_toggle")
+	_assert_true(log_label != null and not log_label.visible, "V4-12 battle log starts collapsed")
+	_assert_true(log_toggle != null and log_toggle.visible, "V4-12 battle log toggle is visible")
+	if log_toggle != null and log_label != null:
+		log_toggle.pressed.emit()
+		_assert_true(log_label.visible, "V4-12 log toggle expands the battle log")
+		log_toggle.pressed.emit()
+		_assert_false(log_label.visible, "V4-12 log toggle collapses the battle log again")
+
+	# ---- 2. unified battle StyleBoxFlat across every battle control ----
+	var skill_buttons: Array = battle.get("_skill_buttons")
+	var all_btns: Array = [battle.get("_attack_button"), battle.get("_guard_button"), battle.get("_scraft_button"), log_toggle]
+	for b in skill_buttons:
+		all_btns.append(b)
+	var themed_btns := 0
+	for btn in all_btns:
+		var bb: Button = btn as Button
+		if bb == null:
+			continue
+		var themed := true
+		for st in ["normal", "hover", "pressed", "disabled", "focus"]:
+			if not (bb.get_theme_stylebox(st) is StyleBoxFlat):
+				themed = false
+		var norm := bb.get_theme_stylebox("normal") as StyleBoxFlat
+		if themed and norm != null and norm.border_width_left == 1 and norm.bg_color.a < 1.0:
+			themed_btns += 1
+		else:
+			_failures.append("V4-12 battle button '%s' not using translucent hairline battle style" % bb.text)
+	_assert_eq(themed_btns, all_btns.size(), "V4-12 every battle button uses the unified translucent hairline StyleBoxFlat")
+	var at_panel := at_bar.get_theme_stylebox("panel") as StyleBoxFlat
+	_assert_true(at_panel != null and at_panel.bg_color == UiTheme.BATTLE_PANEL and at_panel.bg_color.a < 1.0
+		and at_panel.border_width_left == 1, "V4-12 AT timeline uses UiTheme translucent battle panel box")
+	var slot_panels: Array = at_bar.get("_slot_panels")
+	_assert_true(not slot_panels.is_empty(), "V4-12 AT timeline renders slot chips")
+	if not slot_panels.is_empty():
+		var slot_sb: StyleBoxFlat = (slot_panels[0] as PanelContainer).get_theme_stylebox("panel") as StyleBoxFlat
+		_assert_true(slot_sb != null and (slot_sb.bg_color == UiTheme.BATTLE_PANEL_DEEP or slot_sb.bg_color == UiTheme.BATTLE_PANEL_ALT)
+			and slot_sb.border_width_left <= 2, "V4-12 AT slot chips use shared battle slot style")
+
+	# ---- 3. active actor emphasis (tile + AT slot + roster row) ----
+	var active_uid: StringName = battle.get("active_actor")
+	var active_cell: Vector2i = board.get_unit_cell(active_uid)
+	var active_sb := (views[active_cell] as Button).get_theme_stylebox("normal") as StyleBoxFlat
+	_assert_true(active_sb != null and active_sb.border_color == UiTheme.GOLD and active_sb.border_width_left == 3,
+		"V4-12 active actor tile has thick gold border")
+	var roster_rows: Dictionary = battle.get("_roster_rows")
+	var active_row: Dictionary = roster_rows.get(active_uid, {})
+	_assert_true(not active_row.is_empty() and str((active_row["name"] as Label).text).contains("▶"),
+		"V4-12 active roster row is marked with ▶")
+	if not active_row.is_empty():
+		_assert_eq((active_row["name"] as Label).get_theme_color("font_color"), UiTheme.GOLD, "V4-12 active roster row name is gold")
+		_assert_eq((active_row["stat"] as Label).get_theme_color("font_color"), UiTheme.TEXT, "V4-12 active roster row stats brighten")
+	var other_uid: StringName = &"enemy_1" if active_uid != &"enemy_1" else &"enemy_2"
+	if roster_rows.has(other_uid):
+		_assert_true((roster_rows[other_uid]["name"] as Label).get_theme_color("font_color") != UiTheme.GOLD,
+			"V4-12 inactive roster rows are not gold")
+	var active_slot_gold := false
+	for sp in slot_panels:
+		var pc: PanelContainer = sp as PanelContainer
+		var ssb := pc.get_theme_stylebox("panel") as StyleBoxFlat
+		if bool(pc.get_meta("active", false)) and ssb != null and ssb.border_color == UiTheme.GOLD:
+			active_slot_gold = true
+	_assert_true(active_slot_gold, "V4-12 AT timeline marks the active actor slot in gold")
+
+	# ---- 4. richer skill hover preview: range highlight + push arrows + AT slots ----
+	battle.call("reset_battle")
+	await process_frame
+	states = battle.get("unit_states")
+	views = battle.get("_cell_views")
+	var catalog: Dictionary = battle.get("_skill_catalog")
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
+	var v412_skills: Array[Dictionary] = [catalog[&"kai_archer_tether_shot"] as Dictionary, catalog[&"breaker_shield_bash"] as Dictionary, catalog[&"dawn_judgment_scraft"] as Dictionary]
+	battle.set("skills", v412_skills)
+	states[&"hero_1"]["cp"] = 100
+	battle.call("_refresh_ui")
+	await process_frame
+	battle.call("_on_skill_hover", 1)
+	await process_frame
+	var range_cells: Array = battle.get("_preview_range_cells")
+	_assert_true(range_cells.size() >= 10, "V4-12 skill hover highlights the reachable grid range")
+	var ranged_views := 0
+	var arrow_views := 0
+	for c in range_cells:
+		var rv: Button = views.get(c)
+		if rv != null and (bool(rv.get("_preview_range_hi")) or bool(rv.get("_preview_is_destination"))):
+			ranged_views += 1
+		if rv != null and str(rv.get("_preview_arrow_glyph")) != "":
+			arrow_views += 1
+	_assert_eq(ranged_views, range_cells.size(), "V4-12 every range cell renders the range or destination highlight")
+	_assert_true(arrow_views > 0, "V4-12 push skill hover draws displacement arrows on affected targets")
+	var skill_hint := str((battle.get("_preview_label") as Label).text)
+	_assert_true(skill_hint.contains("技能预览") and skill_hint.contains("推"), "V4-12 skill hover hint explains the push preview")
+	_assert_true(not at_bar.get_highlighted_slots().is_empty(), "V4-12 skill hover marks affected AT slots")
+	battle.call("_on_cell_hover", Vector2i(5, 1))
+	await process_frame
+	_assert_true(str((views[Vector2i(5, 1)] as Button).text).begins_with("◎"), "V4-12 cell hover marks exact AoE ring")
+	_assert_true((battle.get("_preview_aoe_cells") as Array).size() > 0, "V4-12 cell hover keeps exact AoE cells")
+	_assert_true((battle.get("_preview_range_cells") as Array).is_empty(), "V4-12 cell hover swaps range highlight for the exact AoE")
+	_assert_true(str(battle.get("_preview_arrow")) != "", "V4-12 cell hover still shows the push/pull arrow")
+	var cell_hint := str((battle.get("_preview_label") as Label).text)
+	_assert_true(cell_hint.contains("范围预览") and cell_hint.contains("推") and cell_hint.contains("AoE"),
+		"V4-12 cell hover hint keeps range + push details")
+	battle.call("_on_skill_unhover")
+	battle.call("_on_cell_unhover", Vector2i(5, 1))
+	await process_frame
+	var leftover_ranges := 0
+	for c in views:
+		if bool((views[c] as Button).get("_preview_range_hi")):
+			leftover_ranges += 1
+	_assert_eq(leftover_ranges, 0, "V4-12 unhover clears every range highlight")
+	_assert_true((battle.get("_preview_range_cells") as Array).is_empty(), "V4-12 unhover clears preview_range_cells")
+	_assert_eq(str((battle.get("_preview_label") as Label).text), "", "V4-12 unhover clears the preview hint")
+
+	# ---- 5. grey-out reasons on skill chips (missing CP / supplies) ----
+	battle.call("reset_battle")
+	await process_frame
+	states = battle.get("unit_states")
+	battle.set("active_actor", &"hero_2")
+	battle.call("_sync_skills_for_actor")
+	states[&"hero_2"]["cp"] = 0
+	battle.call("_refresh_ui")
+	skill_buttons = battle.get("_skill_buttons")
+	var cp_locked := false
+	var cp_sample := ""
+	for b in skill_buttons:
+		var bb: Button = b as Button
+		if bb.disabled and bb.text.contains("（CP 不足 0/"):
+			cp_locked = true
+			if bb.text.contains("溯流牵引"):
+				cp_sample = bb.text
+	_assert_true(cp_locked, "V4-12 CP-shortfall skill chip greys out with explicit CP reason")
+	_assert_true(cp_sample.contains("溯流牵引") and cp_sample.contains("（CP 不足 0/20）"),
+		"V4-12 greyed skill chip keeps its name and appends CP reason")
+	states[&"hero_2"]["cp"] = 100
+	session.set_supplies(0)
+	battle.call("_refresh_ui")
+	var supply_locked := ""
+	for b in skill_buttons:
+		var bb2: Button = b as Button
+		if bb2.disabled and bb2.text.contains("（补给不足 0/"):
+			supply_locked = bb2.text
+	_assert_true(supply_locked.contains("渊沫滞留") and supply_locked.contains("（补给不足 0/1）"),
+		"V4-12 supply-gated skill chip greys out with explicit supply reason")
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
+	states[&"hero_1"]["cp"] = 40
+	battle.call("_refresh_ui")
+	var sc_btn: Button = battle.get("_scraft_button")
+	_assert_true(sc_btn.disabled and sc_btn.text.contains("（CP 不足 40/100）"),
+		"V4-12 S-Craft chip shows its CP shortfall reason")
+
+	# ---- 6. typed floating text: colour + offset per kind, lane stagger ----
+	battle.call("reset_battle")
+	await process_frame
+	var bus := root.get_node_or_null("EventBus")
+	var fx_layer: Control = battle.get("_fx_layer")
+	var fx: BattleFXLayer = battle.get("_fx")
+	for child in fx_layer.get_children():
+		fx_layer.remove_child(child)
+		child.queue_free()
+	var kinds := BattleFXLayer.FLOAT_KINDS
+	var palette := {}
+	for k in [&"damage", &"wall", &"interrupt", &"supply"]:
+		_assert_true(kinds.has(k), "V4-12 float kind %s defined" % str(k))
+		if kinds.has(k):
+			palette[kinds[k]["color"]] = true
+	_assert_eq(palette.size(), 4, "V4-12 damage / wall / interrupt / supply floats use distinct colours")
+	var cell_probe := Vector2i(5, 0)
+	bus.combat_event.emit({"type": &"damage", "unit_id": &"enemy_1", "amount": 7, "hp": 10, "fx_cell": cell_probe})
+	bus.combat_event.emit({"type": &"displaced", "target_id": &"enemy_1", "report": {"hit_wall": true, "collided_with": &""}})
+	bus.combat_event.emit({"type": &"damage", "unit_id": &"enemy_1", "amount": 4, "hp": 6, "fx_cell": cell_probe})
+	bus.combat_event.emit({"type": &"cast_interrupted", "unit_id": &"enemy_1", "fx_cell": cell_probe})
+	await process_frame
+	var by_kind := {}
+	for child in fx_layer.get_children():
+		if child is Label and child.has_meta("float_kind"):
+			by_kind[StringName(str(child.get_meta("float_kind")))] = child
+	_assert_true(by_kind.has(&"damage"), "V4-12 damage float tagged as damage kind")
+	_assert_true(by_kind.has(&"wall"), "V4-12 collision damage float tagged as wall kind")
+	_assert_true(by_kind.has(&"interrupt"), "V4-12 INTERRUPT! float tagged as interrupt kind")
+	var dmg_label := by_kind.get(&"damage", null) as Label
+	var wall_label := by_kind.get(&"wall", null) as Label
+	var int_label := by_kind.get(&"interrupt", null) as Label
+	_assert_true(dmg_label != null and dmg_label.text == "-7", "V4-12 plain damage float keeps -N text")
+	_assert_true(wall_label != null and wall_label.text.begins_with("撞墙 -4"), "V4-12 wall collision float reads 撞墙 -N")
+	_assert_true(int_label != null and int_label.text == "INTERRUPT!", "V4-12 interrupt float text unchanged")
+	if dmg_label != null and wall_label != null:
+		_assert_eq(dmg_label.get_theme_color("font_color"), kinds[&"damage"]["color"], "V4-12 damage float uses damage colour")
+		_assert_eq(wall_label.get_theme_color("font_color"), kinds[&"wall"]["color"], "V4-12 wall float uses wall colour")
+		_assert_true(wall_label.position != dmg_label.position, "V4-12 wall float offset differs from damage float")
+	if int_label != null:
+		_assert_eq(int_label.get_theme_color("font_color"), kinds[&"interrupt"]["color"], "V4-12 INTERRUPT! float uses interrupt colour")
+	battle.call("_spawn_float_text", cell_probe, "认错…", kinds[&"supply"]["color"], 14, &"supply")
+	await process_frame
+	var supply_label: Label = null
+	for child in fx_layer.get_children():
+		if child is Label and child.text == "认错…":
+			supply_label = child as Label
+	_assert_true(supply_label != null and StringName(str(supply_label.get_meta("float_kind"))) == &"supply",
+		"V4-12 supply status float tagged as supply kind")
+	if supply_label != null:
+		_assert_eq(supply_label.get_theme_color("font_color"), kinds[&"supply"]["color"], "V4-12 supply float uses supply colour")
+		if dmg_label != null:
+			_assert_true(supply_label.position != dmg_label.position, "V4-12 supply float does not overlap damage float on the same cell")
+	_assert_true(int((fx.float_kind_counts as Dictionary).get(&"wall", 0)) >= 1
+		and int((fx.float_kind_counts as Dictionary).get(&"supply", 0)) >= 1,
+		"V4-12 FX layer counts float kinds")
+	bus.combat_event.emit({"type": &"damage", "unit_id": &"enemy_1", "amount": 3, "hp": 3, "fx_cell": cell_probe})
+	await process_frame
+	var second_dmg: Label = null
+	for child in fx_layer.get_children():
+		if child is Label and child.text == "-3":
+			second_dmg = child as Label
+	_assert_true(second_dmg != null, "V4-12 second damage float spawned on the same cell")
+	if second_dmg != null and dmg_label != null:
+		_assert_true(second_dmg.position != dmg_label.position, "V4-12 repeated same-kind floats stagger per-cell lanes")
+
+	battle.call("reset_battle")
+	await process_frame
+	_assert_eq(fx_layer.get_child_count(), 0, "V4-12 reset_battle still clears all FX children")
+	main.queue_free()
+	await process_frame
 
 
 func _test_live_contract() -> void:

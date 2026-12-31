@@ -17,6 +17,9 @@ var last_hovered_skill_index: int = HOVER_NONE
 var hovered_cell: Vector2i = Vector2i(-1, -1)
 var hover_at_tags: Dictionary = {}
 var preview_aoe_cells: Array[Vector2i] = []
+# V4-12: skill-button hover highlights the whole reachable range on the grid
+# (preview_aoe_cells stays reserved for the exact hovered-cell AoE).
+var preview_range_cells: Array[Vector2i] = []
 var preview_arrow: String = ""
 var preview_wall_damage: int = 0
 var preview_destination: Vector2i = Vector2i(-1, -1)
@@ -93,7 +96,7 @@ func refresh_at_bar() -> void:
 	var names: Dictionary = {}
 	for uid in _unit_states():
 		names[uid] = str(_unit_states()[uid].get("name", uid))
-	bar.setup(order, names, hover_at_tags, int(queue.get("_round_index")))
+	bar.setup(order, names, hover_at_tags, int(queue.get("_round_index")), _active_actor())
 
 
 func current_preview_skill_index() -> int:
@@ -110,7 +113,46 @@ func preview_at_tooltip() -> String:
 	var actor: Dictionary = _unit_states().get(_active_actor(), {})
 	if not spec.is_empty() and int(actor.get("cp", 0)) < int(spec.get("cp_cost", 0)):
 		base += " | CP 不足 (%d/%d)，无 AT 变化预览" % [int(actor.get("cp", 0)), int(spec.get("cp_cost", 0))]
+	if not spec.is_empty() and int(spec.get("supplies_cost", 0)) > 0:
+		var prep := TideResonanceSystem.prepare_skill(spec, _supplies())
+		if not bool(prep.get("allowed", true)):
+			base += " | 补给不足 (%d/%d)，无法施放" % [_supplies(), int(spec.get("supplies_cost", 0))]
 	return base
+
+
+## V4-12: explains why a skill button is greyed out / what the hover preview will show.
+func skill_hover_hint(index: int) -> String:
+	var spec: Dictionary = _spec_for_slot(index)
+	if spec.is_empty():
+		return ""
+	var actor: Dictionary = _unit_states().get(_active_actor(), {})
+	var cp := int(actor.get("cp", 0))
+	var cost := int(spec.get("cp_cost", 0))
+	var push_dist := int(spec.get("push_distance", 0))
+	var move_note := ""
+	if push_dist > 0:
+		move_note = " · 推 %d 格 →" % push_dist
+	elif push_dist < 0:
+		move_note = " · 拉 %d 格 ←" % absi(push_dist)
+	var text := "技能预览：%s（CP %d%s）· 悬停目标格查看精确范围/推拉与 AT 影响" % [
+		str(spec.get("name", "普通攻击")), cost, move_note
+	]
+	var supply_cost := int(spec.get("supplies_cost", 0))
+	if supply_cost > 0:
+		var prep := TideResonanceSystem.prepare_skill(spec, _supplies())
+		if not bool(prep.get("allowed", true)):
+			text += " | 补给不足（需 %d，现 %d），无法施放" % [supply_cost, _supplies()]
+		elif bool(prep.get("downgraded", false)):
+			text += " | 补给不足，应急降格为 CP %d" % int((prep.get("spec", spec) as Dictionary).get("cp_cost", cost))
+		elif bool(prep.get("overdraft", false)):
+			text += " | 补给不足，可透支强开（耗余粮 %d）" % int(prep.get("supplies_cost", supply_cost))
+	if cp < cost:
+		text += " | CP 不足 (%d/%d)，无 AT 变化预览" % [cp, cost]
+	return text
+
+
+func _supplies() -> int:
+	return int(_call(&"_party_supplies"))
 
 
 func compute_hover_at_tags(order: Array[Dictionary]) -> Dictionary:
@@ -251,13 +293,9 @@ func on_skill_hover(index: int) -> void:
 	# yet, explain which skill is driving the AT tags and invite cell hover.
 	var label := _preview_label()
 	if hovered_cell.x < 0 and label != null:
-		var preview_spec := _spec_for_slot(current_preview_skill_index())
-		if not preview_spec.is_empty():
-			label.text = "技能预览：%s（CP %d）· 悬停目标格查看精确范围/推拉与 AT 影响" % [
-				str(preview_spec.get("name", "普通攻击")), int(preview_spec.get("cp_cost", 0))
-			]
-			if int(_unit_states().get(_active_actor(), {}).get("cp", 0)) < int(preview_spec.get("cp_cost", 0)):
-				label.text += " | CP 不足，无 AT 变化预览"
+		var hint := skill_hover_hint(current_preview_skill_index())
+		if hint != "":
+			label.text = hint
 	var bar := _at_bar()
 	if bar != null:
 		bar.tooltip_text = preview_at_tooltip()
@@ -283,12 +321,16 @@ func on_cell_unhover(cell: Vector2i) -> void:
 		hovered_cell = Vector2i(-1, -1)
 	apply_target_preview()
 	refresh_at_bar()
+	var label := _preview_label()
+	if hovered_skill_index >= SLOT_SCRAFT and label != null:
+		label.text = skill_hover_hint(current_preview_skill_index())
 
 
 ## ---------- P1 T-17: target cell preview (read-only GridBoard queries) ----------
 
 func apply_target_preview() -> void:
 	preview_aoe_cells.clear()
+	preview_range_cells.clear()
 	preview_arrow = ""
 	preview_wall_damage = 0
 	preview_destination = Vector2i(-1, -1)
@@ -301,11 +343,10 @@ func apply_target_preview() -> void:
 	var board := _board()
 	var states := _unit_states()
 	var actor_id := _active_actor()
-	if _is_finished() or actor_id == &"" or hovered_cell.x < 0 or board == null or not board.is_in_bounds(hovered_cell):
+	if _is_finished() or actor_id == &"" or board == null:
 		return
 	if not bool(states.get(actor_id, {}).get("is_player", false)):
 		return
-
 	var idx := current_preview_skill_index()
 	var spec: Dictionary = _spec_for_slot(idx)
 	if spec.is_empty():
@@ -313,6 +354,13 @@ func apply_target_preview() -> void:
 	var actor: Dictionary = states[actor_id]
 	var origin := board.get_unit_cell(actor_id)
 	var actor_facing := CombatResolver.get_facing(actor)
+	if hovered_cell.x < 0:
+		# V4-12: hovering a skill button (not just a cell) lights up its reachable range.
+		if hovered_skill_index >= SLOT_SCRAFT:
+			_apply_skill_range_preview(spec, actor, origin)
+		return
+	if not board.is_in_bounds(hovered_cell):
+		return
 	var aoe: Array[Dictionary] = board.get_aoe_cells(
 		origin, hovered_cell, spec.get("shape", &"single"), int(spec.get("radius", 1)), actor_facing
 	)
@@ -332,6 +380,14 @@ func apply_target_preview() -> void:
 	var actor_cp := int(actor.get("cp", 0))
 	if actor_cp < skill_cost:
 		desc += " | CP 不足 (%d/%d)，无 AT 变化预览" % [actor_cp, skill_cost]
+	if int(spec.get("supplies_cost", 0)) > 0:
+		var prep := TideResonanceSystem.prepare_skill(spec, _supplies())
+		if not bool(prep.get("allowed", true)):
+			desc += " | 补给不足（需 %d，现 %d），无法施放" % [int(spec.get("supplies_cost", 0)), _supplies()]
+		elif bool(prep.get("downgraded", false)):
+			desc += " | 应急降格（耗粮 0，CP %d）" % int((prep.get("spec", spec) as Dictionary).get("cp_cost", skill_cost))
+		elif bool(prep.get("overdraft", false)):
+			desc += " | 透支强开（耗余粮 %d）" % int(prep.get("supplies_cost", 0))
 	# O-04: facing-based back attack hint (hostile target only).
 	if target_uid != &"" and states.has(target_uid) and target_uid != actor_id:
 		var target_is_player := bool(states[target_uid].get("is_player", false))
@@ -366,10 +422,68 @@ func apply_target_preview() -> void:
 	label.text = desc
 
 
+## V4-12: pure read-only skill hover preview (no cell hovered yet).
+## Highlights the skill's whole reachable range and, for push/pull skills, shows
+## each affected unit's displacement arrow + destination + wall-impact estimate.
+func _apply_skill_range_preview(spec: Dictionary, actor: Dictionary, origin: Vector2i) -> void:
+	var board := _board()
+	var states := _unit_states()
+	var views := _cell_views()
+	if board == null:
+		return
+	var facing := CombatResolver.get_facing(actor)
+	var shape: StringName = spec.get("shape", &"single")
+	var radius := int(spec.get("radius", 1))
+	var range_set: Dictionary = {}
+	for y in range(board.height):
+		for x in range(board.width):
+			var c := Vector2i(x, y)
+			if board.get_terrain(c) == GridBoard.TerrainType.WALL:
+				continue
+			for entry in board.get_aoe_cells(origin, c, shape, radius, facing):
+				range_set[entry["cell"]] = true
+	for cell in range_set:
+		if cell == origin:
+			continue
+		preview_range_cells.append(cell)
+	if preview_range_cells.is_empty():
+		return
+	for cell in preview_range_cells:
+		var view: Button = views.get(cell)
+		if view != null:
+			view.apply_range_preview(true)
+	var push_dist := int(spec.get("push_distance", 0))
+	if push_dist == 0:
+		return
+	var caster_is_player := bool(actor.get("is_player", false))
+	var mode: StringName = &"push" if push_dist > 0 else &"pull"
+	for cell in preview_range_cells:
+		var uid := board.get_unit_at(cell)
+		if uid == &"" or uid == _active_actor() or not states.has(uid):
+			continue
+		if int(states[uid].get("hp", 0)) <= 0:
+			continue
+		var dir := Vector2i(signi(cell.x - origin.x), signi(cell.y - origin.y))
+		if dir == Vector2i.ZERO:
+			dir = Vector2i.RIGHT if caster_is_player else Vector2i.LEFT
+		var est: Dictionary = preview_displacement(uid, dir, absi(push_dist), mode)
+		var move_dir := dir if mode == &"push" else -dir
+		var wall_dmg := 0
+		if bool(est["hit_wall"]):
+			wall_dmg = int(round(float(actor.get("atk", 10)) * CombatResolver.COLLISION_DAMAGE_RATIO))
+		var target_view: Button = views.get(cell)
+		if target_view != null:
+			target_view.apply_range_preview(true, dir_glyph(move_dir), wall_dmg)
+		var dest_view: Button = views.get(est["final_cell"])
+		if dest_view != null and est["final_cell"] != cell:
+			dest_view.apply_preview(false, "", 0, true)
+
+
 func clear_target_preview() -> void:
 	hovered_cell = Vector2i(-1, -1)
 	last_hovered_skill_index = HOVER_NONE
 	preview_aoe_cells.clear()
+	preview_range_cells.clear()
 	preview_arrow = ""
 	preview_wall_damage = 0
 	preview_destination = Vector2i(-1, -1)

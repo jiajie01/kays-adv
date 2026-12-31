@@ -18,6 +18,13 @@ const GREEN := Color(0.45, 0.88, 0.63)
 const RED := Color(0.94, 0.46, 0.43)
 const PURPLE := Color(0.72, 0.59, 1.0)
 
+# V4-12: battle HUD palette — deep blue-gray translucent plates with hairline strokes.
+const BATTLE_PANEL := Color(0.086, 0.114, 0.176, 0.88)
+const BATTLE_PANEL_ALT := Color(0.112, 0.146, 0.216, 0.90)
+const BATTLE_PANEL_DEEP := Color(0.058, 0.078, 0.122, 0.84)
+const BATTLE_EDGE := Color(0.33, 0.42, 0.57, 0.80)
+const BATTLE_EDGE_SOFT := Color(0.25, 0.32, 0.44, 0.70)
+
 
 static func make_style(
 	bg: Color,
@@ -133,3 +140,78 @@ static func make_hp_bar(parent: Control, ratio: float, is_player: bool) -> Progr
 	style_progress(bar, fill)
 	parent.add_child(bar)
 	return bar
+
+
+## ---------- V4-12: unified battle HUD styling (deep blue-gray translucent + hairline stroke) ----------
+
+static func battle_box(
+	bg: Color = BATTLE_PANEL,
+	edge: Color = BATTLE_EDGE_SOFT,
+	width: int = 1,
+	radius: int = 6,
+	margin: int = 5,
+	margin_h: int = -1
+) -> StyleBoxFlat:
+	var sb := make_style(bg, edge, width, radius, margin)
+	if margin_h >= 0:
+		sb.content_margin_left = margin_h
+		sb.content_margin_right = margin_h
+	return sb
+
+
+static func battle_panel_box(accent: Color = BATTLE_EDGE_SOFT, alt: bool = false, width: int = 1) -> StyleBoxFlat:
+	return battle_box(BATTLE_PANEL_ALT if alt else BATTLE_PANEL, accent, width, 7, 5, 9)
+
+
+static func battle_slot_box(accent: Color, emphasis: bool = false) -> StyleBoxFlat:
+	return battle_box(BATTLE_PANEL_ALT if emphasis else BATTLE_PANEL_DEEP, accent, 2 if emphasis else 1, 5, 2, 7)
+
+
+static func style_battle_button(button: Button, kind: String = "normal", font_size: int = 13) -> void:
+	var base := BATTLE_PANEL_ALT
+	var edge := BATTLE_EDGE
+	var accent := TEXT
+	if kind == "primary":
+		base = Color(0.24, 0.20, 0.12, 0.90)
+		edge = GOLD
+		accent = GOLD
+	elif kind == "danger":
+		base = Color(0.24, 0.13, 0.15, 0.90)
+		edge = RED
+		accent = RED
+	elif kind == "craft":
+		base = Color(0.19, 0.15, 0.30, 0.90)
+		edge = PURPLE
+		accent = PURPLE
+	elif kind == "ally":
+		base = Color(0.11, 0.20, 0.27, 0.90)
+		edge = CYAN
+		accent = CYAN
+	button.add_theme_stylebox_override("normal", battle_box(base, edge, 1, 6, 4, 8))
+	button.add_theme_stylebox_override("hover", battle_box(base.lightened(0.10), edge.lightened(0.2), 1, 6, 4, 8))
+	button.add_theme_stylebox_override("pressed", battle_box(base.darkened(0.12), edge, 1, 6, 4, 8))
+	button.add_theme_stylebox_override("disabled", battle_box(BATTLE_PANEL_DEEP, BATTLE_EDGE_SOFT, 1, 6, 4, 8))
+	button.add_theme_stylebox_override("focus", battle_box(base, accent, 1, 6, 4, 8))
+	button.add_theme_color_override("font_color", accent if kind != "normal" else TEXT)
+	button.add_theme_color_override("font_hover_color", accent.lightened(0.15) if kind != "normal" else GOLD)
+	button.add_theme_color_override("font_pressed_color", GOLD)
+	button.add_theme_color_override("font_focus_color", accent if kind != "normal" else TEXT)
+	button.add_theme_color_override("font_disabled_color", MUTED.darkened(0.25))
+	button.add_theme_font_size_override("font_size", font_size)
+
+
+static func make_battle_section(parent: Control, title: String, accent: Color = CYAN) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", battle_panel_box(accent.darkened(0.55), false, 1))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	panel.add_child(box)
+	var header := Label.new()
+	header.text = "◆ " + title
+	style_label(header, 12, accent)
+	box.add_child(header)
+	parent.add_child(panel)
+	return box
+

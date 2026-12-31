@@ -1,7 +1,8 @@
 class_name ATBar
-extends VBoxContainer
+extends PanelContainer
 
-## Horizontal AT prediction strip with per-slot highlight tags for skill hover previews.
+## V4-12: thin horizontal AT timeline. Single row = caption + slot chips + hover tags,
+## themed with the shared battle HUD StyleBoxFlat. Presentation only.
 
 const TAG_LABELS := {
 	"S-CRAFT": "[插队]",
@@ -20,45 +21,60 @@ const TAG_COLORS := {
 
 var summary_label: Label
 var highlight_label: Label
+var _row: HBoxContainer
 var _slots_box: HBoxContainer
 var _slot_panels: Array[PanelContainer] = []
 var _slot_labels: Array[Label] = []
 var _last_tags: Dictionary = {}
+var _active_uid: StringName = &""
 
 
 func _init() -> void:
-	add_theme_constant_override("separation", 2)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.CYAN.darkened(0.5), false, 1))
+	_row = HBoxContainer.new()
+	_row.add_theme_constant_override("separation", 8)
+	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_row)
+
 	summary_label = Label.new()
-	summary_label.add_theme_font_size_override("font_size", 13)
+	summary_label.add_theme_font_size_override("font_size", 12)
+	summary_label.add_theme_color_override("font_color", UiTheme.MUTED)
 	summary_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(summary_label)
+	_row.add_child(summary_label)
 
 	_slots_box = HBoxContainer.new()
-	_slots_box.add_theme_constant_override("separation", 3)
+	_slots_box.add_theme_constant_override("separation", 2)
 	_slots_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_slots_box)
+	_row.add_child(_slots_box)
 
 	highlight_label = Label.new()
-	highlight_label.add_theme_font_size_override("font_size", 12)
+	highlight_label.add_theme_font_size_override("font_size", 11)
+	highlight_label.add_theme_color_override("font_color", UiTheme.CYAN)
 	highlight_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(highlight_label)
+	highlight_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	highlight_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	highlight_label.clip_text = true
+	_row.add_child(highlight_label)
 
 
 func setup(
 	order: Array[Dictionary],
 	unit_names: Dictionary,
 	tags: Dictionary = {},
-	round_index: int = 1
+	round_index: int = 1,
+	active_uid: StringName = &""
 ) -> void:
 	_last_tags = tags
+	_active_uid = active_uid
 	var names: Array[String] = []
 	for item in order:
 		var uid: StringName = StringName(str(item["unit_id"]))
-		names.append("%s%s" % [str(unit_names.get(uid, uid)), "[S]" if str(item["tag"]) == "S-CRAFT" else ""])
+		names.append("%s%s" % [str(unit_names.get(uid, uid)), _cast_mark(str(item.get("tag", "")))])
 	summary_label.text = "AT 预测：" + " → ".join(names) + " | 轮次 %d" % round_index
 
 	for child in _slots_box.get_children():
+		_slots_box.remove_child(child)
 		child.queue_free()
 	_slot_panels.clear()
 	_slot_labels.clear()
@@ -66,34 +82,30 @@ func setup(
 	for i in range(order.size()):
 		if i > 0:
 			var arrow := Label.new()
-			arrow.text = "→"
+			arrow.text = "›"
 			arrow.add_theme_font_size_override("font_size", 11)
+			arrow.add_theme_color_override("font_color", UiTheme.BATTLE_EDGE)
 			arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_slots_box.add_child(arrow)
 
 		var uid: StringName = StringName(str(order[i]["unit_id"]))
 		var slot_tags: Array[String] = _tags_for(uid)
+		var is_active := uid == active_uid
 		var panel := PanelContainer.new()
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.11, 0.13, 0.19, 0.92)
-		sb.set_content_margin_all(3)
-		sb.corner_radius_top_left = 4
-		sb.corner_radius_top_right = 4
-		sb.corner_radius_bottom_left = 4
-		sb.corner_radius_bottom_right = 4
-		sb.border_width_left = 2
-		sb.border_width_top = 2
-		sb.border_width_right = 2
-		sb.border_width_bottom = 2
-		sb.border_color = _border_color(slot_tags)
-		panel.add_theme_stylebox_override("panel", sb)
+		panel.set_meta("unit_id", uid)
+		panel.set_meta("active", is_active)
+		panel.add_theme_stylebox_override("panel", UiTheme.battle_slot_box(
+			UiTheme.GOLD if (is_active and slot_tags.is_empty()) else _border_color(slot_tags),
+			is_active or not slot_tags.is_empty()
+		))
 
 		var label := Label.new()
 		label.set_meta("unit_id", uid)
-		label.text = str(unit_names.get(uid, uid)) + _suffix(slot_tags)
+		label.text = ("▶ " if is_active else "") + str(unit_names.get(uid, uid)) + _cast_mark(str(order[i].get("tag", ""))) + _suffix(slot_tags)
 		label.add_theme_font_size_override("font_size", 11)
-		label.add_theme_color_override("font_color", _text_color(slot_tags))
+		label.add_theme_color_override("font_color",
+			UiTheme.GOLD if (is_active and slot_tags.is_empty()) else _text_color(slot_tags))
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.add_child(label)
 		_slots_box.add_child(panel)
@@ -125,6 +137,14 @@ func get_slot_texts() -> Array[String]:
 	return out
 
 
+func _cast_mark(tag: String) -> String:
+	if tag == "S-CRAFT":
+		return "[S]"
+	if tag == "CAST":
+		return "[读条]"
+	return ""
+
+
 func _tags_for(uid: StringName) -> Array[String]:
 	var raw = _last_tags.get(uid, [])
 	if raw is String:
@@ -148,11 +168,11 @@ func _border_color(slot_tags: Array[String]) -> Color:
 	for key in ["INTERRUPT", "S-CRAFT", "DELAY", "DELAY_CAPPED", "HASTE"]:
 		if slot_tags.has(key):
 			return TAG_COLORS[key]
-	return Color(0.35, 0.4, 0.5, 0.9)
+	return UiTheme.BATTLE_EDGE
 
 
 func _text_color(slot_tags: Array[String]) -> Color:
 	for key in ["INTERRUPT", "S-CRAFT", "DELAY", "DELAY_CAPPED", "HASTE"]:
 		if slot_tags.has(key):
 			return TAG_COLORS[key]
-	return Color(0.92, 0.93, 0.96)
+	return UiTheme.TEXT

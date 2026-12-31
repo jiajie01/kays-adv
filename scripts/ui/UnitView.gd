@@ -22,6 +22,10 @@ var pixel_stage: PixelUnitSprite
 var _bound_unit_id: StringName = &""
 var _bound_archetype: StringName = &""
 var _run_return_tween: Tween
+# V4-12: preview state exposed for hover-range tests (presentation only).
+var _preview_range_hi: bool = false
+var _preview_arrow_glyph: String = ""
+var _preview_is_destination: bool = false
 
 
 func _ready() -> void:
@@ -137,14 +141,22 @@ func play_unit_state(state: StringName, force_restart: bool = true, hide_after: 
 
 
 func clear_preview() -> void:
-	_apply_visual("", false, 0, false)
+	_apply_visual("", false, 0, false, false)
 
 
 func apply_preview(aoe: bool = false, arrow: String = "", wall_damage: int = 0, destination: bool = false) -> void:
-	_apply_visual(arrow, aoe, wall_damage, destination)
+	_apply_visual(arrow, aoe, wall_damage, destination, false)
 
 
-func _apply_visual(arrow: String, aoe: bool, wall_damage: int, destination: bool) -> void:
+## V4-12: subtle skill-range highlight (no text prefix) with optional push/pull arrow.
+func apply_range_preview(on: bool = true, arrow: String = "", wall_damage: int = 0, destination: bool = false) -> void:
+	_apply_visual(arrow, false, wall_damage, destination, on)
+
+
+func _apply_visual(arrow: String, aoe: bool, wall_damage: int, destination: bool, range_hi: bool = false) -> void:
+	_preview_range_hi = range_hi
+	_preview_arrow_glyph = arrow
+	_preview_is_destination = destination
 	var prefix := "◎ " if aoe else ""
 	var suffix := ""
 	if arrow != "":
@@ -183,10 +195,13 @@ func _apply_visual(arrow: String, aoe: bool, wall_damage: int, destination: bool
 	elif destination:
 		sb.bg_color = Color(0.14, 0.26, 0.40, 0.62)
 		sb.border_color = UiTheme.CYAN
+	elif range_hi:
+		sb.bg_color = _terrain_bg().lightened(0.08)
+		sb.border_color = UiTheme.CYAN.darkened(0.15)
 	else:
 		sb.bg_color = _terrain_bg()
 		sb.border_color = accent if _active else _terrain_border().darkened(0.2)
-	var bw := 2 if (_active or aoe or destination) else 1
+	var bw := 3 if _active else (2 if (aoe or destination or range_hi) else 1)
 	sb.border_width_left = bw
 	sb.border_width_top = bw
 	sb.border_width_right = bw
@@ -198,6 +213,7 @@ func _apply_visual(arrow: String, aoe: bool, wall_damage: int, destination: bool
 	add_theme_stylebox_override("hover", hover_sb)
 	add_theme_stylebox_override("pressed", hover_sb)
 	add_theme_stylebox_override("focus", hover_sb)
+
 
 
 func _terrain_bg() -> Color:

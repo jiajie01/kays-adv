@@ -10,6 +10,20 @@ var interrupt_fx_count: int = 0
 var hitstop_count: int = 0
 var shake_count: int = 0
 var last_fx_event: Dictionary = {}
+# V4-12: typed floating-text palette (colour + base offset per kind) and per-cell stagger slots.
+const FLOAT_KINDS: Dictionary = {
+	&"damage": {"color": Color(1.0, 0.40, 0.36), "size": 17, "offset": Vector2(0.0, -2.0)},
+	&"crit": {"color": Color(1.0, 0.88, 0.35), "size": 16, "offset": Vector2(16.0, -16.0)},
+	&"back": {"color": Color(1.0, 0.62, 0.30), "size": 15, "offset": Vector2(-16.0, -14.0)},
+	&"wall": {"color": Color(1.0, 0.70, 0.26), "size": 16, "offset": Vector2(26.0, -8.0)},
+	&"interrupt": {"color": Color(1.0, 0.86, 0.38), "size": 18, "offset": Vector2(-10.0, -18.0)},
+	&"supply": {"color": Color(0.55, 0.87, 1.0), "size": 14, "offset": Vector2(10.0, 14.0)},
+}
+const FLOAT_STAGGER: Array[Vector2] = [
+	Vector2(0, 0), Vector2(22, -12), Vector2(-20, -8), Vector2(12, 16)
+]
+var last_float_kind: StringName = &""
+var float_kind_counts: Dictionary = {}
 # Hitstop / shake / float-text orchestration state (presentation only)
 var hitstop_batch_running: bool = false
 var hitstop_active: bool = false
@@ -25,6 +39,7 @@ var float_text_spawn_count: int = 0
 var last_float_text_cell: Vector2i = Vector2i(-1, -1)
 var crit_fx_count: int = 0
 var back_attack_fx_count: int = 0
+var _wall_pending: Dictionary = {}
 
 var _host: Object
 
@@ -83,6 +98,7 @@ func cancel_transients() -> void:
 	hitstop_active = false
 	hitstop_pending_duration = 0.0
 	hitstop_pending_amplitude = 0.0
+	_wall_pending.clear()
 	restore_flash_cells()
 	for child in get_children():
 		child.queue_free()
@@ -94,24 +110,41 @@ func on_combat_event(ev: Dictionary) -> void:
 	last_fx_event = ev
 	var ev_type := StringName(str(ev.get("type", "")))
 	match ev_type:
+		&"displaced":
+			# V4-12: remember wall / unit collisions so the follow-up collision damage
+			# floats in the dedicated wall colour + offset instead of plain damage red.
+			var report: Dictionary = ev.get("report", {})
+			if bool(report.get("hit_wall", false)) or StringName(str(report.get("collided_with", ""))) != &"":
+				_wall_pending[StringName(str(ev.get("target_id", "")))] = true
 		&"damage":
 			damage_fx_count += 1
+			var dmg_uid := StringName(str(ev.get("unit_id", "")))
 			var dmg_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
+			var kind: StringName = &"damage"
+			var dmg_text := "-%d" % int(ev.get("amount", 0))
+			if _wall_pending.has(dmg_uid):
+				_wall_pending.erase(dmg_uid)
+				kind = &"wall"
+				dmg_text = "撞墙 %s" % dmg_text
 			trigger_hitstop(0.06, 3.0)
 			flash_target_cell(dmg_cell)
-			spawn_float_text(dmg_cell, "-%d" % int(ev.get("amount", 0)), Color(1.0, 0.35, 0.3), 17)
+			var style: Dictionary = FLOAT_KINDS[kind]
+			spawn_float_text(dmg_cell, dmg_text, style["color"], int(style["size"]), kind)
 			if bool(ev.get("back_attack", false)):
 				back_attack_fx_count += 1
-				spawn_float_text(dmg_cell, "背击!", Color(1.0, 0.62, 0.3), 15)
+				var back_style: Dictionary = FLOAT_KINDS[&"back"]
+				spawn_float_text(dmg_cell, "背击!", back_style["color"], int(back_style["size"]), &"back")
 			if bool(ev.get("crit", false)):
 				crit_fx_count += 1
-				spawn_float_text(dmg_cell, "CRIT!", Color(1.0, 0.88, 0.35), 16)
+				var crit_style: Dictionary = FLOAT_KINDS[&"crit"]
+				spawn_float_text(dmg_cell, "CRIT!", crit_style["color"], int(crit_style["size"]), &"crit")
 		&"cast_interrupted":
 			interrupt_fx_count += 1
 			var int_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
 			trigger_hitstop(0.1, 6.0)
 			flash_target_cell(int_cell)
-			spawn_float_text(int_cell, "INTERRUPT!", Color(1.0, 0.78, 0.25), 18)
+			var int_style: Dictionary = FLOAT_KINDS[&"interrupt"]
+			spawn_float_text(int_cell, "INTERRUPT!", int_style["color"], int(int_style["size"]), &"interrupt")
 			spawn_banner("INTERRUPT!")
 
 
@@ -128,14 +161,20 @@ func at_safe_bottom_local() -> float:
 	return bottom + 4.0
 
 
-func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int) -> void:
+func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int, kind: StringName = &"damage") -> void:
 	if cell.x < 0 or not is_inside_tree():
 		return
 	var view: Button = _cell_views().get(cell)
 	if view == null:
 		return
+	if not FLOAT_KINDS.has(kind):
+		kind = &"damage"
+	last_float_kind = kind
+	float_kind_counts[kind] = int(float_kind_counts.get(kind, 0)) + 1
 	var label := Label.new()
 	label.text = text
+	label.set_meta("float_kind", kind)
+	label.set_meta("float_cell", cell)
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
@@ -147,11 +186,16 @@ func spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int
 	# Convert global rect center into FxLayer-local coordinates so float text
 	# always lands on the struck tile regardless of panel margins, clamped below AT.
 	var cell_origin := view.get_global_rect().position - get_global_rect().position
-	# Stagger simultaneous float texts (damage + CRIT/INTERRUPT) so they never stack.
-	const STAGGER_OFFSETS: Array[Vector2] = [
-		Vector2(-16, 0), Vector2(24, -4), Vector2(-4, -14), Vector2(36, 6)
-	]
-	var stagger := STAGGER_OFFSETS[float_text_spawn_count % STAGGER_OFFSETS.size()]
+	# V4-12: per-kind base offset + per-cell lane so simultaneous texts (damage /
+	# wall / INTERRUPT! / supply status) never stack on the same spot.
+	var lane := 0
+	for child in get_children():
+		if child is Label and child.has_meta("float_cell") and child.get_meta("float_cell") == cell:
+			lane += 1
+	var kind_style: Dictionary = FLOAT_KINDS[kind]
+	var lane_slot := lane % FLOAT_STAGGER.size()
+	var lane_row := lane / FLOAT_STAGGER.size()
+	var stagger: Vector2 = kind_style["offset"] + FLOAT_STAGGER[lane_slot] + Vector2(0.0, -14.0 * float(lane_row))
 	var safe_bottom := at_safe_bottom_local()
 	var start := cell_origin + Vector2(28.0 + stagger.x - label_size.x * 0.5, 4.0 + stagger.y)
 	start.x = clampf(start.x, 4.0, maxf(4.0, size.x - label_size.x - 4.0))
