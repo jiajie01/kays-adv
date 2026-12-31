@@ -3,10 +3,10 @@
 [ext_resource type="Script" path="res://scripts/resources/CompanionData.gd" id="1_j13j0"]
 
 [resource]
-resource_name = "剑士 雷恩"
+resource_name = "凯"
 script = ExtResource("1_j13j0")
 id = &"hero_1"
-companion_name = "剑士 雷恩"
+companion_name = "凯"
 role = &"vanguard_breaker"
 role_label = "前排破甲"
 skill_ids = PackedStringArray("breaker_shield_bash", "piercing_lunge", "iron_wall_counter")

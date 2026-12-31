@@ -141,7 +141,7 @@ func _run_tests() -> void:
 	_assert_true(roster_bottom >= 520.0, "O-01 dashboard uses lower half of the screen")
 
 	var hero_row: Dictionary = roster_rows[&"hero_1"]
-	_assert_true(str((hero_row["name"] as Label).text).contains("雷恩"), "O-01 dashboard shows hero name")
+	_assert_true(str((hero_row["name"] as Label).text).contains("凯"), "O-01 dashboard shows protagonist Kai name")
 	_assert_true(str((hero_row["stat"] as Label).text).contains("HP"), "O-01 dashboard shows HP/CP/stress")
 	_assert_eq(int((hero_row["bar"] as ProgressBar).value), 100, "O-01 hero HP gauge starts full")
 	var cell_views: Dictionary = battle.get("_cell_views")

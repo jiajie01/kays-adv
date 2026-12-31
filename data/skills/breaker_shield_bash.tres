@@ -14,4 +14,4 @@ delay_at = 25.0
 damage_ratio = 1.35
 stress_delta = 2
 push_distance = 1
-notes = "雷恩战技 1：单体 1.35 倍重击，轻推 1 格并回退 25 点 AT。"
+notes = "凯战技 1：单体 1.35 倍重击，轻推 1 格并回退 25 点 AT。"

@@ -57,7 +57,7 @@ func _init_roster() -> void:
 		return
 	# Fallback only if exported companion templates are missing.
 	roster = [
-		{"id": &"hero_1", "name": "剑士 雷恩", "role": &"vanguard_breaker", "role_label": "前排破甲", "hp": 44, "max_hp": 44, "cp": 20, "stress": 0, "atk": 13, "speed": 11.0, "is_player": true, "skill_ids": ["breaker_shield_bash", "piercing_lunge", "iron_wall_counter"], "s_craft_id": &"dawn_judgment_scraft"},
+		{"id": &"hero_1", "name": "凯", "role": &"vanguard_breaker", "role_label": "前排破甲", "hp": 44, "max_hp": 44, "cp": 20, "stress": 0, "atk": 13, "speed": 11.0, "is_player": true, "skill_ids": ["breaker_shield_bash", "piercing_lunge", "iron_wall_counter"], "s_craft_id": &"dawn_judgment_scraft"},
 		{"id": &"hero_2", "name": "导力师 艾拉", "role": &"arts_caster", "role_label": "导力读条", "hp": 30, "max_hp": 30, "cp": 40, "stress": 0, "atk": 11, "speed": 13.0, "is_player": true, "skill_ids": ["astral_nova_cast", "flare_line_arts", "lunar_stress_wave"], "s_craft_id": &"starfall_judgment_scraft"},
 		{"id": &"hero_3", "name": "盾卫 拜恩", "role": &"stress_support", "role_label": "降压辅助", "hp": 55, "max_hp": 55, "cp": 10, "stress": 0, "atk": 9, "speed": 8.0, "is_player": true, "skill_ids": ["bulwark_shove", "calm_chant", "mending_vow"], "s_craft_id": &"bulwark_sanctuary_scraft"},
 		{"id": &"hero_4", "name": "游侠 希尔", "role": &"ranger_displacement", "role_label": "游侠拉扯", "hp": 34, "max_hp": 34, "cp": 15, "stress": 0, "atk": 11, "speed": 15.0, "is_player": true, "skill_ids": ["gale_hook_break", "pinning_arrow", "swift_reposition"], "s_craft_id": &"hunting_gale_scraft"},

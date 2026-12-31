@@ -14,4 +14,4 @@ damage_ratio = 1.05
 stress_delta = 4
 shape = &"cross"
 push_distance = 2
-notes = "雷恩战技 3：十字范围推 2 格，触发撞墙钝击与重延迟压制。"
+notes = "凯战技 3：十字范围推 2 格，触发撞墙钝击与重延迟压制。"

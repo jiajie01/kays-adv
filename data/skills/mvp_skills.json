@@ -2,7 +2,7 @@
   "companions": [
     {
       "id": "hero_1",
-      "name": "剑士 雷恩",
+      "name": "凯",
       "role": "vanguard_breaker",
       "role_label": "前排破甲",
       "hp": 44,
@@ -81,7 +81,7 @@
       "cast_time_at": 0.0,
       "interrupt_on_knockback_tiles": 2,
       "allow_interrupt_queue": false,
-      "notes": "雷恩战技 1：单体 1.35 倍重击，轻推 1 格并回退 25 点 AT。"
+      "notes": "凯战技 1：单体 1.35 倍重击，轻推 1 格并回退 25 点 AT。"
     },
     {
       "id": "piercing_lunge",
@@ -102,7 +102,7 @@
       "cast_time_at": 0.0,
       "interrupt_on_knockback_tiles": 2,
       "allow_interrupt_queue": false,
-      "notes": "雷恩战技 2：直线贯穿两格，边缘 65% 伤害并轻延迟。"
+      "notes": "凯战技 2：直线贯穿两格，边缘 65% 伤害并轻延迟。"
     },
     {
       "id": "iron_wall_counter",
@@ -123,7 +123,7 @@
       "cast_time_at": 0.0,
       "interrupt_on_knockback_tiles": 2,
       "allow_interrupt_queue": false,
-      "notes": "雷恩战技 3：十字范围推 2 格，触发撞墙钝击与重延迟压制。"
+      "notes": "凯战技 3：十字范围推 2 格，触发撞墙钝击与重延迟压制。"
     },
     {
       "id": "astral_nova_cast",
@@ -338,7 +338,7 @@
       "cast_time_at": 0.0,
       "interrupt_on_knockback_tiles": 1,
       "allow_interrupt_queue": true,
-      "notes": "雷恩专属 S 技（核心验证模板）：扇形必杀，消耗 100 CP 插队抢拍，重推 2 格并眩晕、延迟 35 AT，附带 12 点过载压力。"
+      "notes": "凯专属 S 技（核心验证模板）：扇形必杀，消耗 100 CP 插队抢拍，重推 2 格并眩晕、延迟 35 AT，附带 12 点过载压力。"
     },
     {
       "id": "starfall_judgment_scraft",

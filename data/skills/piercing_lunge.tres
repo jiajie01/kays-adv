@@ -15,4 +15,4 @@ damage_ratio = 1.15
 stress_delta = 2
 shape = &"line"
 radius = 2
-notes = "雷恩战技 2：直线贯穿两格，边缘 65% 伤害并轻延迟。"
+notes = "凯战技 2：直线贯穿两格，边缘 65% 伤害并轻延迟。"
