@@ -340,6 +340,16 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **悬停预览强化**：技能按钮文案在 CP 不足/补给不足时追加 `（CP 不足 x/y）` / `（补给不足 x/y）` 且 `tooltip_text = 无法施放：…`（S 技同理），按钮 `disabled` 逻辑不变。`BattlePreviewController` 新增 `preview_range_cells`（整片可达范围）与 `_apply_skill_range_preview()`：只读遍历 7×3 非 WALL 格合并 `board.get_aoe_cells()` 得 `range_set`，对每格 `UnitView.apply_range_preview(true)` 画青色细高亮（不占 ◎ 前缀）；`push_distance != 0` 时对范围内存活非己单位调 `preview_displacement` 画 `dir_glyph` 箭头 + 落点青色 `preview_is_destination` + 撞墙估算 `round(atk × COLLISION_DAMAGE_RATIO)`。`skill_hover_hint(index)` 输出「技能预览：名（CP n / 推/拉格数）· 悬停目标格查看精确范围/推拉与 AT 影响」并追加补给不足/应急降格/透支强开/CP 不足原因；`refresh_at_bar` 把受影响 AT 槽位 tag 传入 `ATBar.setup`，`preview_at_tooltip` 追加补给不足提示。格子悬停仍走 `apply_target_preview` 精确 AoE `◎` 环、背击 ×1.25、推拉箭头/落点/撞墙预估并在 `desc` 追加补给降格/透支/不足文案；unhover 清除范围高亮、`preview_range_cells` 与提示。
 - **飘字分型**：`BattleFXLayer.FLOAT_KINDS` 六类：`damage` 红 17 号 (0,-2)、`crit` 金 16 号 (16,-16)、`back` 橙 15 号 (-16,-14)、`wall` 琥珀 16 号 (26,-8)、`interrupt` 亮金 18 号 (-10,-18)、`supply` 冰蓝 14 号 (10,14)；`FLOAT_STAGGER` 4 槽 (0,0)/(22,-12)/(-20,-8)/(12,16)，同格每 4 条再上移一行 (-14px)；`spawn_float_text(cell, text, color, font_size, kind)` 记录 `last_float_kind`/`float_kind_counts[kind]`，Label 带 `float_kind`/`float_cell` meta。事件侧：`displaced` 且 `hit_wall || collided_with != ""` 时记 `_wall_pending[target_id]`，紧随的 `damage` 改文本「撞墙 -N」并标 `wall`；`back_attack` → `背击!` 标 `back`；`crit` → `CRIT!` 标 `crit`；`cast_interrupted` → `INTERRUPT!` 浮字标 `interrupt`（横幅 `spawn_banner("INTERRUPT!")` 不变）；`BattleScene` 三处补给状态飘字（认错台词 ×2、`稳压 -N`）传 `supply` 色与 kind。hitstop 冻结/释放、震屏、`reset_battle` 清理全部保持原契约。
 - **测试与门禁**：`tools/test_v407_refactor_headless.gd` 新增 `_test_v412_sources()` 与实机 `_test_v412_ui_ux_live()`（布局坐标/层叠/日志开关、全部按钮与面板 StyleBoxFlat 断言、当前行动高亮、技能悬停范围/箭头/AT 槽/hint、格子悬停 AoE/推拉/补给文案、unhover 清理、CP/补给置灰文案、S 技文案、飘字分色/撞墙文本/错位/supply/计数/同格多飘字 lane/reset），断言 112→**200**；22 步门禁全绿（`combined_exit_code=0`，0 SCRIPT ERROR），总断言 3733→**3821**。
+
+### 2.16 固定双城城际主干线（V4-13：城邦A → 森林 → 城邦B，洞穴支线预留）
+
+- **不改核心数学**：本批只改 `scripts/dungeon/RouteTemplates.gd`、`scripts/ui/`（GameSession/DungeonMap/TownHub）、`autoload/SaveManager.gd` 与测试；`scripts/combat/` 与 `.tscn` 零改动。
+- **路线数据**：`RouteTemplates` 新增固定主干线 `twin_city_road`（`structure: intercity`），5 节点：城邦A·晨风哨站（`town`，`departure`，补给 0）→ 林间小径·巡逻（`battle`，`encounter_id: goblin_patrol`，补给 -1）→ 岔路空地（`crossroad`，补给 -1，`side_branch = {id: cave_detour, label: 洞穴支线, bg: bg_cave, locked: true, unlock_hint: …}` **仅数据预留、暂不实现**）→ 林间小径·游袭（`battle`，`encounter_id: crag_skirmishers`，补给 -1）→ 城邦B·灰岩城（`town`，`arrival`，补给 0）。节点统一契约 `kind / label / bg（背景键） / supplies（补给消耗） / omen（预兆文案）` + 可选 `encounter_id / town_id / departure / arrival / side_branch / item_id`；`NODE_KINDS` 扩 `town`、`crossroad`；`validate()` 对 `intercity` 结构走 `_validate_intercity`（端点必须是注册城邦、遭遇 ID 必须存在于 `encounters.json`、补给 0..`MAX_NODE_SUPPLIES(3)`）；`ROUTE_ORDER` 扩至 4 条（旧迷宫路线行为不变，无 `supplies` 字段的节点不扣补给）。
+- **城邦注册表**：`RouteTemplates.TOWNS` 登记 `city_a`（城邦A·晨风哨站，受理 `bounty_goblin_chief` / `survey_ruins` / `bond_campfire`）与 `city_b`（城邦B·灰岩城，受理 `bounty_smuggler_ring` / `followup_ruin_echo` / `main_abyss_gate`），各带 `bg` 与说明；配套 `is_valid_town / town_info（深拷贝）/ town_label / node_supplies_cost`。`GameSession.current_town_id` 默认 `city_a`，属 Cycle Local——`reset_economy_for_cycle`（轮回结算）重置回 city_a。
+- **DungeonMap 点击前进**：节点卡片改为 Button，以 `──` 连线横向铺开（`_route_box` 子节点数 = 2×节点数-1），卡片显示类型图标（`NODE_ICONS`）、预兆（omen，tooltip 同步）与补给消耗标注；仅「下一格」可点击（`_on_route_card_pressed`，点其他格记日志拒绝），离开卡片播放 `_play_party_move` 闪光 tween 表现小队移动。`_on_advance` 在既有光照/天数步进后按节点数据扣除补给（日志「途经「X」消耗补给 n（a → b）」），并新增分支：`town` 节点出发仅记日志、抵达则写 `current_town_id`、`expedition_active = false` 并 `navigate(&"town")` 切 TownHub；`crossroad` 节点对 locked 支线记「暂未开放」日志（不导航）。
+- **TownHub 城邦区分**：摘要标题按驻留城邦渲染（`城邦A·晨风哨站 据点 · 第 n 轮回 …` / `城邦B·灰岩城 据点 · …`，保留「据点」关键词）；委托板按 `TOWNS[current_town_id].quest_ids` 受理——他城委托行显示「（他城受理）」且接取按钮禁用为「他城」，已接取/已完成的进度行照常显示；回城邦 A 后门控自动反转。
+- **存档**：`SaveManager` sidecar 快照新增 `current_town_id` 字段；读取时缺省（legacy 档）或非法值回落 `city_a`，路线/节点/补给随既有字段恢复，读档后位置与补给一致。
+- **测试与门禁**：新增 `tools/test_v413_intercity_headless.gd`（**123 断言**）接入 `run_headless_checks.sh` 第 23 步（bit `4194304`）：模板/城邦契约、会话逻辑、侧车 JSON 往返 + legacy + 非法城邦回落，以及实机全旅程（点击推进 0→4、双林间遇敌路由、补给 6→0 逐段断言、岔路暂锁日志、城邦B 切据点、委托门控双向校验、点击拒绝与移动闪光）；适配 `test_v408`（4 条路线、卡片含连线 13、picker 5）与 `test_o01`（13）。23 步门禁全绿（`combined_exit_code=0`，0 SCRIPT ERROR），总断言 3821→**3952**。遗留：洞穴支线（`cave_detour`）仅预留字段；城邦 B 暂无专属商店/设施差异。
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -391,9 +401,9 @@ res://
 │   ├── dungeon/                    # LightSystem.gd / CampResolver.gd / RouteTemplates.gd / ItemCatalog.gd（纯 RefCounted）
 │   └── ui/                         # GameSession.gd / BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / UiTheme.gd / UnitView.gd / ATBar.gd / DungeonMap.gd / CampView.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
-├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd / test_v410_headless.gd
+├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd / test_v410_headless.gd / test_v413_intercity_headless.gd
 ├── docs/                           # DESIGN_DOC.md / CHARACTER_MINGYUE.md / WORKBUDDY_TASK_LEDGER.md
-├── run_headless_checks.sh          # 一键无头门禁（22 步；位掩码见脚本尾部说明）
+├── run_headless_checks.sh          # 一键无头门禁（23 步；位掩码见脚本尾部说明）
 └── run_game.sh / run_game.cmd      # 一键启动真机窗口（Git Bash / Windows 双击；GODOT_BIN 可覆盖）
 ```
 
