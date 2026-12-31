@@ -1,7 +1,7 @@
 # kays-adv V0.4 阶段待做任务台账
 
 - **项目**：Godot 4.7.2 单机回合制 JRPG（`kays-adv`）
-- **当前基线**：提交 `b18d608`（2026-12-31）；MVP、V0.2、V0.3 与 POST-V0.3（凯三职业游侠装束 v3 正式立绘、数据驱动职业/天赋树、单人队动态编队）已完成；`./run_headless_checks.sh` 13 步全绿（1107 项断言，`combined_exit_code=0`）。
+- **当前基线**：提交 `2ca8c7e`（2026-12-31）；MVP、V0.2、V0.3、POST-V0.3（凯三职业游侠装束 v3 正式立绘、数据驱动职业/天赋树、单人队动态编队）与 V4-01（第 2 名同伴溟月 `hero_2` 接入）已完成；`./run_headless_checks.sh` 13 步全绿（1552 项断言，`combined_exit_code=0`）。
 - **核心门禁**：`./run_headless_checks.sh`（默认保持 `scripts/combat/` 核心数学公式零非必要改动；技能/职业/天赋/同伴变更只改 `data/skills/mvp_skills.json` 后经 `tools/import_skills.gd` 重导 `.tres`）。
 - **阶段目标**：从「框架与闭环」转入「**内容量产、视听成型与架构减负**」。
 
@@ -56,3 +56,4 @@
 ## 四、 执行记录（每轮完成后追加）
 
 - `YYYY-MM-DD | Task ID | Commit Hash | Gate Exit Code | 变更摘要与遗留项`
+- 2026-12-31 | V4-01 | 2ca8c7eb6a0a7c4e246b54d22a94be4bc08c5aab | 0 | 接入第 2 名同伴溟月（`hero_2` · 海嗣术士，海嗣术士 · 共鸣控场）：`data/skills/mvp_skills.json` 新增 `hero_2` 与 4 技能（溯流牵引 / 群潮灌注 / 渊沫滞留 / 归墟合流·S，总技能 12→16），新增 `supplies_cost` / `supply_style`（`strict` / `optional` / `overdraft`）/ `supply_fallback` / `ally_stress_relief` 字段并在 `SkillData.to_spec()` 与 `import_skills.gd` 校验导出（16 技能 + 2 同伴 `.tres`）；新增纯逻辑 `scripts/town/TideResonanceSystem.gd`（`RefCounted`，`scripts/combat/` 核心数学零改动）：`prepare_skill` 补给校验/降格/透支、`cast_haste_at`（补给充足行动条 +6 AT，羁绊 Lv.3「共鸣残响」+8 AT）、`camp_bonuses_for`（营地降压收益 +4）、`weak_rounds_for`/`apply_apology`/`tick_weak_round`/`clear_weak_state`（示弱认错态 2 回合、+25% 承伤、认错台词池随羁绊 Lv.3 扩充）、`amplify_weak_damage`（表现层事件后处理，补/去重 `downed`）、`refund_cp`（读条被断 50% / 撤离止损 30%）、Meta 羁绊 `hero_bond_levels["hero_2"]`（营地休整 +1，上限 Lv.5）与 `reset_cycle_local`（清空 Cycle Local 临时态）；`BattleScene` / `CampResolver` / `CampView` / `SaveManager`（sidecar）/ `MainController` / `CycleSummary` / `TownHub` 接入状态栏「补给 N」、技能按钮「/ 粮N」「→应急降格」、补给不足拒绝与降格/透支日志、认错/稳压/示弱承伤飘字、回合重置弱态消退、营地休整清除弱态与溟月台词、据点「溟月羁绊 Lv.N」提示及新轮回清空临时态；`assets/battle/heroes/hero_2.png` 由立绘抠米色底派生占位 5 行帧表（256×320 RGBA，脚底锚点 (32,54)）；`tools/test_p2_companions_headless.gd` 重写（533 断言，覆盖双人队契约、溟月技能/补给规则/UI/存档/营地/羁绊/回响加速）并适配双人队相关 5 个测试；门禁 13 步全绿（`combined_exit_code=0`，0 SCRIPT ERROR），总断言 1107→1552；实机截图验证战斗（补给显示与低补给降格预览）/营地/据点。遗留：溟月正式 5 行动作帧与「撒娇待机 / 慌张认错」状态表现待美术后续提供（同名覆盖即可）；V4-03 单人/双人队数值与 Boss 曲线复核可基于当前双人队开展。
