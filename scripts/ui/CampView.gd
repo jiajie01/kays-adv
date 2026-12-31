@@ -2,6 +2,8 @@ extends Control
 
 signal navigate(screen_id: StringName)
 
+const MINGYUE_COMPANION_PATH := "res://data/skills/companions/hero_2.tres"
+
 var session: GameSession
 var _status_label: Label
 var _rule_label: Label
@@ -72,6 +74,8 @@ func refresh() -> void:
 	var deep_pct := float(eff.get("camp_deep_stress_relief_pct", 0.0))
 	if deep_pct > 0.0:
 		_rule_label.text += "，深度疗养额外清除剩余压力 %d%%" % int(round(deep_pct * 100.0))
+	if not _mingyue_member(session.roster).is_empty():
+		_rule_label.text += " · " + _weapon_status_hint(session.get_supplies(), _mingyue_is_weak(_mingyue_member(session.roster)))
 	_refresh_party_rows()
 	if _party_strip != null:
 		_party_strip.refresh_from_roster(session.roster)
@@ -173,7 +177,65 @@ func _rest_narrative_bonuses() -> Dictionary:
 	return bonuses
 
 
+func _mingyue_weapon() -> Dictionary:
+	var comp := load(MINGYUE_COMPANION_PATH) as CompanionData
+	if comp != null and not comp.weapon.is_empty():
+		return comp.weapon
+	return {}
+
+
+func _mingyue_member(roster: Array) -> Dictionary:
+	for unit in roster:
+		if unit is Dictionary:
+			var d := unit as Dictionary
+			if StringName(str(d.get("id", ""))) == TideResonanceSystem.TIDE_HERO_ID \
+				or StringName(str(d.get("role", ""))) == TideResonanceSystem.TIDE_ROLE:
+				return d
+	return {}
+
+
+func _mingyue_is_weak(unit: Dictionary) -> bool:
+	return not unit.is_empty() and (int(unit.get("tide_weak_rounds", 0)) > 0 or bool(unit.get("tide_apology_state", false)))
+
+
+func _weapon_glow_min() -> int:
+	var weapon := _mingyue_weapon()
+	return maxi(0, int(weapon.get("glow_min_supplies", TideResonanceSystem.SUPPLY_SUFFICIENT_THRESHOLD)))
+
+
+func _weapon_status_hint(supplies: int, is_weak: bool) -> String:
+	if is_weak:
+		return "汤勺光效：熄灭（抱勺认错）"
+	if supplies >= _weapon_glow_min():
+		return "汤勺光效：充盈"
+	if supplies <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD:
+		return "汤勺光效：熄灭"
+	return "汤勺光效：微光"
+
+
+func _mingyue_rest_extra_lines(supplies_after: int, before_unit: Dictionary, result: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	if before_unit.is_empty():
+		return out
+	var cleared_weak := _mingyue_is_weak(before_unit)
+	for entry in result.get("results", []):
+		if entry is Dictionary and StringName(str((entry as Dictionary).get("unit_id", ""))) == TideResonanceSystem.TIDE_HERO_ID:
+			if bool((entry as Dictionary).get("tide_weak_cleared", false)):
+				cleared_weak = true
+	if cleared_weak:
+		if supplies_after <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD:
+			out.append("溟月：「对不起……刚才抱着空勺子慌了神。火边暖过来了，接下来我乖乖听你的节拍。」")
+		else:
+			out.append("溟月：「呜……抱空勺认错的样子被你看光了。谢谢你没有丢下我，汤勺杖的光又亮起来了。」")
+	elif supplies_after >= _weapon_glow_min():
+		out.append("溟月：「白饭够够的，你看汤勺杖勺碗里满是蓝潮微光！今晚的热汤也让我来盛吧。」")
+	elif supplies_after <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD:
+		out.append("溟月：「（抱紧空汤勺缩在火边）白饭快见底了……凯，我们接下来不透支强开，好不好？」")
+	return out
+
+
 func _on_rest() -> void:
+	var before_mingyue := _mingyue_member(session.roster).duplicate(true)
 	var rng := RandomNumberGenerator.new()
 	var result := session.camp_resolver.resolve_rest(
 		session.roster, session.get_supplies(), rng, _rest_narrative_bonuses()
@@ -189,6 +251,11 @@ func _on_rest() -> void:
 	var dialogue_text := str(result["dialogue"])
 	for line in result.get("role_lines", []):
 		dialogue_text += "\n" + str(line)
+	var line_cap := _dialogue_label.max_lines_visible if _dialogue_label.max_lines_visible > 0 else 5
+	for extra_line in _mingyue_rest_extra_lines(session.get_supplies(), before_mingyue, result):
+		if dialogue_text.split("\n").size() >= line_cap:
+			break
+		dialogue_text += "\n" + extra_line
 	_dialogue_label.text = dialogue_text
 	var summary: Array[String] = []
 	for entry in result["results"]:

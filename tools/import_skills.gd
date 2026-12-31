@@ -14,6 +14,8 @@ const PROTAGONIST_TALENTS_PATH := "res://data/talents/protagonist_talents.json"
 const TALENT_BRANCH_IDS := ["discipline", "nightwatch", "dreamtrace"]
 const TALENT_TARGET_STATS := ["max_hp", "atk", "speed", "crit_bonus", "stress_resist", "supplies_efficiency"]
 const TALENT_OPS := ["add", "mul"]
+const TALENT_MAX_TIER := 3
+const TALENT_NON_NEGATIVE_STATS := ["crit_bonus", "stress_resist", "supplies_efficiency"]
 
 func _initialize() -> void:
 	var exit_code := _run_import()
@@ -207,7 +209,7 @@ func _run_import() -> int:
 				return 1
 			if weapon.has("glow_min_supplies"):
 				var glow_var: Variant = weapon["glow_min_supplies"]
-				if not (glow_var is int or glow_var is float) or int(glow_var) < 0:
+				if not (glow_var is int or glow_var is float) or int(glow_var) < 0 or float(glow_var) != floor(float(glow_var)):
 					push_error("Companion %s weapon.glow_min_supplies must be a non-negative integer" % String(companion_id))
 					return 1
 			if weapon.has("apology_sheet") and not str(weapon["apology_sheet"]).begins_with("res://"):
@@ -508,6 +510,9 @@ static func validate_protagonist_talents(variant: Variant) -> String:
 
 	var seen_branches: Dictionary = {}
 	var seen_modifiers: Dictionary = {}
+	var mod_branch: Dictionary = {}
+	var mod_tiers: Dictionary = {}
+	var mod_reqs: Dictionary = {}
 	for b_var in branches:
 		if not (b_var is Dictionary):
 			return "protagonist_talents.branches entries must be objects"
@@ -529,6 +534,8 @@ static func validate_protagonist_talents(variant: Variant) -> String:
 		var mods_var: Variant = b.get("modifiers", null)
 		if not (mods_var is Array) or (mods_var as Array).is_empty():
 			return "branch '%s' modifiers must be a non-empty array" % bid
+		if (mods_var as Array).size() > 6:
+			return "branch '%s' modifiers must contain at most 6 entries (got %d)" % [bid, (mods_var as Array).size()]
 		for m_var in (mods_var as Array):
 			if not (m_var is Dictionary):
 				return "branch '%s' modifiers entries must be objects" % bid
@@ -540,6 +547,7 @@ static func validate_protagonist_talents(variant: Variant) -> String:
 			if seen_modifiers.has(mid):
 				return "duplicate modifier id '%s' (must be globally unique)" % mid
 			seen_modifiers[mid] = true
+			mod_branch[mid] = bid
 
 			var stat_var: Variant = m.get("target_stat", null)
 			if not (stat_var is String) or not (str(stat_var) in TALENT_TARGET_STATS):
@@ -558,12 +566,48 @@ static func validate_protagonist_talents(variant: Variant) -> String:
 				return "modifier '%s' add value %s out of range [-20, 50]" % [mid, str(val_var)]
 			if op == "mul" and (fval < 0.5 or fval > 1.5):
 				return "modifier '%s' mul value %s out of range [0.5, 1.5]" % [mid, str(val_var)]
-			if not (m.get("note", null) is String):
-				return "modifier '%s' note must be a string" % mid
+			if op == "add" and (str(stat_var) in TALENT_NON_NEGATIVE_STATS) and fval < 0.0:
+				return "modifier '%s' %s add value must be non-negative (got %s)" % [mid, str(stat_var), str(val_var)]
+			if not (m.get("note", null) is String) or str(m.get("note", "")).strip_edges().is_empty():
+				return "modifier '%s' note must be a non-empty string" % mid
+
+			var tier := 1
+			if m.has("tier"):
+				var tier_var: Variant = m["tier"]
+				if not (tier_var is int or tier_var is float) or float(tier_var) != floor(float(tier_var)):
+					return "modifier '%s' tier must be an integer" % mid
+				tier = int(tier_var)
+				if tier < 1 or tier > TALENT_MAX_TIER:
+					return "modifier '%s' tier %d out of range [1, %d]" % [mid, tier, TALENT_MAX_TIER]
+			mod_tiers[mid] = tier
+
+			if m.has("req"):
+				var req_var: Variant = m["req"]
+				if not (req_var is String) or str(req_var).strip_edges().is_empty():
+					return "modifier '%s' req must be a non-empty modifier id string when present" % mid
+				mod_reqs[mid] = str(req_var)
+			else:
+				mod_reqs[mid] = ""
 
 	for expected_id in TALENT_BRANCH_IDS:
 		if not seen_branches.has(expected_id):
 			return "missing required protagonist talent branch '%s'" % expected_id
+
+	for mid_key in mod_reqs.keys():
+		var mid2 := str(mid_key)
+		var req_id := str(mod_reqs[mid2])
+		if req_id.is_empty():
+			if int(mod_tiers[mid2]) > 1:
+				return "modifier '%s' at tier %d must declare a req prerequisite" % [mid2, int(mod_tiers[mid2])]
+			continue
+		if req_id == mid2:
+			return "modifier '%s' cannot require itself" % mid2
+		if not seen_modifiers.has(req_id):
+			return "modifier '%s' req '%s' is not a known modifier id" % [mid2, req_id]
+		if str(mod_branch.get(req_id, "")) != str(mod_branch.get(mid2, "")):
+			return "modifier '%s' req '%s' must belong to the same branch" % [mid2, req_id]
+		if int(mod_tiers.get(req_id, 1)) >= int(mod_tiers[mid2]):
+			return "modifier '%s' tier %d must be higher than its req '%s' tier %d" % [mid2, int(mod_tiers[mid2]), req_id, int(mod_tiers.get(req_id, 1))]
 	return ""
 
 

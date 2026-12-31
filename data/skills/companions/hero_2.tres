@@ -22,4 +22,4 @@ max_hp = 32
 cp = 20
 atk = 12
 speed = 12.5
-notes = "海嗣术士：溯流牵引拉拽对齐撞墙，群潮灌注为友方降压提速，渊沫滞留耗粮读条压制；S 技归墟合流·S 100 CP 插队大范围共鸣并全队稳压，缺粮强开进入示弱认错态。核心资源绑定队伍补给（白饭），不新造独立资源。"
+notes = "海嗣术士：武器潮汐汤勺杖（tidal_soup_ladle，staff）在补给 ≥3（weapon.glow_min_supplies）时勺碗泛蓝潮微光，补给 ≤1 或处于示弱认错态（tide_weak_rounds > 0 / tide_apology_state）时切换抱空勺认错帧表 hero_2_apology.png。溯流牵引不耗粮，群潮灌注 1 粮（optional，缺粮按 supply_fallback 降格），渊沫滞留 1 粮（strict，缺粮禁放），归墟合流·S 耗 2 粮（overdraft 可强开并触发 2 回合示弱认错、全队降压 8）。核心资源复用队伍补给（白饭），不新造独立资源。"

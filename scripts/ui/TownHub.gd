@@ -4,6 +4,8 @@ signal navigate(screen_id: StringName)
 signal save_requested
 signal load_requested
 
+const MINGYUE_COMPANION_PATH := "res://data/skills/companions/hero_2.tres"
+
 var session: GameSession
 var _summary_label: Label
 var _quest_box: VBoxContainer
@@ -109,6 +111,7 @@ func refresh() -> void:
 		st.legacy_tokens, clampi(int(st.legacy_progress), 0, legacy_per - 1), legacy_per,
 		session.get_supplies(), tide_suffix
 	]
+	_summary_label.tooltip_text = _town_weapon_tooltip()
 	if _load_button != null:
 		_load_button.disabled = not SaveManager.has_save()
 	if _resume_button != null:
@@ -165,9 +168,46 @@ func refresh() -> void:
 	_refresh_town_bg()
 	_refresh_market(st)
 
-	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 3))
-	# V4-16: inline the prefix on the first entry so the tail occupies 3 lines, not 4.
-	_log_label.text = "记录：" + ("\n".join(tail) if not tail.is_empty() else "")
+	# Keep the strip at 3 rendered lines: 1 weapon/supply status line + latest 2 log entries.
+	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 2))
+	_log_label.text = "%s\n记录：%s" % [_town_weapon_status_text(), ("\n".join(tail) if not tail.is_empty() else "")]
+
+
+func _mingyue_unit() -> Dictionary:
+	if session == null:
+		return {}
+	for unit in session.roster:
+		if unit is Dictionary:
+			var d := unit as Dictionary
+			if StringName(str(d.get("id", ""))) == TideResonanceSystem.TIDE_HERO_ID \
+				or StringName(str(d.get("role", ""))) == TideResonanceSystem.TIDE_ROLE:
+				return d
+	return {}
+
+
+func _town_weapon_status_text() -> String:
+	var supplies := session.get_supplies() if session != null else 0
+	var unit := _mingyue_unit()
+	if unit.is_empty():
+		return "潮汐汤勺杖未随行 · 补给 %d" % supplies
+	var weapon := {}
+	var comp := load(MINGYUE_COMPANION_PATH) as CompanionData
+	if comp != null:
+		weapon = comp.weapon
+	var glow_min := int(weapon.get("glow_min_supplies", TideResonanceSystem.SUPPLY_SUFFICIENT_THRESHOLD))
+	if int(unit.get("tide_weak_rounds", 0)) > 0 or bool(unit.get("tide_apology_state", false)):
+		return "汤勺光效：熄灭（抱勺认错） · 补给 %d" % supplies
+	if supplies >= glow_min:
+		return "汤勺光效：充盈 · 补给 %d" % supplies
+	if supplies <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD:
+		return "汤勺光效：熄灭 · 补给 %d" % supplies
+	return "汤勺光效：微光 · 补给 %d" % supplies
+
+
+func _town_weapon_tooltip() -> String:
+	return "溟月武器：潮汐汤勺杖（补给 ≥%d 蓝潮微光充盈，≤%d 或示弱认错时熄灭抱勺）" % [
+		TideResonanceSystem.SUPPLY_SUFFICIENT_THRESHOLD, TideResonanceSystem.SUPPLY_LOW_THRESHOLD
+	]
 
 
 func _refresh_town_bg() -> void:
