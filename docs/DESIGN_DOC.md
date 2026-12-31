@@ -247,6 +247,15 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
   - 双人弓手整轮仍偏弱：根因已不是溟月被集火（溟月不再挨单体攻击且通常存活到 Boss），而是凯（弓手 46 HP）在「单营地（哨所之前）→ 哨所 → 密室 → Boss」路线中带约 40% HP 进 Boss；单独测试 `hp_start >= 0.60` 时双人弓手 Boss 胜率 100%。这属于 2.6 风险 #1（无中途回复 / Boss 前无恢复点），留待后续批次；模拟器贪心 AI 在临近阈值时也会放大波动。
 - 实机截图：`downloads/v403p_duo_formation.png`（溟月 (0,1) 后排、凯 (1,1) 前排）、`downloads/v403p_down_hero_off_board.png`（凯 0 HP 离场仅情报栏显示 0/44，溟月照常在 (0,1)）。
 
+### 2.8 敌方正式立绘与帧表管线（V4-04）
+
+- **资产**：`assets/battle/enemies/goblin.png`（哥布林兵）与 `assets/battle/enemies/boss_warden.png`（终末守望者 Boss 与随从共用）由占位像素表替换为正式像素立绘帧表：4 列 × 5 行 64×64（整表 256×320 RGBA），Nearest / 无 mipmap / 无损导入（`.import` 维持 `compress/mode=0`、`mipmaps/generate=false`，项目默认纹理过滤为 0=Nearest）。`.import` UID 未变，`PixelUnitSprite` 映射无需改：`enemy_*` → `goblin.png`、`boss_*` → `boss_warden.png`。
+- **帧序**：row0 idle、row1 run、row2 attack/cast、row3 defense、row4 hurt（前 2 帧站立）/ hurt-death（第 3 帧水平平躺），与凯/溟月共用 `PixelUnitSprite.STATE_PROFILES`。哥布林站立高 40px（矮于英雄 46px）、Boss 站立高 46px；脚底锚点 `(32, 54)`；每帧不触格边（测试逐帧断言 `max_y=54±1`、水平中心 `32±3`）。
+- **管线（工作区外 `process_enemy_sheet.py`，与此前 `process_mingyue_sheet.py` 同源）**：输入 ImageGen 产出的 4×5 纯绿幕 `#00FF00` 帧表（`generated-images/v404/*.png`，提示词沿用 Nano Banana 的 4×5 帧序规范）→ 边界泛洪 + 软 alpha + 颜色反解抠绿 → 全像素去绿边（G ≤ max(R,B)+12，半透明边缘严格 clamp）→ 每格投影过滤孤立角点噪点求 bbox → 以 row0 站立高度中位数为统一缩放比例（目标 40/46px，单帧宽度超过 62px 时该帧等比收窄）→ premultiplied LANCZOS 缩放 → 贴入 64×64 单格（x 居中 32、脚底 y=54），缩放后再次 clamp 去绿。结果：不透明像素中 `g - max(r,b) > 0.16` 的绿边像素 **0**（处理前哥布林 38 / Boss 53，最大超量 149/175）。
+- **实机截图**：`downloads/v404_goblin_patrol.png`（默认遭遇 3 哥布林）、`downloads/v404_shield_outpost.png`、`downloads/v404_goblin_solo.png`、`downloads/v404_boss_duo.png`（Boss 100 HP + 2 随从 14 HP）、`downloads/v404_boss_solo.png`（Boss 70 HP + 1 随从 10 HP）；放大检查无绿边、无切边。
+- **门禁**：新增 `tools/test_v404_art_headless.gd`（**250 断言**）：表尺寸/透明度/零绿边、20 帧非空/不触格边/中心与脚底锚点、row4 末帧平躺判定、`.import` 无 mipmap/无损/过滤 Nearest、`PixelUnitSprite` 映射与实机 BattleScene 三敌及 Boss/随从纹理路径。接入 `run_headless_checks.sh` 第 16 步（bit `32768`）。顺手修 `test_t20_content_headless.gd` 一处偶发：对局前固定 `battle._rng.seed = 424242`（光照 bright 的 5% 暴击可能把 S 技打进 P3 带，导致 3 条断言偶发失败）。
+- **遗留**：`shield/ranged/caster/skirmisher/bruiser` 兵种仍共用 `enemy_*` 一张哥布林表与 `boss_*` 一张 Boss 表；若要按兵种区分贴图，可在 `PixelUnitSprite.sheet_path_for` 前按 `unit_states` 的 `archetype`（V4-02 数据已带）映射并参数化重导。
+
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -292,7 +301,7 @@ res://
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / test_combat_headless.gd / test_cycle_quest_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（15 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（16 步；位掩码见脚本尾部说明）
 ```
 
 ---

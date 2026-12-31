@@ -308,6 +308,12 @@ func _test_boss_battle_integration() -> void:
 	_assert_true(not normal_states.has(&"boss_abyss_warden"), "T-20 normal battle has no boss unit")
 	_assert_eq(normal_states.size(), 5, "T-20 normal battle has 2 heroes (凯 + 溟月) + 3 enemies")
 
+	# V4-04: pin the live battle RNG before the boss-curve S-Craft checks. The light
+	# tier grants a 5% player crit; an unlucky crit pushed the S-Craft past the phase-2
+	# HP band and made this gate flaky (seen once in the V4-04 gate run). Fixed seed
+	# keeps the expected 61-damage P2 band (100 -> 39) deterministic.
+	(battle.get("_rng") as RandomNumberGenerator).seed = 424242
+
 	# Boss encounter setup through pending_boss_id.
 	live_session.pending_boss_id = &"boss_abyss_warden"
 	for hero in live_session.roster:

@@ -34,6 +34,7 @@ O01_VISUAL_TEST="res://tools/test_o01_visual_headless.gd"
 P0_WIRING_TEST="res://tools/test_p0_wiring_feedback_headless.gd"
 V402_ENCOUNTERS_TEST="res://tools/test_v402_encounters_headless.gd"
 V403_BALANCE_TEST="res://tools/test_v403_balance_headless.gd"
+V404_ART_TEST="res://tools/test_v404_art_headless.gd"
 
 IMPORT_LOG="$LOG_DIR/import_skills.log"
 COMBAT_LOG="$LOG_DIR/test_combat.log"
@@ -50,6 +51,7 @@ O01_VISUAL_LOG="$LOG_DIR/test_o01_visual.log"
 P0_WIRING_LOG="$LOG_DIR/test_p0_wiring_feedback.log"
 V402_ENCOUNTERS_LOG="$LOG_DIR/test_v402_encounters.log"
 V403_BALANCE_LOG="$LOG_DIR/test_v403_balance.log"
+V404_ART_LOG="$LOG_DIR/test_v404_art.log"
 
 run_step() {
   local name="$1"
@@ -89,6 +91,7 @@ o01_visual_code=0
 p0_wiring_code=0
 v402_encounters_code=0
 v403_balance_code=0
+v404_art_code=0
 
 run_step "import_skills" "$IMPORT_SCRIPT" "$IMPORT_LOG" || import_code=$?
 run_step "test_combat" "$COMBAT_TEST" "$COMBAT_LOG" || combat_code=$?
@@ -105,6 +108,7 @@ run_step "test_o01_visual" "$O01_VISUAL_TEST" "$O01_VISUAL_LOG" || o01_visual_co
 run_step "test_p0_wiring_feedback" "$P0_WIRING_TEST" "$P0_WIRING_LOG" || p0_wiring_code=$?
 run_step "test_v402_encounters" "$V402_ENCOUNTERS_TEST" "$V402_ENCOUNTERS_LOG" || v402_encounters_code=$?
 run_step "test_v403_balance" "$V403_BALANCE_TEST" "$V403_BALANCE_LOG" || v403_balance_code=$?
+run_step "test_v404_art" "$V404_ART_TEST" "$V404_ART_LOG" || v404_art_code=$?
 
 summary_code=0
 if [ "$import_code" -ne 0 ]; then summary_code=$((summary_code | 1)); fi
@@ -122,6 +126,7 @@ if [ "$o01_visual_code" -ne 0 ]; then summary_code=$((summary_code | 2048)); fi
 if [ "$p0_wiring_code" -ne 0 ]; then summary_code=$((summary_code | 4096)); fi
 if [ "$v402_encounters_code" -ne 0 ]; then summary_code=$((summary_code | 8192)); fi
 if [ "$v403_balance_code" -ne 0 ]; then summary_code=$((summary_code | 16384)); fi
+if [ "$v404_art_code" -ne 0 ]; then summary_code=$((summary_code | 32768)); fi
 
 echo ""
 echo "=== Headless Checks Summary ==="
@@ -140,6 +145,7 @@ printf "  %-18s exit=%d  log=%s\n" "test_o01_visual" "$o01_visual_code" "$O01_VI
 printf "  %-18s exit=%d  log=%s\n" "test_p0_wiring" "$p0_wiring_code" "$P0_WIRING_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_v402_encounters" "$v402_encounters_code" "$V402_ENCOUNTERS_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_v403_balance" "$v403_balance_code" "$V403_BALANCE_LOG"
-echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring, 8192=v402_encounters, 16384=v403_balance)"
+printf "  %-18s exit=%d  log=%s\n" "test_v404_art" "$v404_art_code" "$V404_ART_LOG"
+echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring, 8192=v402_encounters, 16384=v403_balance, 32768=v404_art)"
 
 exit "$summary_code"
