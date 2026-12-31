@@ -256,6 +256,16 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **门禁**：新增 `tools/test_v404_art_headless.gd`（**250 断言**）：表尺寸/透明度/零绿边、20 帧非空/不触格边/中心与脚底锚点、row4 末帧平躺判定、`.import` 无 mipmap/无损/过滤 Nearest、`PixelUnitSprite` 映射与实机 BattleScene 三敌及 Boss/随从纹理路径。接入 `run_headless_checks.sh` 第 16 步（bit `32768`）。顺手修 `test_t20_content_headless.gd` 一处偶发：对局前固定 `battle._rng.seed = 424242`（光照 bright 的 5% 暴击可能把 S 技打进 P3 带，导致 3 条断言偶发失败）。
 - **遗留**：`shield/ranged/caster/skirmisher/bruiser` 兵种仍共用 `enemy_*` 一张哥布林表与 `boss_*` 一张 Boss 表；若要按兵种区分贴图，可在 `PixelUnitSprite.sheet_path_for` 前按 `unit_states` 的 `archetype`（V4-02 数据已带）映射并参数化重导。
 
+### 2.9 基础音频系统（V4-05）
+
+- **资产**：`assets/audio/` 新增 16 个确定性程序化合成的 8-bit 风格 WAV（22050 Hz / 16-bit / 单声道 PCM，共 1.6 MB；生成脚本为工作区外 `generate_v405_audio.py`）。12 个 SFX：`ui_click`、`ui_confirm`、`hit_light`、`hit_heavy`、`crit`、`interrupt`、`s_craft`、`downed`、`haste`、`status`、`victory`、`defeat`；4 个 8.0 秒无缝循环 BGM：`bgm_town`、`bgm_dungeon`、`bgm_battle`、`bgm_boss`。Godot 导入生成 `.import`（`AudioStreamWAV`），BGM 在运行时 `duplicate()` 后设 `loop_mode = LOOP_FORWARD`。
+- **纯表现层 autoload**：`autoload/AudioManager.gd` 注册于 `project.godot [autoload]`，只消费 EventBus 事件，不读写 `scripts/combat/` 战斗状态或存档（仅 `user://audio_settings.cfg` 存本机静音/音量）。6 个 `AudioStreamPlayer` 组成 SFX 池轮转复用，1 个 BGM player 切曲；同曲重复请求为 no-op；音量按 `20·log10(v)` 转 dB。
+- **无头安全**：`DisplayServer.get_name() == "headless"` 时不创建任何 `AudioStreamPlayer`、不调用音频播放，仅维护 `_triggered` / `_last_sfx` / `_current_bgm` 逻辑计数，供门禁确定性验证事件路由。
+- **映射**：`damage` 按 `crit` → `crit`、伤害 ≥16 → `hit_heavy`、否则 `hit_light`；`cast_interrupted` → `interrupt`（对应 INTERRUPT!）、`downed` → `downed`、`displaced`/`delay_*`/`stress_break` → `status`、`haste_*` → `haste`。`BattleScene._begin_turn()` 在 `turn_type == "s_craft"` 时播 `s_craft`（S 技插队），`_on_skill_selected()` 播 `ui_click`。`EventBus.battle_ended` → `victory`/`defeat` 并切回 `bgm_dungeon`；`cycle_started` → `ui_confirm` + `bgm_town`。`MainController.show_screen()` 播 `ui_click` 并按屏幕选 BGM：`town/job/cycle` → `bgm_town`、`dungeon/camp` → `bgm_dungeon`、`battle` → `bgm_battle`（`pending_boss_id` 非空时为 `bgm_boss`）。
+- **静音开关**：`MainController._build_mute_button()` 在右上角（y=50..78，不遮挡顶栏立绘或委托按钮）创建常驻 `MuteButton`（「音效: 开 / 关」），点击调用 `AudioManager.toggle_mute()` 并同步文本；静音时停止全部 player 并拒绝新 SFX，解除静音后恢复当前 BGM；静音与 SFX/BGM 音量持久化到 `user://audio_settings.cfg`（ConfigFile）。
+- **门禁与验证**：新增 `tools/test_v405_audio_headless.gd`（**178 断言**）接入第 17 步（bit `65536`）：WAV 头/导入/资源路径/8 秒循环/事件与屏幕映射/EventBus 路由/静音与音量持久化/MuteButton 与 live BGM。实机 `--path` 运行首次暴露 `_load_stream` 漏 `sfx_` 前缀导致 `Resource file not found`（headless 因跳过播放未捕获），已修正并补入资源解析断言；实机日志零资源错误、6 个 SFX player + BGM player 正常播放。截图 `downloads/v405_town_audio_toggle.png`、`v405_boss_bgm.png`。17 步门禁全绿（2509 断言，`combined_exit_code=0`）。
+- **遗留**：音效为程序化芯片音，后续可替换为采样音源；本机无 WASAPI 输出设备时引擎会打印输出设备初始化错误（宿主环境限制，不影响无头门禁与有音频设备的机器）。
+
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -287,7 +297,7 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 ```text
 res://
 ├── AGENTS.md                       # AI 协作规范、命名约定与 WorkBuddy 门禁约束
-├── autoload/                       # 全局单例（只管状态与事件总线，不写具体表现）
+├── autoload/                       # 全局单例：EventBus / GameState / QuestManager / CycleManager / SaveManager / AudioManager（音频表现层）
 │   ├── EventBus.gd                 # days_advanced / battle_ended / cycle_started
 │   ├── GameState.gd                # CycleStateData 持有者与天数推进
 │   ├── CycleManager.gd             # 轮回结算、重置、继承隔离
@@ -301,7 +311,7 @@ res://
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / test_combat_headless.gd / test_cycle_quest_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（16 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（17 步；位掩码见脚本尾部说明）
 ```
 
 ---

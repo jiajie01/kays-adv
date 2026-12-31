@@ -31,7 +31,41 @@ func _ready() -> void:
 		EventBus.battle_ended.connect(Callable(self, "_on_battle_ended"))
 
 	_build_screens()
+	_build_mute_button()
 	show_screen(&"town")
+
+
+## V4-05: always-on audio toggle anchored at the top-right corner.
+func _build_mute_button() -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am == null:
+		return
+	var btn := Button.new()
+	btn.name = "MuteButton"
+	btn.anchor_left = 1.0
+	btn.anchor_top = 0.0
+	btn.anchor_right = 1.0
+	btn.anchor_bottom = 0.0
+	btn.offset_left = -112.0
+	btn.offset_top = 50.0
+	btn.offset_right = -12.0
+	btn.offset_bottom = 78.0
+	btn.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
+	btn.pressed.connect(Callable(self, "_on_mute_toggled"))
+	add_child(btn)
+	_refresh_mute_button(btn, bool(am.call("is_muted")))
+
+
+func _on_mute_toggled() -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	var btn := get_node_or_null("MuteButton") as Button
+	if am == null or btn == null:
+		return
+	_refresh_mute_button(btn, bool(am.call("toggle_mute")))
+
+
+func _refresh_mute_button(btn: Button, muted: bool) -> void:
+	btn.text = "音效: 关" if muted else "音效: 开"
 
 
 func _build_screens() -> void:
@@ -56,6 +90,14 @@ func _build_screens() -> void:
 func show_screen(id: StringName) -> void:
 	if not screens.has(id):
 		return
+	# V4-05: UI click + screen-specific BGM (boss theme for pending boss battles).
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null:
+		am.call("play_sfx", &"ui_click")
+		var is_boss := id == &"battle" and session != null and session.pending_boss_id != &""
+		var bgm := StringName(str(am.call("bgm_for_screen", id, is_boss)))
+		if bgm != &"":
+			am.call("play_bgm", bgm)
 	for key in screens:
 		screens[key].visible = (key == id)
 	current_screen_id = id

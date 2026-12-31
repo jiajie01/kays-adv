@@ -1234,6 +1234,11 @@ func _begin_turn() -> void:
 		return
 	active_actor = StringName(str(next["unit_id"]))
 	var turn_type := str(next.get("type", "normal"))
+	# V4-05: distinct S-Craft insertion cue when the AT queue grants a special turn.
+	if turn_type == "s_craft":
+		var audio := get_node_or_null("/root/AudioManager")
+		if audio != null:
+			audio.call("play_sfx", &"s_craft")
 	_active_turn_counts_in_round = turn_type != "s_craft"
 	_boss_counter_turn = turn_type == "s_craft" and active_actor == boss_id
 	if not unit_states.has(active_actor) or int(unit_states[active_actor].get("hp", 0)) <= 0:
@@ -1293,6 +1298,9 @@ func _on_skill_selected(index: int) -> void:
 		return
 	selected_skill_index = index
 	_last_hovered_skill_index = HOVER_NONE
+	var audio := get_node_or_null("/root/AudioManager")
+	if audio != null:
+		audio.call("play_sfx", &"ui_click")
 	_refresh_ui()
 
 

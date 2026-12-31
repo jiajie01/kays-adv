@@ -21,6 +21,7 @@ GameState="*res://autoload/GameState.gd"
 QuestManager="*res://autoload/QuestManager.gd"
 CycleManager="*res://autoload/CycleManager.gd"
 SaveManager="*res://autoload/SaveManager.gd"
+AudioManager="*res://autoload/AudioManager.gd"
 
 [display]
 
