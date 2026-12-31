@@ -48,6 +48,10 @@ var _cell_views: Dictionary = {}
 var _log_text: String = ""
 var _log_label: Label
 var _log_toggle: Button
+
+## V4-19 batch2 art wiring: current-actor halfbody portrait (soft load by actor/job/apology state).
+const HALFBODY_DIR := "res://assets/battle/halfbody/"
+var _halfbody_rect: TextureRect
 var _preview_label: Label
 var _rng: RandomNumberGenerator
 
@@ -446,6 +450,20 @@ func _build_ui() -> void:
 	lower.add_theme_constant_override("separation", 8)
 	root.add_child(lower)
 
+	# V4-19: current-actor halfbody portrait panel on the far left of the dashboard.
+	var half_panel := PanelContainer.new()
+	half_panel.name = "HalfbodyPanel"
+	half_panel.add_theme_stylebox_override("panel", UiTheme.battle_panel_box(UiTheme.BATTLE_EDGE, true, 1))
+	lower.add_child(half_panel)
+	_halfbody_rect = TextureRect.new()
+	_halfbody_rect.name = "HalfbodyRect"
+	_halfbody_rect.custom_minimum_size = Vector2(92, 114)
+	_halfbody_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_halfbody_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_halfbody_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_halfbody_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	half_panel.add_child(_halfbody_rect)
+
 	var roster_section := UiTheme.make_battle_section(lower, "小队态势 / 敌方情报", UiTheme.CYAN)
 	_roster_box = VBoxContainer.new()
 	_roster_box.add_theme_constant_override("separation", 2)
@@ -689,6 +707,46 @@ func _refresh_dashboard() -> void:
 		if hp <= max_hp * 0.3:
 			fill = UiTheme.GOLD
 		UiTheme.style_progress(bar, fill)
+	_refresh_halfbody()
+
+
+## V4-19 halfbody portrait: player actor wins, enemy turn falls back to first player unit, soft load.
+func _refresh_halfbody() -> void:
+	if _halfbody_rect == null:
+		return
+	var shown_uid := &""
+	if active_actor != &"" and unit_states.has(active_actor) and bool(unit_states[active_actor].get("is_player", false)):
+		shown_uid = active_actor
+	else:
+		for uid in unit_states:
+			if bool(unit_states[uid].get("is_player", false)):
+				shown_uid = uid
+				break
+	var tex := _halfbody_texture_for(shown_uid)
+	_halfbody_rect.texture = tex
+	_halfbody_rect.visible = tex != null
+
+
+func _halfbody_texture_for(uid: StringName) -> Texture2D:
+	var fname := ""
+	if uid == &"hero_2":
+		var tide: Dictionary = unit_states.get(uid, {})
+		var apology := bool(tide.get("tide_apology_state", false)) or int(tide.get("tide_weak_rounds", 0)) > 0
+		fname = "hero_2_apology.png" if apology else "hero_2.png"
+	elif uid == &"hero_1":
+		match JobTalentSystem.get_job_id(GameState.get_cycle_state()):
+			&"mage":
+				fname = "hero_1_mage.png"
+			&"archer":
+				fname = "hero_1_archer.png"
+			_:
+				fname = "hero_1.png"
+	if fname.is_empty():
+		return null
+	var path := HALFBODY_DIR + fname
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
 
 
 func _create_roster_row(uid: StringName) -> Dictionary:

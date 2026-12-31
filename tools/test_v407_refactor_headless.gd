@@ -39,6 +39,7 @@ func _run_tests() -> void:
 	_test_v412_sources()
 	await _test_live_contract()
 	await _test_v412_ui_ux_live()
+	await _test_v419_halfbody_live()
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for msg in _failures:
 		print("  FAIL: %s" % msg)
@@ -86,6 +87,97 @@ func _find_child_label(parent: Node, text: String) -> Label:
 
 
 ## V4-12: battle interaction refactor — layout / unified battle theme / richer hover preview / typed float text.
+func _test_v419_halfbody_live() -> void:
+	# Source-level wiring contract.
+	var scene_src := _read_text("res://scripts/ui/BattleScene.gd")
+	_assert_true(scene_src.contains("res://assets/battle/halfbody/"),
+		"V4-19 BattleScene references the halfbody asset directory")
+	_assert_true(scene_src.contains("_halfbody_texture_for") and scene_src.contains("_refresh_halfbody"),
+		"V4-19 BattleScene soft-loads the halfbody portrait by actor state")
+
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	main.call("show_screen", &"battle")
+	await process_frame
+	await process_frame
+	var battle: Control = (main.get("screens") as Dictionary)[&"battle"]
+	var session: GameSession = main.get("session")
+	battle.call("reset_battle")
+
+	var rect: TextureRect = battle.get("_halfbody_rect")
+	_assert_true(rect != null, "V4-19 battle screen owns the halfbody TextureRect")
+	if rect == null:
+		main.queue_free()
+		return
+	var panel := rect.get_parent() as Control
+	_assert_true(panel != null and String(panel.name) == "HalfbodyPanel",
+		"V4-19 halfbody portrait sits in its own dashboard panel")
+	var st: CycleStateData = (root.get_node_or_null("GameState") as Node).call("get_cycle_state")
+	var prev_job := st.protagonist_job_id
+
+	# Warrior default portrait.
+	st.protagonist_job_id = &"warrior"
+	session.apply_job_talents(st, false)
+	battle.set("active_actor", &"hero_1")
+	battle.call("_refresh_ui")
+	await process_frame
+	_assert_true(rect.visible and rect.texture != null, "V4-19 hero_1 warrior portrait is visible")
+	_assert_true(rect.texture != null and str(rect.texture.resource_path).contains("halfbody/hero_1.png"),
+		"V4-19 warrior job maps to hero_1.png")
+
+	# Mage / archer weapon variants follow the protagonist job.
+	st.protagonist_job_id = &"mage"
+	session.apply_job_talents(st, false)
+	battle.call("_refresh_ui")
+	await process_frame
+	_assert_true(rect.texture != null and str(rect.texture.resource_path).contains("hero_1_mage.png"),
+		"V4-19 mage job maps to hero_1_mage.png")
+	st.protagonist_job_id = &"archer"
+	session.apply_job_talents(st, false)
+	battle.call("_refresh_ui")
+	await process_frame
+	_assert_true(rect.texture != null and str(rect.texture.resource_path).contains("hero_1_archer.png"),
+		"V4-19 archer job maps to hero_1_archer.png")
+
+	# Mingyue normal vs apology state mirrors the battle sprite contract.
+	battle.set("active_actor", &"hero_2")
+	var states: Dictionary = battle.get("unit_states")
+	states[&"hero_2"]["tide_apology_state"] = false
+	states[&"hero_2"]["tide_weak_rounds"] = 0
+	battle.call("_refresh_ui")
+	await process_frame
+	_assert_true(rect.texture != null and str(rect.texture.resource_path).contains("halfbody/hero_2.png"),
+		"V4-19 hero_2 normal state maps to hero_2.png")
+	states[&"hero_2"]["tide_apology_state"] = true
+	battle.call("_refresh_ui")
+	await process_frame
+	_assert_true(rect.texture != null and str(rect.texture.resource_path).contains("hero_2_apology.png"),
+		"V4-19 apology state maps to hero_2_apology.png")
+	states[&"hero_2"]["tide_apology_state"] = false
+
+	# Enemy turn falls back to the first player portrait; enemies resolve to null.
+	battle.set("active_actor", &"enemy_1")
+	battle.call("_refresh_ui")
+	await process_frame
+	_assert_true(rect.visible and rect.texture != null, "V4-19 enemy turn falls back to a player portrait")
+	_assert_true(battle.call("_halfbody_texture_for", &"enemy_1") == null,
+		"V4-19 enemy units have no halfbody texture")
+	_assert_true(battle.call("_halfbody_texture_for", &"ghost_uid") == null,
+		"V4-19 unknown unit ids resolve to null (soft load)")
+
+	if panel != null:
+		var p_rect: Rect2 = panel.get_global_rect()
+		_assert_true(p_rect.size.y <= 132.0 and p_rect.position.y >= 480.0,
+			"V4-19 portrait panel stays inside the bottom dashboard strip")
+
+	# Restore the previous job so later screens see a clean state.
+	st.protagonist_job_id = prev_job
+	session.apply_job_talents(st, false)
+	main.queue_free()
+	await process_frame
+
+
 func _test_v412_sources() -> void:
 	var theme_src := _read_text("res://scripts/ui/UiTheme.gd")
 	var bar_src := _read_text("res://scripts/ui/ATBar.gd")
