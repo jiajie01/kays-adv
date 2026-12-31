@@ -45,4 +45,4 @@
 - 2026-12-31 | V3-01 | 78df22d54fd649d4f7ecb7999d03f5d99a5fbd41（基线提交）；批次 A 提交见下行 | 0 | P-09/P-10 提交锁基线；确认 unpack_mvp_archive.sh 与当前代码存在 M0 漂移（12/16 文件不一致、缺 project.godot 等），加入非空目录覆盖保护。遗留：脚本保留为 M0 历史快照（非当前工程一键导出器）。
 - 2026-12-31 | V3-02 | 55dc6bc80961be947a994a54cc17e847d924a945 | 0 | Godot 4.7.2 全屏实机 + OS 真实鼠标完成 O-02 全项核对并关闭 O-02；修复真机发现的 P-11（技能按钮移向格子预览回退普攻、禁用按钮 hover 捕获、暂离/继续战斗纯 UI 通路、DungeonMap 读取按钮）；门禁 13 步全绿合计 949 断言。
 
-- 2026-12-31 | V3-03, V3-04 | 批次 B 提交（hash 见补录行） | 0 | 生成并导入 hero_1~hero_4（另含 goblin、boss_warden 与接触阴影）48px×5 行×4 帧透明 PNG，`project.godot` 默认 Nearest；新增 `PixelUnitSprite.gd` 与 `UnitView`/`BattleScene` 动作状态接线；新增 `PartySpriteStrip` 统一营地/迷宫/据点顶栏锚点与阴影；闪白/飘字/INTERRUPT! 横幅避让 AT 条。门禁 13 步全绿，共 987 断言（test_o01_visual 83/83）。遗留：无。
+- 2026-12-31 | V3-03, V3-04 | 4e7d199187682165aaaf8c50ba96deb963462b3e | 0 | 生成并导入 hero_1~hero_4（另含 goblin、boss_warden 与接触阴影）48px×5 行×4 帧透明 PNG，`project.godot` 默认 Nearest；新增 `PixelUnitSprite.gd` 与 `UnitView`/`BattleScene` 动作状态接线；新增 `PartySpriteStrip` 统一营地/迷宫/据点顶栏锚点与阴影；闪白/飘字/INTERRUPT! 横幅避让 AT 条。门禁 13 步全绿，共 987 断言（test_o01_visual 83/83）。遗留：无。
