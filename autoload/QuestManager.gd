@@ -127,7 +127,8 @@ func _expire_quest(qid: StringName, state: CycleStateData, gs: Node) -> void:
 			state.world_flags.append(flag)
 
 	if tpl.expire_action == QuestData.ExpireAction.EVOLVE and tpl.evolve_to_quest_id != &"":
-		accept_quest(tpl.evolve_to_quest_id)
+		if accept_quest(tpl.evolve_to_quest_id) and EventBus != null:
+			EventBus.quest_evolved.emit(qid, tpl.evolve_to_quest_id, get_quest_title(tpl.evolve_to_quest_id))
 
 func complete_quest(quest_id: StringName) -> bool:
 	var tpl: QuestData = _templates.get(quest_id)
@@ -150,6 +151,8 @@ func complete_quest(quest_id: StringName) -> bool:
 	for flag in tpl.reward_flags:
 		if not state.world_flags.has(flag):
 			state.world_flags.append(flag)
+	if EventBus != null:
+		EventBus.quest_completed.emit(quest_id, tpl.title)
 	return true
 
 

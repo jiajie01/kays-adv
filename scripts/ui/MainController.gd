@@ -16,6 +16,11 @@ const SCREEN_PATHS: Dictionary = {
 var session: GameSession
 var screens: Dictionary = {}
 var current_screen_id: StringName = &""
+## V4-06: lightweight narrative banner + one-shot boss pre-battle cue.
+var _event_banner: Label
+var _event_banner_panel: PanelContainer
+var _banner_timer: float = 0.0
+var _announced_boss_id: StringName = &""
 
 
 func _ready() -> void:
@@ -29,10 +34,65 @@ func _ready() -> void:
 		EventBus.days_advanced.connect(Callable(self, "_on_days_advanced"))
 	if not EventBus.battle_ended.is_connected(Callable(self, "_on_battle_ended")):
 		EventBus.battle_ended.connect(Callable(self, "_on_battle_ended"))
+	# V4-06: quest completion / crisis evolution / boss pre-battle narrative cues.
+	EventBus.quest_completed.connect(Callable(self, "_on_quest_completed"))
+	EventBus.quest_evolved.connect(Callable(self, "_on_quest_evolved"))
+	EventBus.boss_announced.connect(Callable(self, "_on_boss_announced"))
 
 	_build_screens()
 	_build_mute_button()
+	_build_event_banner()
 	show_screen(&"town")
+
+
+func _exit_tree() -> void:
+	for sig in ["quest_completed", "quest_evolved", "boss_announced"]:
+		var cb := Callable(self, "_on_" + sig)
+		if EventBus.is_connected(sig, cb):
+			EventBus.disconnect(sig, cb)
+
+
+## V4-06: non-blocking event cue anchored under the mute button (top-right).
+func _build_event_banner() -> void:
+	_event_banner_panel = PanelContainer.new()
+	_event_banner_panel.name = "EventBannerPanel"
+	_event_banner_panel.anchor_left = 1.0
+	_event_banner_panel.anchor_top = 0.0
+	_event_banner_panel.anchor_right = 1.0
+	_event_banner_panel.anchor_bottom = 0.0
+	_event_banner_panel.offset_left = -460.0
+	_event_banner_panel.offset_top = 84.0
+	_event_banner_panel.offset_right = -12.0
+	_event_banner_panel.offset_bottom = 128.0
+	_event_banner_panel.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.PANEL_DARK, UiTheme.GOLD, 1, 6, 4
+	))
+	_event_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_event_banner = Label.new()
+	_event_banner.name = "EventBanner"
+	UiTheme.style_label(_event_banner, 14, UiTheme.GOLD)
+	_event_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_event_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_event_banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_event_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_event_banner_panel.add_child(_event_banner)
+	add_child(_event_banner_panel)
+	_event_banner_panel.visible = false
+
+
+func show_event_banner(text: String, seconds: float = 5.0) -> void:
+	if _event_banner == null or _event_banner_panel == null:
+		return
+	_event_banner.text = text
+	_event_banner_panel.visible = true
+	_banner_timer = maxf(0.5, seconds)
+
+
+func _process(delta: float) -> void:
+	if _banner_timer > 0.0:
+		_banner_timer = maxf(0.0, _banner_timer - delta)
+		if _banner_timer <= 0.0 and _event_banner_panel != null:
+			_event_banner_panel.visible = false
 
 
 ## V4-05: always-on audio toggle anchored at the top-right corner.
@@ -90,14 +150,21 @@ func _build_screens() -> void:
 func show_screen(id: StringName) -> void:
 	if not screens.has(id):
 		return
+	var is_boss := id == &"battle" and session != null and session.pending_boss_id != &""
 	# V4-05: UI click + screen-specific BGM (boss theme for pending boss battles).
 	var am := get_node_or_null("/root/AudioManager")
 	if am != null:
 		am.call("play_sfx", &"ui_click")
-		var is_boss := id == &"battle" and session != null and session.pending_boss_id != &""
 		var bgm := StringName(str(am.call("bgm_for_screen", id, is_boss)))
 		if bgm != &"":
 			am.call("play_bgm", bgm)
+	# V4-06: announce the final boss once when entering its battle screen.
+	if is_boss:
+		if _announced_boss_id != session.pending_boss_id:
+			_announced_boss_id = session.pending_boss_id
+			_on_boss_announced(session.pending_boss_id)
+	else:
+		_announced_boss_id = &""
 	for key in screens:
 		screens[key].visible = (key == id)
 	current_screen_id = id
@@ -177,10 +244,34 @@ func _on_battle_ended(result: Dictionary) -> void:
 	session.last_battle_result = result
 	if bool(result.get("victory", false)):
 		session.battles_won += 1
-		var completed: Array = QuestManager.report_battle_result(result)
+		# V4-06: quest completion cues are emitted by QuestManager via EventBus.
+		QuestManager.report_battle_result(result)
 		session.log_event("战斗胜利，获得战利品。")
-		for qid in completed:
-			session.log_event("委托完成：%s" % QuestManager.get_quest_title(StringName(str(qid))))
 	else:
 		session.retreats += 1
 		session.log_event("战斗失利，小队撤退。")
+
+
+## V4-06: quest completion cue (log + brief on-screen banner).
+func _on_quest_completed(_quest_id: StringName, title: String) -> void:
+	if session == null:
+		return
+	session.log_event("委托完成：%s" % title)
+	show_event_banner("委托完成 · %s" % title)
+
+
+## V4-06: crisis evolution cue when an expired quest spawns its successor.
+func _on_quest_evolved(from_id: StringName, _to_quest_id: StringName, title: String) -> void:
+	if session == null:
+		return
+	session.log_event("危机演化：%s → %s" % [QuestManager.get_quest_title(from_id), title])
+	show_event_banner("危机演化 · %s" % title)
+
+
+## V4-06: final boss pre-battle cue.
+func _on_boss_announced(boss_id: StringName) -> void:
+	if session == null:
+		return
+	var label := "终末守望者" if boss_id == &"boss_abyss_warden" else str(boss_id)
+	session.log_event("战前提示：%s 已在深处苏醒。" % label)
+	show_event_banner("决战将至 · %s" % label, 6.0)

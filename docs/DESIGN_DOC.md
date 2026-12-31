@@ -266,13 +266,23 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **门禁与验证**：新增 `tools/test_v405_audio_headless.gd`（**178 断言**）接入第 17 步（bit `65536`）：WAV 头/导入/资源路径/8 秒循环/事件与屏幕映射/EventBus 路由/静音与音量持久化/MuteButton 与 live BGM。实机 `--path` 运行首次暴露 `_load_stream` 漏 `sfx_` 前缀导致 `Resource file not found`（headless 因跳过播放未捕获），已修正并补入资源解析断言；实机日志零资源错误、6 个 SFX player + BGM player 正常播放。截图 `downloads/v405_town_audio_toggle.png`、`v405_boss_bgm.png`。17 步门禁全绿（2509 断言，`combined_exit_code=0`）。
 - **遗留**：音效为程序化芯片音，后续可替换为采样音源；本机无 WASAPI 输出设备时引擎会打印输出设备初始化错误（宿主环境限制，不影响无头门禁与有音频设备的机器）。
 
+### 2.10 营火对话动态化与轻量事件演出（V4-06）
+
+- **纯逻辑对话层**：`scripts/dungeon/CampResolver.gd`（`RefCounted`）保留 `HEAL_RATIO` / `STRESS_RELIEF` / `resolve_rest()` 核心契约与 `rng` 注入，新增按队伍人数切换的对话视角与台词池：
+  - `dialogue_mode(roster)`：`<=1` → `solo`（单人独白，凯自省）、`==2` → `duo`（双人互动，凯与溟月分工/节拍）、`>=3` → `squad`（小队闲谈）；`dialogue_mode_label()` 输出中文视角标签，`dialogue_pool()` 供 `resolve_rest()` 按注入 `rng` 确定性抽句（`SOLO_DIALOGUES` / `DUO_DIALOGUES` / `SQUAD_DIALOGUES` 各 3 条，保留旧 `DIALOGUES` 兜底）。
+  - `role_lines(roster, supplies_left)`：按角色与休整后补给生成附加台词（溟月 ≥3 充足「共鸣频道已经对齐啦～」、≤1 低补给「对不起，白饭不够，潮汐要散掉啦……」、2 中性新句；单人凯高/低补给各一句；无溟月多人队通用同伴句），并作为 `resolve_rest()` 返回的 `role_lines` 与 `dialogue_mode` 一起输出（失败时 `dialogue_mode=&"none"`、`role_lines=[]`）。
+  - `context_hint(context)`：纯函数按 `boss_pending > evolved_title > completed_title > urgent_title > calm` 优先级返回 5 类简短形势提示（`HINT_BOSS` / `HINT_EVOLVED` / `HINT_COMPLETED` / `HINT_URGENT` / `HINT_CALM`），不读写全局状态。
+- **营火界面**：`scripts/ui/CampView.gd` 新增「对话视角」标签（`_mode_label`）与「火光形势」区（`_hint_label`）；`_camp_context()` 从 `session.event_log` 倒序提取最近的「危机演化：」/「委托完成：」标题，并从 `CycleStateData.quest_states` 取最紧的 active 倒计时，连同 `session.pending_boss_id` 组成上下文交给 `CampResolver.context_hint()`。`_on_rest()` 将「主台词 + `role_lines`」组合进 `_dialogue_label`，形势提示独立显示在「火光形势」区避免重复；替换原先写死在 UI 层的两句溟月条件台词（字符串保持一致，旧测试契约不破）。
+- **轻量事件演出**：`EventBus` 新增 `quest_completed(quest_id, title)`、`quest_evolved(from_id, to_quest_id, title)`、`boss_announced(boss_id)` 三个信号。`QuestManager.complete_quest()` 与 `_expire_quest()` 的 `EVOLVE` 分支分别 emit 完成/演化信号；`MainController` 订阅并在右上角静音按钮下方（y=84..128，不遮挡顶栏与按钮、不拦截鼠标）以 `EventBannerPanel/EventBanner` 显示 5~6 秒短横幅，同时统一写入 `session.event_log`（委托完成日志由信号统一处理，避免与 `_on_battle_ended` 重复）。Boss 战前经 `show_screen(&"battle")` 且 `pending_boss_id` 非空时一次性触发「决战将至 · 终末守望者」横幅与战前日志（`_announced_boss_id` 去重），`_exit_tree()` 断开三个新信号避免残留实例回调。
+- **门禁与验证**：新增 `tools/test_v406_camp_dialogue_headless.gd`（**105 断言**）接入 `run_headless_checks.sh` 第 18 步（bit `131072`）：覆盖三档视角/台词池/角色附加台词/形势提示优先级、`rng` 注入确定性与 30 种子池覆盖、核心回血与降压不回归、QuestManager 信号与危机演化自动接取、live MainController 横幅布局与三类事件、CampView 单人/双人视角切换与对话/提示联动。
+
 ---
 
 ## 三、 探索、委托与轮回系统
 
 ### 3.1 探索循环（暗黑地牢味）
 * **光照与补给**：探索步数消耗天数与光照；亮度影响遇敌率、暴击/压力增幅与隐藏事件检定。
-* **营地休整**：消耗天数与补给进行回血/降压，并触发同伴短对话补充羁绊感。
+* **营地休整**：消耗天数与补给进行回血/降压，并按队伍人数/角色与补给触发动态营火对话（V4-06），结合委托完成/危机演化/Boss 战前形势提示补充羁绊感。
 * **撤退与保留**：允许随时撤退保留大部分战利品，但委托倒计时仍按消耗天数推进。
 
 ### 3.2 委托系统（`QuestData` 静态配置 + `QuestRuntime` 动态存档）
@@ -298,10 +308,10 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 res://
 ├── AGENTS.md                       # AI 协作规范、命名约定与 WorkBuddy 门禁约束
 ├── autoload/                       # 全局单例：EventBus / GameState / QuestManager / CycleManager / SaveManager / AudioManager（音频表现层）
-│   ├── EventBus.gd                 # days_advanced / battle_ended / cycle_started
+│   ├── EventBus.gd                 # days_advanced / battle_ended / cycle_started / combat_event / quest_completed / quest_evolved / boss_announced
 │   ├── GameState.gd                # CycleStateData 持有者与天数推进
 │   ├── CycleManager.gd             # 轮回结算、重置、继承隔离
-│   └── QuestManager.gd             # 委托接取、倒计时监听与演化
+│   └── QuestManager.gd             # 委托接取、倒计时监听、演化与叙事事件发出
 ├── data/skills/mvp_skills.json     # 技能静态配置源（由脚本批量导成 .tres）
 ├── data/encounters/encounters.json # V4-02 普通遭遇配置表（敌人 + 地形）
 ├── scripts/
@@ -311,7 +321,7 @@ res://
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / test_combat_headless.gd / test_cycle_quest_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（17 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（18 步；位掩码见脚本尾部说明）
 ```
 
 ---

@@ -5,7 +5,9 @@ signal navigate(screen_id: StringName)
 var session: GameSession
 var _status_label: Label
 var _rule_label: Label
+var _mode_label: Label
 var _dialogue_label: Label
+var _hint_label: Label
 var _log_label: Label
 var _party_box: VBoxContainer
 var _party_rows: Dictionary = {}
@@ -34,7 +36,11 @@ func _ready() -> void:
 	party_section.add_child(_party_box)
 
 	var dialogue_section := UiTheme.make_section(root, "营火对话", UiTheme.PURPLE)
+	_mode_label = UiBuilder.add_label(dialogue_section, "", 12, UiTheme.CYAN)
 	_dialogue_label = UiBuilder.add_label(dialogue_section, "", 15, UiTheme.GOLD)
+
+	var hint_section := UiTheme.make_section(root, "火光形势", UiTheme.RED)
+	_hint_label = UiBuilder.add_label(hint_section, "", 13, UiTheme.CYAN)
 
 	var log_section := UiTheme.make_section(root, "营地记录", UiTheme.GOLD)
 	_log_label = UiBuilder.add_label(log_section, "", 13)
@@ -66,6 +72,14 @@ func refresh() -> void:
 	_refresh_party_rows()
 	if _party_strip != null:
 		_party_strip.refresh_from_roster(session.roster)
+	# V4-06: dynamic camp dialogue perspective and situation cue.
+	if _mode_label != null:
+		var mode := CampResolver.dialogue_mode(session.roster)
+		_mode_label.text = "对话视角：%s（%d 人）" % [
+			CampResolver.dialogue_mode_label(mode), session.roster.size()
+		]
+	if _hint_label != null:
+		_hint_label.text = CampResolver.context_hint(_camp_context())
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 5))
 	_log_label.text = "记录：\n" + "\n".join(tail)
 
@@ -99,6 +113,44 @@ func _refresh_party_rows() -> void:
 		bar.value = clampf(float(hp) / float(max_hp), 0.0, 1.0) * 100.0
 
 
+## V4-06: collects structured camp context for the pure CampResolver.context_hint().
+func _camp_context() -> Dictionary:
+	var ctx := {
+		"boss_pending": session.pending_boss_id != &"",
+		"evolved_title": "",
+		"completed_title": "",
+		"urgent_title": "",
+		"urgent_days_left": 0,
+	}
+	var evolve_marker := "危机演化："
+	var complete_marker := "委托完成："
+	for i in range(session.event_log.size() - 1, -1, -1):
+		var line := str(session.event_log[i])
+		if str(ctx["evolved_title"]).is_empty() and line.contains(evolve_marker):
+			var tail := line.substr(line.find(evolve_marker) + evolve_marker.length())
+			var arrow := tail.find(" → ")
+			ctx["evolved_title"] = tail.substr(arrow + 3) if arrow >= 0 else tail
+		if str(ctx["completed_title"]).is_empty() and line.contains(complete_marker):
+			ctx["completed_title"] = line.substr(line.find(complete_marker) + complete_marker.length())
+		if not str(ctx["evolved_title"]).is_empty() and not str(ctx["completed_title"]).is_empty():
+			break
+	var st: CycleStateData = GameState.get_cycle_state()
+	if st != null:
+		var best_days := 1 << 30
+		for key in st.quest_states.keys():
+			var entry = st.quest_states[key]
+			if not (entry is Dictionary) or String(entry.get("status", "")) != "active":
+				continue
+			var days_left := int(entry.get("days_left", 0))
+			if days_left <= 0 or days_left >= best_days:
+				continue
+			var qid := StringName(String(entry.get("quest_id", key)))
+			best_days = days_left
+			ctx["urgent_title"] = QuestManager.get_quest_title(qid)
+			ctx["urgent_days_left"] = days_left
+	return ctx
+
+
 func _on_rest() -> void:
 	var rng := RandomNumberGenerator.new()
 	var result := session.camp_resolver.resolve_rest(
@@ -110,12 +162,11 @@ func _on_rest() -> void:
 
 	session.set_supplies(int(result["supplies_left"]))
 	GameState.advance_days(int(result["days_spent"]))
+	# V4-06: dynamic dialogue pool by party size + role-aware follow-up.
+	# Situational hint is rendered in its own "火光形势" section (avoid duplication).
 	var dialogue_text := str(result["dialogue"])
-	if TideResonanceSystem.roster_has_tide_sorceress(session.roster):
-		if TideResonanceSystem.is_supply_sufficient(session.get_supplies()):
-			dialogue_text += "\n溟月：「收到，共鸣频道已经对齐啦～」"
-		elif TideResonanceSystem.is_supply_low(session.get_supplies()):
-			dialogue_text += "\n溟月：「对不起，白饭不够，潮汐要散掉啦……」"
+	for line in result.get("role_lines", []):
+		dialogue_text += "\n" + str(line)
 	_dialogue_label.text = dialogue_text
 	var summary: Array[String] = []
 	for entry in result["results"]:
