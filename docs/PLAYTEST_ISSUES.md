@@ -48,7 +48,7 @@
 
 ```bash
 GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_headless_checks.sh
-# 期望输出 combined_exit_code=0（21 步，3028 项断言）；重点看 logs/test_p0_wiring_feedback.log 全通过、logs/test_save.log 无 ERROR 行、logs/test_v409_full_cycle.log = Passed: 147 | Failed: 0
+# 期望输出 combined_exit_code=0（22 步，3708 项断言）；重点看 logs/test_p0_wiring_feedback.log 全通过、logs/test_save.log 无 ERROR 行、logs/test_v409_full_cycle.log = Passed: 151 | Failed: 0、logs/test_v410_observations.log = Passed: 194 | Failed: 0
 ```
 
 ---
@@ -97,7 +97,7 @@ GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_h
 - **布局**：据点（开局 / 演化后 / 二周目）、转职天赋、迷宫（进入 / 取宝后）、战斗、Boss 战、营地、轮回结算共 10 个屏幕状态 `_layout_overflow` 全为空。
 - **存档与继承**：Meta（天赋 / 遗物 / 羁绊 / 天赋点）跨轮回保留，Cycle Local（金币 / 声望 / 委托 / 世界旗标 / 路线 / 补给 / 队伍状态）重置。
 
-### 5.4 观察项（未修复，登记备查）
+### 5.4 观察项（登记于 V4-09；O-05 ~ O-08 已在 V4-10 全部收束，见第六章）
 
 | 编号 | 说明 | 建议 |
 |---|---|---|
@@ -106,4 +106,29 @@ GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_h
 | O-07 | 本轮回 3 场战斗均 2 回合结束（含 Boss），节奏偏快；双人满血 + 天赋 + 恢复点下 Boss 100 HP 压力有限 | 与 V4-03 满血矩阵 100% 的模拟结论一致；待兵种 AI 分化 / Boss 多阶段后再评估 |
 | O-08 | 长期遗留：敌方 AI 统一普攻、5 兵种共用 2 张贴图、音频为程序化芯片音 | 已登记于 `docs/V0_4_TASK_LEDGER.md` 现状盘点 |
 
-> **复验命令**：`GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_headless_checks.sh` → 期望 `combined_exit_code=0`（21 步 / 3028 断言），其中 `logs/test_v409_full_cycle.log` 应为 `Passed: 147 | Failed: 0`。
+> **复验命令**：`GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_headless_checks.sh` → 期望 `combined_exit_code=0`（22 步 / 3708 断言），其中 `logs/test_v409_full_cycle.log` 应为 `Passed: 151 | Failed: 0`。
+
+---
+
+## 六、V4-10 观察项收束验收（O-05 ~ O-08，2026-12-31）
+
+### 6.1 变更清单
+
+| 编号 | 处理 | 落点 |
+|---|---|---|
+| O-05 | 遗产代币改累计进度：Meta `legacy_progress`（0..19）结转已折算余数；结算界面 / 据点显示「累计进度 x/20」与折算预览；存档校验 `invalid_legacy_progress` | `CycleStateData`、`FacilitySystem.compute/settle_reputation_inheritance`、`CycleManager`、`SaveManager`、`CycleSummary`、`TownHub` |
+| O-06 | 进入轮回结算时 `clear_event_banner()` 立即收起 Boss/委托横幅，结算首行 Meta 文字不再被遮挡 | `MainController.clear_event_banner()` / `show_screen(&"cycle")` |
+| O-07 / O-08a | 兵种 AI 分化（纯逻辑 `EnemyIntentSystem`）：盾击 0.95x + AT 延迟 4 / 投石 1.0x 直线 2 格 / 扰袭 1.0x + AT 延迟 2 / 头目普攻 ↔ 重砸 1.3x 交替 / 咒术师读条「深渊咒炎」1.35x 菱格半径 1 + 10 压力（起始 AT 45），被 2 格击退或眩晕打断后下一动只能「反噬」0.5x；Boss 仍走 `BossPhaseController` | `scripts/combat/EnemyIntentSystem.gd`（新增，纯 `RefCounted`）、`BattleScene`、`tools/balance_sim.gd` |
+| O-08b | 新增 4 张 256×320 兵种帧表（`goblin_shield.png` / `goblin_slinger.png` / `goblin_warlock.png` / `goblin_brute.png`），按 `unit_states.archetype` 选表，未知回落 `goblin.png` | `assets/battle/enemies/*`、`PixelUnitSprite`、`UnitView`、`BattleScene` |
+| O-08c | 音频生成改为乐器化合成（拨弦 / 模态 / 弦乐群 / 簧片 / 管风琴 / 滤波噪声鼓组 / 卷积混响），覆盖同名 16 个 WAV；22050 Hz / 16-bit / mono、BGM 8.000 s 循环契约不变 | 工作区外 `generate_v405_audio.py`（旧版备份 `generate_v405_audio_chip_v1.py.bak`）→ `assets/audio/*.wav` |
+
+### 6.2 数据与验证
+
+- **平衡对照**（30 种子整轮，无天赋，`pre_boss_heal=0.30`）：新 AI `solo 战士 97% / 法师 100% / 弓手 30% / duo 战士 100% / 法师 17% / 弓手 0%`；HEAD 旧版基线 `97% / 100% / 30% / 100% / 17% / 0%`（一致）。`pre_boss_heal=0`：两版同为 `13% / 3% / 0% / 100% / 0% / 0%`。双通用天赋整轮全 100%。满血矩阵 12 种子 30 组合全 100%，回合数较 V4-09 实机「三战均 2 回合」拉长（`abyss_cult` 约 3.0 回合、Boss 约 3~5 回合）。
+- **无头实机链路**（`test_v410_headless.gd`，194 断言）：`abyss_cult` 中 `enemy_2` 咒术师 `_enemy_turn` → 日志「开始吟唱「深渊咒炎」……（读条中：击退 2 格或眩晕可打断）」、AT 进度 45、`cast_skill_id = enemy_cinder_glyph`；`_resolve_enemy_cast` → 双英雄受伤、压力各 +18（`stress_delta 10` + 敌对命中 8）、`ai_actions = 1`；再次读条后 `hero_1` 2 格击退（撞墙）→ 日志「的读条被打断！」「的吟唱被打断，下一动只能反噬！」、`is_casting = false`、`ai_recast_block = 1`；下一动日志「发动「反噬」（读条被打断）」、`ai_actions = 2`、block 归零；再下一动恢复读条。
+- **O-05 实测**：`legacy_progress` 默认 0；20 声望 × 50% = 10 → `legacy_gain 0 / progress_after 10`；再 20 声望 → `progress_total 20 / legacy_gain 1 / progress_after 0`；14 声望 × 3 轮 → 7 + 7 + 7 = 21 → +1 代币余 1。存档 `validate_state` 接受 0/19、拒绝 -1/20（`invalid_legacy_progress`），`save_game` 拒绝越界，临时槽往返保留 `legacy_progress`；`CycleManager.start_next_cycle()` 结转 6 + 10 = 16 且对越界 45 clamp 为 19；真实 UI 结算回调后 cycle 3 / 代币 0 / 进度 16 / 声望 0，日志「累计进度 6/20 → +0 遗产代币（进度余 16/20）」。
+- **门禁**：`run_headless_checks.sh` 第 22 步（bit `2097152`，`test_v410_observations`），**22 步全绿，`combined_exit_code=0`，3708 断言，0 SCRIPT ERROR**（`test_v404_art` 250→732、`test_v409_full_cycle` 147→151、`test_v405_audio` 178 不变、`test_v410_observations` 194）。
+- **实机截图**（真实窗口 `--path`，`capture_v410.gd`）：`downloads/v410_01_battle_patrol.png`（斥候 / 盾卫 / 头目三张不同贴图）、`v410_02_battle_shield_outpost.png`（塔盾盾卫 ×2 + 兜帽投石手）、`v410_03_battle_abyss_cult.png`（盾卫 + 紫袍咒术师 ×2）、`v410_04_town_legacy_progress.png`（据点摘要「遗产 0（6/20）」）、`v410_05_cycle_progress_no_banner.png`（结算屏「遗产代币 0（累计进度 6/20）」与「声望 20（按 50% 折算 10，累加进度 6/20 → 本轮 +0 遗产代币，结算后进度 16/20）」，右上角无横幅残留）。
+- 宿主日志中的 WASAPI 初始化错误仍为无音频设备宿主限制，不影响无头门禁；`scripts/combat/` 既有的 `CombatResolver` / `ATQueue` / `GridBoard` 公式与 `data/` 未改动（仅新增纯逻辑 `EnemyIntentSystem.gd`）。
+
+> **复验命令**：`GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_headless_checks.sh` → 期望 `combined_exit_code=0`（22 步 / 3708 断言），`logs/test_v410_observations.log` 应为 `Passed: 194 | Failed: 0`。

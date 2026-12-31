@@ -265,6 +265,7 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **静音开关**：`MainController._build_mute_button()` 在右上角（y=50..78，不遮挡顶栏立绘或委托按钮）创建常驻 `MuteButton`（「音效: 开 / 关」），点击调用 `AudioManager.toggle_mute()` 并同步文本；静音时停止全部 player 并拒绝新 SFX，解除静音后恢复当前 BGM；静音与 SFX/BGM 音量持久化到 `user://audio_settings.cfg`（ConfigFile）。
 - **门禁与验证**：新增 `tools/test_v405_audio_headless.gd`（**178 断言**）接入第 17 步（bit `65536`）：WAV 头/导入/资源路径/8 秒循环/事件与屏幕映射/EventBus 路由/静音与音量持久化/MuteButton 与 live BGM。实机 `--path` 运行首次暴露 `_load_stream` 漏 `sfx_` 前缀导致 `Resource file not found`（headless 因跳过播放未捕获），已修正并补入资源解析断言；实机日志零资源错误、6 个 SFX player + BGM player 正常播放。截图 `downloads/v405_town_audio_toggle.png`、`v405_boss_bgm.png`。17 步门禁全绿（2509 断言，`combined_exit_code=0`）。
 - **遗留**：音效为程序化芯片音，后续可替换为采样音源；本机无 WASAPI 输出设备时引擎会打印输出设备初始化错误（宿主环境限制，不影响无头门禁与有音频设备的机器）。
+- **V4-10（O-08c）音源升级**：为收束「程序化芯片音」遗留，生成脚本改为乐器化合成（拨弦 / 模态 / 弦乐群 / 簧片 / 管风琴 / 滤波噪声鼓组 / 卷积混响，见 2.14），覆盖同名 16 个 WAV；采样率 / 位深 / 声道、SFX 时长上限 1.2 s 与 BGM 8.000 s 循环契约不变，`test_v405_audio` 178 断言保持全过。
 
 ### 2.10 营火对话动态化与轻量事件演出（V4-06）
 
@@ -309,6 +310,28 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 
 ---
 
+### 2.14 试玩观察项收束：遗产累计进度、横幅收束、兵种 AI 与采样化音色（V4-10 / O-05 ~ O-08）
+
+- **O-05 遗产代币累计进度**：`CycleStateData` 新增 Meta 字段 `legacy_progress: int = 0`（0..19，已折算但不足 1 枚遗产代币的声望余数，跨轮回保留，旧存档缺省 0 兼容）。`FacilitySystem.compute_reputation_inheritance()` 返回完整账本：`reputation` / `rate` / `inherited_reputation` / `legacy_gain` / `progress_before` / `progress_total`（= 结转 + 本轮折算）/ `progress_after` / `tokens_before` / `tokens_after` / `rep_per_token`；`settle_reputation_inheritance()` 同时写回 `legacy_tokens += legacy_gain`、`legacy_progress = progress_after` 并清零 `reputation`；`CycleManager.start_next_cycle()` 复制并 clamp `legacy_progress`（0..19）。`SaveManager.validate_state()` 新增 `invalid_legacy_progress`（<0 或 ≥20 拒绝存档）。界面：`CycleSummary` Meta 行显示「遗产代币 N（累计进度 x/20）」、Local 行显示「按 50% 折算 y，累加进度 a/20 → 本轮 +g 遗产代币，结算后进度 b/20」，切换轮回日志写明「折算 / 累计进度 / +g 代币 / 进度余」；`TownHub` 摘要行显示「遗产 N（x/20）」。示例：单轮 20 声望 = 折算 10 → 进度 10/20（0 枚代币但进度不丢）；下一轮再 20 声望 → 10 + 10 = 20 → +1 代币、进度归 0。
+- **O-06 事件横幅收束**：`MainController.clear_event_banner()`（计时清零 + 面板隐藏）；`show_screen(&"cycle")` 开头调用，使 Boss/委托完成横幅不再压在结算首行 Meta 文字上；其他屏切换不主动清除（保留原 5 秒自动消失行为），清除后可再次 `show_event_banner()`。
+- **O-07 / O-08a 兵种 AI 与读条施法**（不改 `CombatResolver` / `ATQueue` / `GridBoard` 核心数学）：新增纯逻辑 `scripts/combat/EnemyIntentSystem.gd`（`RefCounted`），`choose_intent(unit)` 按 `archetype` 输出符合既有 `resolve_action` 契约的 action spec；`ai_actions` / `ai_recast_block` 计数只存战场内 `unit_states`（不写档、不落 roster）。Boss 仍走 `BossPhaseController`，无/未知 archetype 回落普通攻击。
+
+| 兵种 | 行动 | 倍率 / 形态 / 附加 |
+| --- | --- | --- |
+| `shield` 盾卫 | 每动「盾击」`shield_bash` | 0.95x 单体 + `delay_at 4`（AT 延迟） |
+| `ranged` 投石手 | 每动「投石」`ranged_shot` | 1.0x `line` 直线 半径 2 |
+| `skirmisher` 斥候 | 每动「扰袭」`skirmisher_harass` | 1.0x 单体 + `delay_at 2`（AT 延迟） |
+| `bruiser` 头目 | 普攻 ↔「重砸」`bruiser_heavy` 交替（每第 2 个行动） | 普攻 1.0x；重砸 1.3x 单体 |
+| `caster` 咒术师 | 读条「深渊咒炎」`enemy_cinder_glyph`：`ATQueue.begin_cast`（起始 AT 45）→ 下一 AT 回合 `cast_resolve` | 1.35x `diamond` 半径 1 + `stress_delta 10` |
+| 未知 / 无 archetype | 普通攻击 | 1.0x 单体 |
+
+  咒术师读条中被 2 格击退或眩晕打断（既有 `CombatResolver` → `ATQueue.cancel_cast_if_needed` → `cast_interrupted` 事件）后，`BattleScene._execute_action` 调 `EnemyIntentSystem.on_cast_interrupted()` 置 `ai_recast_block = 1`，下一动只能打弱化的「反噬」`caster_jab`（0.5x），随后恢复读条。`BattleScene._enemy_turn()` 改走 `EnemyIntentSystem.choose_intent`；`_begin_turn()` 收到 `cast_resolve` 交 `_resolve_enemy_cast()`；`_execute_action` 末尾对非玩家调用 `record_action()`。`tools/balance_sim.gd` 镜像同一逻辑（`turn_consumed` / `cast_resolve` / `_enemy_cast_resolve` / `cast_interrupted` 钩子）。倍率经与 HEAD 旧版基线对照调参：30 种子整轮无天赋胜率 `solo 战士 97% / 法师 100% / 弓手 30% / duo 战士 100% / 法师 17% / 弓手 0%`（旧版 `97/100/30/100/17/0` 一致）；`pre_boss_heal=0` 下两版同为 `13/3/0/100/0/0`；双通用天赋整轮全 100%。满血矩阵 12 种子 30 组合全 100%，回合数因读条/延迟/重砸而拉长（`abyss_cult` 约 3 回合、Boss 约 3~5 回合）。
+- **O-08b 五兵种专属敌方帧表**：新增 4 张 256×320 RGBA 4×5 帧表（同一 `process_enemy_sheet.py` 管线，每帧 64×64，脚底锚点 (32,54)）：`assets/battle/enemies/goblin_shield.png`（塔盾盾卫）、`goblin_slinger.png`（兜帽投石手）、`goblin_warlock.png`（紫袍咒术师）、`goblin_brute.png`（巨棒头目）；`goblin.png` 保留为斥候/默认表。`PixelUnitSprite.ENEMY_ARCH_SHEET_PATHS` + `enemy_sheet_path_for(archetype)` + `sheet_path_for_unit(unit_id, job_id, archetype)` 映射 `skirmisher→goblin` / `shield→goblin_shield` / `ranged→goblin_slinger` / `caster→goblin_warlock` / `bruiser→goblin_brute`，未知 archetype 回落 `goblin.png`；`PixelUnitSprite.set_unit(..., archetype)` 把 archetype 纳入早退判定；`UnitView.setup/sync_unit_sprite` 增加可选 `archetype` 参数并透传；`BattleScene._refresh_ui()` 从 `unit_states[uid].archetype` 传入。`test_v404_art` 扩展为 6 张表契约 + 映射 + 4 套遭遇的实机贴图断言（250→732 断言）。
+- **O-08c 音频采样化升级**：重写工作区外 `generate_v405_audio.py`（原芯片音版本备份为 `generate_v405_audio_chip_v1.py.bak`），改用乐器化合成音色：Karplus-Strong 拨弦（竖琴/鲁特/贝斯）、模态击弦（马林巴/木鱼/钟铃）、失谐加法弦乐群、簧片/管风琴叠层、滤波噪声鼓组（底鼓扫频 / 军鼓腔体+响弦 / 踩镲 / 沙锤 / 气扫）、合成脉冲卷积混响与零相位 FFT 音色塑形；**资产契约不变**：同名 12 SFX + 4 BGM、22050 Hz / 16-bit / 单声道 PCM、BGM 精确 8.000 s（176400 采样，首尾 4 ms / 30 ms 淡入淡出保证循环无缝）、SFX 时长 0.03~1.2 s。`test_v405_audio` 178 断言保持全过。
+- **门禁与验收**：新增 `tools/test_v410_headless.gd`（**194 断言**）接入 `run_headless_checks.sh` 第 22 步（bit `2097152`），覆盖 `legacy_progress` 账本/存档校验/轮回结转/UI 文案与真实结算回调、横幅收束（含再次显示）、`EnemyIntentSystem` 五兵种契约 + bruiser 节奏 + caster 状态机 + 未知回落、`BattleScene` 实机 `abyss_cult` 读条 → 结算 → 击退打断 → 反噬 → 恢复读条全链路、按 archetype 的贴图绑定。22 步门禁全绿（`combined_exit_code=0`，0 SCRIPT ERROR，**3708 断言**）；`test_v409_full_cycle` 147→151 断言。实机窗口截图：`downloads/v410_01_battle_patrol.png`（斥候 / 盾卫 / 头目）、`v410_02_battle_shield_outpost.png`（盾卫×2 + 投石手）、`v410_03_battle_abyss_cult.png`（盾卫 + 咒术师×2）、`v410_04_town_legacy_progress.png`（据点「遗产 0（6/20）」）、`v410_05_cycle_progress_no_banner.png`（结算显示累计进度 6/20 且无横幅残留）。
+
+---
+
 ## 三、 探索、委托与轮回系统
 
 ### 3.1 探索循环（暗黑地牢味）
@@ -327,12 +350,14 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 ### 3.3 轮回与继承隔离（`CycleStateData`）
 | 区域 | 字段 | 轮回重置行为 |
 | :--- | :--- | :--- |
-| **跨轮回继承区（Meta Progression）** | `cycle_number`、`unlocked_endings`、`permanent_flags`、`building_levels`、`hero_bond_levels`、`legacy_tokens`、`carried_item_ids`、`protagonist_job_id`、`talent_points`、`unlocked_talents` | **永不清空**，`cycle_number + 1`，字典执行深拷贝；新轮回 `talent_points + 2` |
+| **跨轮回继承区（Meta Progression）** | `cycle_number`、`unlocked_endings`、`permanent_flags`、`building_levels`、`hero_bond_levels`、`legacy_tokens`、`legacy_progress`、`carried_item_ids`、`protagonist_job_id`、`talent_points`、`unlocked_talents` | **永不清空**，`cycle_number + 1`，字典执行深拷贝；新轮回 `talent_points + 2` |
 | **当前轮回状态区（Cycle Local）** | `current_day`、`gold`、`reputation`、`world_flags`、`roster_runtime`、`quest_states` | **每次轮回重置**，天数归 `1`，清空委托与当周目标记 |
 
 > V4-08 补充：`carried_item_ids` 中增加的 `abyss_amulet` 属 **Meta**（跨轮回遗物，提供战前恢复点 +10% 回复）；`GameSession.inventory_ids`（补给药/降压香）与 `claimed_shrines` / `shrine_cycle_number`（战前恢复点每轮回一次守卫）属 **Cycle Local**，随 `session.json` 侧车保存并在新轮回重置。
 
 > V4-09 补充：队伍 HP/CP/stress 同属 **Cycle Local**——新轮回由 `CycleSummary._on_start_next_cycle()` 调用 `GameSession.reset_roster_for_new_cycle()` 重置为满 HP、`CP = STARTING_CP (20)`、`stress = 0`（保留已学天赋带来的 `max_hp`/`atk` 加成），不再继承上一轮回 Boss 战后的残值。
+
+> V4-10 补充：`legacy_progress`（0..19，已折算但不足 1 枚遗产代币的声望余数）属 **Meta**——`FacilitySystem.settle_reputation_inheritance()` 在轮回结算时写入、`CycleManager.start_next_cycle()` 结转并 clamp；`SaveManager.validate_state()` 拒绝越界值（`invalid_legacy_progress`）。旧存档缺省 0，兼容。
 
 > V4-01 补充：溟月（`hero_2`）的临时「示弱认错」态（`tide_weak_rounds` / `tide_apology_state` / `tide_apology_reason`）与 `tide_last_cp_spent` 属 **Cycle Local**——写入 `session.json` 战斗侧车并在 `apply_session_snapshot` 恢复，进入新轮回由 `CycleSummary` 调用 `TideResonanceSystem.reset_cycle_local(session.roster)` 清空，营地休整/撤离止损同样清除；`hero_bond_levels["hero_2"]`（溟月羁绊等级，营地休整 `+1`，上限 Lv.5，Lv.3 解锁「共鸣残响」）属 **Meta**，跨轮回保留。
 
@@ -352,13 +377,13 @@ res://
 ├── data/encounters/encounters.json # V4-02 普通遭遇配置表（敌人 + 地形）
 ├── scripts/
 │   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd
-│   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd / PartyFormation.gd（纯 RefCounted）
+│   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd / PartyFormation.gd / EnemyIntentSystem.gd（纯 RefCounted）
 │   ├── dungeon/                    # LightSystem.gd / CampResolver.gd / RouteTemplates.gd / ItemCatalog.gd（纯 RefCounted）
 │   └── ui/                         # GameSession.gd / BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / DungeonMap.gd / CampView.gd / ATBar.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
-├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd
+├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd / test_v410_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（21 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（22 步；位掩码见脚本尾部说明）
 ```
 
 ---
