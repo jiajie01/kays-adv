@@ -178,11 +178,32 @@ func _setup_combat() -> void:
 		copy["atk"] = int(copy.get("atk", 10)) + forge_atk
 		unit_states[copy["id"]] = copy
 
-	var player_cells := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(1, 2), Vector2i(0, 1)]
-	var player_ids: Array[StringName] = [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]
-	for i in range(player_ids.size()):
-		var uid: StringName = player_ids[i]
-		board.place_unit(uid, player_cells[i])
+	# Dynamic party placement from actual roster: supports solo Kai or any future companions.
+	var player_cells := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(1, 2), Vector2i(0, 1), Vector2i(0, 0), Vector2i(0, 2)]
+	var used_cells: Dictionary = {}
+	var placed_players: Array[StringName] = []
+	for hero in session.roster:
+		var uid := StringName(str(hero.get("id", "")))
+		if uid == &"" or not unit_states.has(uid):
+			continue
+		var chosen := Vector2i(-1, -1)
+		for cell in player_cells:
+			if not used_cells.has(cell) and board.place_unit(uid, cell):
+				chosen = cell
+				break
+		if chosen.x < 0:
+			for y in range(board.height):
+				if chosen.x >= 0:
+					break
+				for x in range(mini(3, board.width)):
+					var fallback_cell := Vector2i(x, y)
+					if not used_cells.has(fallback_cell) and board.place_unit(uid, fallback_cell):
+						chosen = fallback_cell
+						break
+		if chosen.x >= 0:
+			used_cells[chosen] = true
+			placed_players.append(uid)
+	for uid in placed_players:
 		at_queue.register_unit(uid, true, float(unit_states[uid]["speed"]))
 
 	var pending_boss: StringName = session.pending_boss_id if session != null else &""

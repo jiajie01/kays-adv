@@ -255,9 +255,9 @@ func _test_v305_pull_wall_slam_and_threshold() -> void:
 		"V3-05 interrupt_on_knockback_tiles=1 interrupts on 1-tile pull without wall")
 
 	# Catalog JSON export check: tuned values landed in generated .tres resources.
-	var hook_res: SkillData = load("res://data/skills/gale_hook_break.tres") as SkillData
-	var star_res: SkillData = load("res://data/skills/starfall_judgment_scraft.tres") as SkillData
-	_assert_true(hook_res != null and int(hook_res.to_spec()["cp_gain_on_hit"]) == 14 and int(hook_res.to_spec()["stress_delta"]) == 5,
-		"V3-05 gale_hook_break JSON tuning exported to .tres (cp_gain 14, stress 5)")
-	_assert_true(star_res != null and is_equal_approx(float(star_res.to_spec()["delay_at"]), 24.0) and int(star_res.to_spec()["overload_stress"]) == 12,
-		"V3-05 starfall S-Craft delay tuned to 24 with overload_stress kept at 12")
+	var hook_res: SkillData = load("res://data/skills/kai_archer_tether_shot.tres") as SkillData
+	var star_res: SkillData = load("res://data/skills/dawn_judgment_scraft.tres") as SkillData
+	_assert_true(hook_res != null and int(hook_res.to_spec()["push_distance"]) == -2 and int(hook_res.to_spec()["interrupt_on_knockback_tiles"]) == 2,
+		"Exported tether shot .tres keeps pull 2 and interrupt threshold 2")
+	_assert_true(star_res != null and is_equal_approx(float(star_res.to_spec()["delay_at"]), 35.0) and int(star_res.to_spec()["overload_stress"]) == 12,
+		"Exported dawn_judgment S-Craft keeps delay 35 and overload_stress 12")

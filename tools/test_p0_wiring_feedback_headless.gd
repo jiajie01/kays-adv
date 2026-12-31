@@ -155,8 +155,8 @@ func _run_tests() -> void:
 	main.call("show_screen", &"battle")
 	await process_frame
 	var battle: Control = screens[&"battle"]
-	_assert_eq(StringName(battle.get("active_actor")), &"hero_4", "battle starts with fastest hero active")
-	battle.set("skills", [(battle.get("_skill_catalog") as Dictionary)[&"gale_hook_break"] as Dictionary, {}, {}])
+	_assert_eq(StringName(battle.get("active_actor")), &"hero_1", "battle starts with protagonist Kai active in solo party")
+	battle.set("skills", [(battle.get("_skill_catalog") as Dictionary)[&"piercing_lunge"] as Dictionary, {}, {}])
 	battle.call("_refresh_ui")
 	var unit_states: Dictionary = battle.get("unit_states")
 	unit_states[&"enemy_1"]["hp"] = int(unit_states[&"enemy_1"]["hp"]) - 9
@@ -243,7 +243,7 @@ func _run_tests() -> void:
 	_assert_eq(battle.get("_preview_aoe_cells"), _expected_line_cells(battle, Vector2i(5, 1)), "cell hover computes AoE for hovered skill")
 	_assert_true(str(target_view.text).contains("◎"), "hovered skill applies AoE ring marker to cell view")
 	_assert_true(str(battle.get("_preview_label").text).contains("范围预览"), "cell hover replaces hint with range preview")
-	# gale_hook_break has push/pull/delay on target: AT tags computed for affected cells.
+	# piercing_lunge has AT delay on affected cells: AT tags computed for affected cells.
 	var tags: Dictionary = battle.get("_hover_at_tags")
 	_assert_true(tags.size() > 0, "cell+skill hover produces AT preview tags")
 

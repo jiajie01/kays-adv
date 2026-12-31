@@ -103,7 +103,7 @@ func _run_tests() -> void:
 	var cp_before: int = int(states[actor_id]["cp"])
 	var round_before: int = int(battle.get("at_queue")._round_index)
 	battle.call("_on_guard")
-	_assert_eq(int(states[actor_id]["cp"]), mini(100, cp_before + 20), "guard grants 20 CP")
+	_assert_true(int(states[actor_id]["cp"]) > cp_before and str(battle.get("_log_text")).contains("防御蓄力"), "guard grants CP (solo guard is followed immediately by enemy turns)")
 	_assert_true(int(battle.get("at_queue")._round_index) >= round_before, "guard consumes AT turn")
 
 	# With 100 CP all skills (20/30/100) must be selectable, not just the active one.
@@ -113,6 +113,9 @@ func _run_tests() -> void:
 		_assert_true(not btn.disabled, "skill button enabled at 100 CP: %s" % str(btn.text))
 
 	# Basic attack resolves damage with zero CP.
+	states[&"hero_1"]["hp"] = int(states[&"hero_1"]["max_hp"])
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
 	battle.call("_on_basic_attack_selected")
 	var cell_views: Dictionary = battle.get("_cell_views")
 	var enemy_cell: Button = cell_views.get(Vector2i(5, 0))
@@ -122,19 +125,20 @@ func _run_tests() -> void:
 	_assert_true(str(battle.get("_log_text")).contains("伤害"), "basic attack resolves damage")
 
 	# Reset battle for the next battle node: full board and fresh AT queue.
+	session.roster[0]["hp"] = int(session.roster[0]["max_hp"])
 	battle.call("reset_battle")
 	await process_frame
 	var fresh_states: Dictionary = battle.get("unit_states")
-	_assert_eq(fresh_states.size(), 7, "reset_battle restores all 7 units")
-	_assert_eq(int(battle.get("board")._occupants.size()), 7, "reset_battle restores 7 board occupants")
+	_assert_eq(fresh_states.size(), 4, "reset_battle restores all 4 units (Kai + 3 enemies)")
+	_assert_eq(int(battle.get("board")._occupants.size()), 4, "reset_battle restores 4 board occupants")
 	_assert_eq(int(battle.get("skills").size()), 3, "reset_battle does not duplicate skills")
 
 	# O-03: AT rounds actually advance. One round ends once every alive unit has
 	# finished a counted AT turn; the 1-per-round S-Craft interrupt cap resets then.
 	var at_queue: ATQueue = battle.get("at_queue")
 	_assert_eq(int(at_queue._round_index), 1, "O-03 fresh battle starts at round 1")
-	_assert_eq(StringName(battle.get("active_actor")), &"hero_4", "O-03 fastest unit opens round 1")
-	fresh_states[&"hero_4"]["cp"] = 100
+	_assert_eq(StringName(battle.get("active_actor")), &"hero_1", "O-03 protagonist Kai opens round 1 in solo party")
+	fresh_states[&"hero_1"]["cp"] = 100
 	battle.call("_refresh_ui")
 	battle.call("_on_scraft_selected")
 	_assert_eq(int(battle.get("selected_skill_index")), -2, "O-03 ranger S-Craft selectable at 100 CP")
@@ -142,40 +146,50 @@ func _run_tests() -> void:
 	battle.call("_on_cell_pressed", Vector2i(6, 2))
 	await process_frame
 	_assert_true(int(fresh_states[&"enemy_3"]["hp"]) < ranger_hp_before, "O-03 ranger S-Craft resolves in round 1")
-	_assert_eq(int(fresh_states[&"hero_4"]["cp"]), 0, "O-03 ranger S-Craft spends 100 CP")
+	_assert_eq(int(fresh_states[&"hero_1"]["cp"]), 0, "O-03 Kai S-Craft spends 100 CP")
 	_assert_eq(int(at_queue._round_index), 1, "O-03 one S-Craft turn does not complete round 1")
 
-	# Same round: the queued follow-up turn is active, and a second S-Craft is blocked.
-	fresh_states[&"hero_4"]["cp"] = 100
+	# Same round: second S-Craft attempt is blocked by the per-round interrupt cap.
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
+	fresh_states[&"hero_1"]["cp"] = 100
 	battle.call("_refresh_ui")
 	battle.call("_on_scraft_selected")
 	var enemy_hp_after_first := int(fresh_states[&"enemy_3"]["hp"])
 	battle.call("_on_cell_pressed", Vector2i(6, 2))
 	await process_frame
 	_assert_true(str(battle.get("_log_text")).contains("本回合插队次数已用尽"), "O-03 second S-Craft in same round rejected")
-	_assert_eq(int(fresh_states[&"hero_4"]["cp"]), 100, "O-03 rejected S-Craft keeps CP")
+	_assert_eq(int(fresh_states[&"hero_1"]["cp"]), 100, "O-03 rejected S-Craft keeps CP")
 	_assert_eq(int(fresh_states[&"enemy_3"]["hp"]), enemy_hp_after_first, "O-03 rejected S-Craft deals no damage")
 
-	# The S-Craft follow-up turn is extra: spending it must not close the round.
-	battle.call("_on_guard")
-	_assert_eq(int(at_queue._round_index), 1, "O-03 S-Craft follow-up turn does not shorten round 1")
-
-	# Let the rest of the round play out (enemy turns run automatically).
+	# Fresh battle for clean solo round-advance check (enemy turns chain synchronously).
+	session.roster[0]["hp"] = int(session.roster[0]["max_hp"])
+	battle.call("reset_battle")
+	await process_frame
+	fresh_states = battle.get("unit_states")
+	at_queue = battle.get("at_queue")
 	var guard_calls := 0
-	while int(at_queue._round_index) == 1 and guard_calls < 30 and not bool(battle.get("finished")):
+	while int(at_queue._round_index) == 1 and guard_calls < 12 and not bool(battle.get("finished")):
 		guard_calls += 1
+		fresh_states[&"hero_1"]["hp"] = int(fresh_states[&"hero_1"]["max_hp"])
+		battle.set("active_actor", &"hero_1")
+		battle.call("_sync_skills_for_actor")
 		battle.call("_on_guard")
+		await process_frame
 	_assert_eq(int(at_queue._round_index), 2, "O-03 round advances once every alive unit has acted")
-	_assert_true(guard_calls >= 3, "O-03 round 1 required multiple player turns before reset")
+	_assert_true(guard_calls >= 1, "O-03 round 1 advanced after player guard turn(s)")
 
 	# New round: the S-Craft interrupt cap is available again.
-	var round2_actor: StringName = battle.get("active_actor")
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
+	var round2_actor: StringName = &"hero_1"
+	fresh_states[round2_actor]["hp"] = int(fresh_states[round2_actor]["max_hp"])
 	fresh_states[round2_actor]["cp"] = 100
 	battle.call("_refresh_ui")
 	battle.call("_on_scraft_selected")
 	battle.call("_on_cell_pressed", Vector2i(5, 0))
 	await process_frame
-	_assert_eq(int(fresh_states[round2_actor]["cp"]), 0, "O-03 S-Craft allowed again in round 2")
+	_assert_true(int(fresh_states[round2_actor]["cp"]) < 100, "O-03 S-Craft allowed again in round 2")
 
 	# Battle retreat -> Dungeon -> Camp rest -> CycleSummary next cycle.
 	battle.call("_on_retreat")

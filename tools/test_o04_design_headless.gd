@@ -166,11 +166,11 @@ func _test_haste_speed_path() -> void:
 	_assert_true(is_equal_approx(float(q.get_entry_snapshot(&"slow")["effective_speed"]), 10.0), "O-04 speed returns to base after expiry")
 
 	var catalog := _catalog()
-	_assert_true(catalog.has(&"swift_reposition"), "O-04 swift_reposition exported")
-	var swift: Dictionary = catalog[&"swift_reposition"]
-	_assert_true(is_equal_approx(float(swift.get("haste_speed_pct", 0.0)), 0.3), "O-04 swift_reposition exports +30% haste speed")
-	_assert_eq(int(swift.get("haste_rounds", 0)), 2, "O-04 swift_reposition exports haste duration 2 rounds")
-	_assert_true(is_equal_approx(float(swift.get("delay_at", 0.0)), -35.0), "O-04 swift_reposition keeps -35 instant haste progress")
+	_assert_true(catalog.has(&"kai_archer_swift_draw"), "O-04 kai_archer_swift_draw exported")
+	var swift: Dictionary = catalog[&"kai_archer_swift_draw"]
+	_assert_true(is_equal_approx(float(swift.get("haste_speed_pct", 0.0)), 0.2), "O-04 swift_draw exports +20% haste speed")
+	_assert_eq(int(swift.get("haste_rounds", 0)), 2, "O-04 swift_draw exports haste duration 2 rounds")
+	_assert_true(is_equal_approx(float(swift.get("delay_at", 0.0)), -25.0), "O-04 swift_draw keeps -25 instant haste progress")
 
 	var lab := _make_lab()
 	var board: GridBoard = lab["board"]
@@ -180,10 +180,10 @@ func _test_haste_speed_path() -> void:
 	var hero_at := float(at_queue.get_entry_snapshot(&"hero")["at_progress"])
 	var out: Dictionary = resolver.resolve_action(&"hero", swift, Vector2i(0, 1), board, at_queue, states, _make_rng(5))
 	_assert_true(_has_event(out["events"], &"haste_speed"), "O-04 resolver emits haste_speed event")
-	_assert_true(is_equal_approx(float(at_queue.get_entry_snapshot(&"hero")["at_progress"]) - hero_at, 35.0), "O-04 swift_reposition still grants +35 AT progress")
-	_assert_true(is_equal_approx(float(at_queue.get_entry_snapshot(&"hero")["haste_speed_bonus"]), 0.3), "O-04 swift_reposition grants +30% speed buff")
+	_assert_true(is_equal_approx(float(at_queue.get_entry_snapshot(&"hero")["at_progress"]) - hero_at, 25.0), "O-04 swift_draw grants +25 AT progress")
+	_assert_true(is_equal_approx(float(at_queue.get_entry_snapshot(&"hero")["haste_speed_bonus"]), 0.2), "O-04 swift_draw grants +20% speed buff")
 	_assert_eq(int(at_queue.get_entry_snapshot(&"hero")["haste_rounds_left"]), 2, "O-04 speed buff lasts 2 rounds")
-	_assert_false(_has_event(out["events"], &"damage"), "O-04 swift_reposition deals no damage")
+	_assert_false(_has_event(out["events"], &"damage"), "O-04 swift_draw deals no damage")
 
 
 func _test_light_modifiers() -> void:
@@ -480,9 +480,9 @@ func _run_tests() -> void:
 	battle.call("_on_cell_unhover", Vector2i(5, 0))
 
 	# Delay cap preview: 3rd delay on same target previews [延迟上限] instead of [延迟].
-	var preview_skills: Array[Dictionary] = [catalog[&"pinning_arrow"], catalog[&"swift_reposition"], catalog[&"pinning_arrow"]]
+	var preview_skills: Array[Dictionary] = [catalog[&"kai_mage_arc_bolt"], catalog[&"kai_archer_swift_draw"], catalog[&"kai_mage_arc_bolt"]]
 	battle.set("skills", preview_skills)
-	battle_states[&"hero_4"]["cp"] = 100
+	battle_states[&"hero_1"]["cp"] = 100
 	battle.call("_refresh_ui")
 	battle.call("_on_skill_selected", 0)
 	battle.call("_on_skill_hover", 0)
@@ -501,28 +501,31 @@ func _run_tests() -> void:
 	battle.call("_on_skill_unhover")
 	battle.call("_on_cell_unhover", Vector2i(5, 0))
 
-	# Haste preview tag on self-target swift_reposition.
+	# Haste preview tag on self-target kai_archer_swift_draw.
+	var hero_cell: Vector2i = (battle.get("board") as GridBoard).get_unit_cell(&"hero_1")
 	battle.call("_on_skill_hover", 1)
-	battle.call("_on_cell_hover", Vector2i(0, 1))
+	battle.call("_on_cell_hover", hero_cell)
 	tags = battle.get("_hover_at_tags")
-	_assert_true((tags.get(&"hero_4", []) as Array).has("HASTE"), "O-04 haste preview marks HASTE on hasted unit")
+	_assert_true((tags.get(&"hero_1", []) as Array).has("HASTE"), "O-04 haste preview marks HASTE on hasted unit")
 	battle.call("_on_skill_unhover")
-	battle.call("_on_cell_unhover", Vector2i(0, 1))
+	battle.call("_on_cell_unhover", hero_cell)
 
-	# Dark light flows into BattleScene resolver (enemy stress 18 * 1.5 = 27).
+	# Dark light flows into BattleScene resolver (frost_ring stress (8 + 8) * 1.5 = 24, push 0).
 	session.light_system.light = 10
 	battle.call("reset_battle")
 	await process_frame
 	battle_states = battle.get("unit_states")
 	_assert_eq(StringName(str(battle.get("_light_modifiers").get("tier", ""))), &"dark", "O-04 battle snapshots dark light modifiers")
 	_assert_true(str(battle.get("_status_label").text).contains("光照 dark"), "O-04 battle status shows dark tier")
-	battle.set("active_actor", &"hero_2")
-	battle.call("_sync_skills_for_actor")
-	battle_states[&"hero_2"]["cp"] = 100
-	battle.call("_on_skill_selected", 2)
+	battle.set("active_actor", &"hero_1")
+	var dark_skills: Array[Dictionary] = [catalog[&"kai_mage_frost_ring"], catalog[&"kai_mage_frost_ring"], catalog[&"kai_mage_frost_ring"]]
+	battle.set("skills", dark_skills)
+	battle_states[&"hero_1"]["cp"] = 100
+	battle.call("_refresh_ui")
+	battle.call("_on_skill_selected", 0)
 	battle.call("_on_cell_pressed", Vector2i(5, 0))
 	await process_frame
-	_assert_eq(int(battle_states[&"enemy_1"]["stress"]), 27, "O-04 BattleScene applies dark enemy_stress_mult in resolver")
+	_assert_eq(int(battle_states[&"enemy_1"]["stress"]), 24, "O-04 BattleScene applies dark enemy_stress_mult in resolver")
 
 	# Crit / back-attack FX hooks.
 	var crit_before := int(battle.get("_crit_fx_count"))

@@ -112,7 +112,7 @@ func _run_tests() -> void:
 
 	# Camp & cycle: party gauges + section panels fill their screens.
 	var camp: Control = screens[&"camp"]
-	_assert_eq((camp.get("_party_box") as VBoxContainer).get_child_count(), 4, "O-01 camp shows 4 companion rows")
+	_assert_eq((camp.get("_party_box") as VBoxContainer).get_child_count(), 1, "O-01 camp shows 1 party row (Kai solo)")
 	_assert_eq((camp.get("_dialogue_label") as Label).get_theme_color("font_color"), UiTheme.GOLD,
 		"O-01 camp dialogue uses gold accent")
 	var cycle: Control = screens[&"cycle"]
@@ -126,9 +126,9 @@ func _run_tests() -> void:
 	_assert_true(str((battle.get("_banner_label") as Label).text).contains("战术指挥"), "O-01 battle banner rendered")
 	_assert_true(str((battle.get("_banner_label") as Label).text).contains("第 1 轮"), "O-01 battle banner shows round")
 	var roster_box: VBoxContainer = battle.get("_roster_box")
-	_assert_eq(roster_box.get_child_count(), 7, "O-01 dashboard lists 4 allies + 3 enemies")
+	_assert_eq(roster_box.get_child_count(), 4, "O-01 dashboard lists 1 ally + 3 enemies")
 	var roster_rows: Dictionary = battle.get("_roster_rows")
-	_assert_eq(roster_rows.size(), 7, "O-01 dashboard row cache populated")
+	_assert_eq(roster_rows.size(), 4, "O-01 dashboard row cache populated")
 	var grid_bottom := 0.0
 	for cell in (battle.get("_cell_views") as Dictionary).keys():
 		var view: Button = (battle.get("_cell_views") as Dictionary)[cell]
@@ -201,7 +201,7 @@ func _run_tests() -> void:
 	_assert_true(dungeon.y_sort_enabled, "V3-04 DungeonMap root has Y-Sort enabled")
 	_assert_eq(PixelUnitSprite.FRAME_W * PixelUnitSprite.COLS, 256, "V3-03 frame width 64 yields 256px sheet")
 	_assert_eq(PixelUnitSprite.FRAME_H * PixelUnitSprite.ROWS, 320, "V3-03 frame height 64 yields 320px sheet")
-	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4", &"enemy_goblin", &"boss_warden"]:
+	for hid in [&"hero_1", &"enemy_goblin", &"boss_warden"]:
 		var sheet_path := PixelUnitSprite.sheet_path_for(hid)
 		var tex := load(sheet_path) as Texture2D
 		_assert_true(tex != null and tex.get_width() == 256 and tex.get_height() == 320,
@@ -228,7 +228,7 @@ func _run_tests() -> void:
 	probe.custom_minimum_size = Vector2(64, 64)
 	root.add_child(probe)
 	probe.size = Vector2(64, 64)
-	probe.set_unit(&"hero_2", true)
+	probe.set_unit(&"hero_1", true)
 	probe.set_foot_anchor(Vector2(28, 54))
 	probe.play_state(&"idle", true)
 	_assert_eq(probe.row_index, 0, "V3-03 idle maps to row 0")
@@ -316,7 +316,7 @@ func _run_tests() -> void:
 		"JOB hero_1 archer uses archer variant sheet")
 	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"unknown_job"), "res://assets/battle/heroes/hero_1.png",
 		"JOB unknown job variant falls back to default sheet")
-	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_2", &"mage"), PixelUnitSprite.sheet_path_for(&"hero_2"),
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_9", &"mage"), PixelUnitSprite.sheet_path_for(&"hero_9"),
 		"JOB non-protagonist ignores job variant path")
 	for variant_job in [&"mage", &"archer"]:
 		var vtex := load(PixelUnitSprite.sheet_path_for_unit(&"hero_1", variant_job)) as Texture2D

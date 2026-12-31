@@ -574,7 +574,7 @@ def main():
     enemy_dir = os.path.join(root, "assets", "battle", "enemies")
     os.makedirs(hero_dir, exist_ok=True)
     os.makedirs(enemy_dir, exist_ok=True)
-    for key in ["hero_1", "hero_2", "hero_3", "hero_4"]:
+    for key in ["hero_1"]:
         build_sheet(key, THEMES[key]).save(os.path.join(hero_dir, f"{key}.png"))
         print(f"wrote assets/battle/heroes/{key}.png (256x320 RGBA, 64px cells)")
     build_sheet("goblin", THEMES["goblin"]).save(os.path.join(enemy_dir, "goblin.png"))
@@ -586,7 +586,7 @@ def main():
     # Optional QA preview contact sheet (only if QA dir exists)
     qa_dir = os.path.join(root, "logs", "qa_v3")
     if os.path.isdir(qa_dir):
-        keys = ["hero_1", "hero_2", "hero_3", "hero_4", "goblin", "boss_warden"]
+        keys = ["hero_1", "goblin", "boss_warden"]
         scale = 2
         sheet_px_w = 64 * COLS
         sheet_px_h = 64 * ROWS

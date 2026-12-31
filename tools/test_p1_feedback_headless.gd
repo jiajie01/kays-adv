@@ -31,7 +31,7 @@ func _on_bus_event(ev: Dictionary) -> void:
 
 func _make_feedback_loadout(battle: Control) -> Array[Dictionary]:
 	var catalog: Dictionary = battle.get("_skill_catalog")
-	return [catalog[&"gale_hook_break"], catalog[&"bulwark_shove"], catalog[&"dawn_judgment_scraft"]]
+	return [catalog[&"kai_archer_tether_shot"], catalog[&"breaker_shield_bash"], catalog[&"dawn_judgment_scraft"]]
 
 
 func _tags_for(battle: Control, uid: StringName) -> Array:
@@ -56,7 +56,7 @@ func _run_tests() -> void:
 	var cell_views: Dictionary = battle.get("_cell_views")
 	var actor_id: StringName = battle.get("active_actor")
 	var origin := board.get_unit_cell(actor_id)
-	# P1 feedback contract uses a fixed 3-slot loadout (pull / push / S-Craft)
+	# P1 feedback contract uses a fixed 3-slot loadout (pull / push / S-Craft from remaining Kai skills)
 	# regardless of which companion currently acts; P2 tests verify per-hero loadouts.
 	battle.set("skills", _make_feedback_loadout(battle))
 
@@ -64,7 +64,7 @@ func _run_tests() -> void:
 	if bus != null and not bus.is_connected("combat_event", Callable(self, "_on_bus_event")):
 		bus.connect("combat_event", Callable(self, "_on_bus_event"))
 
-	# ---- T-16: hover skill 0 (gale_hook_break: pull 2 + AT delay 20) ----
+	# ---- T-16: hover skill 0 (kai_archer_tether_shot: pull 2 + AT delay 25) ----
 	at_queue.begin_cast(&"enemy_2", &"astral_nova_cast", Vector2i(1, 1), 40.0)
 	var baseline_order: Array[Dictionary] = at_queue.preview_order(8)
 	unit_states[actor_id]["cp"] = 100
@@ -101,7 +101,8 @@ func _run_tests() -> void:
 	battle.call("_on_skill_hover", 0)
 	battle.call("_on_cell_hover", Vector2i(5, 1))
 	await process_frame
-	var expected_aoe: Array[Dictionary] = board.get_aoe_cells(origin, Vector2i(5, 1), &"line", 2)
+	var slot0_spec: Dictionary = (battle.get("skills") as Array)[0]
+	var expected_aoe: Array[Dictionary] = board.get_aoe_cells(origin, Vector2i(5, 1), StringName(str(slot0_spec.get("shape", &"single"))), int(slot0_spec.get("radius", 1)), CombatResolver.get_facing(unit_states[actor_id]))
 	var expected_cells: Array[Vector2i] = []
 	for e in expected_aoe:
 		expected_cells.append(e["cell"])
@@ -131,11 +132,12 @@ func _run_tests() -> void:
 	var shake_before: int = int(battle.get("_shake_count"))
 	var bus_before: int = _bus_events.size()
 
+	unit_states[actor_id]["hp"] = int(unit_states[actor_id]["max_hp"])
 	battle.call("_on_basic_attack_selected")
 	battle.call("_on_cell_pressed", Vector2i(5, 0))
 	await process_frame
 
-	_assert_eq(int(battle.get("_damage_fx_count")), damage_fx_before + 1, "T-18 damage event triggers floating damage FX")
+	_assert_true(int(battle.get("_damage_fx_count")) > damage_fx_before, "T-18 damage event triggers floating damage FX (plus solo enemy follow-up turns)")
 	_assert_true(int(battle.get("_hitstop_count")) > hitstop_before, "T-18 damage event triggers hitstop")
 	_assert_true(int(battle.get("_shake_count")) > shake_before, "T-18 damage event triggers micro shake")
 	_assert_true(_bus_events.size() > bus_before, "T-18 EventBus.combat_event emits damage event")
@@ -161,7 +163,7 @@ func _run_tests() -> void:
 		if StringName(str(ev.get("type", ""))) == &"cast_interrupted":
 			bus_interrupt_before += 1
 	battle.call("_on_skill_selected", 2)
-	battle.call("_on_cell_pressed", Vector2i(4, 1))
+	battle.call("_on_cell_pressed", Vector2i(5, 1))
 	await process_frame
 	_assert_eq(int(battle.get("_interrupt_fx_count")), interrupt_before + 1, "T-18 cast_interrupted triggers INTERRUPT! FX")
 	var bus_interrupt_after := 0

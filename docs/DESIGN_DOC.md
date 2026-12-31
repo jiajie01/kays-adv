@@ -119,6 +119,30 @@
 - **新增职业步骤**：① 在 `skills` 中配好新战技与专属 S 技；② 在 `job_classes` 追加一项（设置 `sprite_sheet` 或放置 `hero_1_<id>.png` 到 `assets/battle/heroes/`）；③ 在 `talent_tree.branches` 与 `nodes` 中追加该职业分支与天赋；④ 运行 `godot --headless --path . --script res://tools/import_skills.gd` 导出 `.tres` 并自动校验 schema，无需修改任何 `.gd` 代码。若新职业贴图尚未出图，战斗格会自动回退到默认 `hero_1.png` 而不会空白。
 - **新增天赋步骤**：只需在 `talent_tree.nodes` 追加节点并指定 `branch`、`cost`、`req`/`reqs`、`job`（或继承分支）与 `bonus` 即可；洗点与跨轮回继承自动覆盖新节点。
 
+#### `companions` 队伍同伴（当前状态：仅保留主角凯单人队伍）
+
+为配合逐个角色重新设计，当前 `companions` 数组仅保留 `hero_1`（凯，作为队伍种子与默认导表项），原 `hero_2`（艾拉）、`hero_3`（拜恩）、`hero_4`（希尔）三名同伴及其 12 个专属技能、同伴 `.tres` 和 `hero_2~4.png` 立绘已全部移除。凯的三职业（`job_classes`）与天赋树（`talent_tree`）不受影响。当前导表结果为 **12 个技能 `.tres`（9 战技 + 3 个凯职业 S 技）+ 1 个同伴 `.tres`**。
+
+```json
+{
+  "companions": [
+    {
+      "id": "hero_1",
+      "name": "凯",
+      "role": "vanguard_breaker",
+      "role_label": "前排破甲",
+      "skill_ids": ["breaker_shield_bash", "piercing_lunge", "iron_wall_counter"],
+      "s_craft_id": "dawn_judgment_scraft",
+      "max_hp": 44, "cp": 20, "stress": 0, "atk": 13, "speed": 11.0
+    }
+  ]
+}
+```
+
+- **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（1 人单人队可正常探索、扎营、战斗、转职与存读档；未来加回任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
+- **以后逐个加回新角色的步骤**：① 为新角色起一个不冲突的同伴 ID（如 `hero_2`，主角始终占 `hero_1`），在 `skills` 中配 3 个新战技 + 1 个专属 S 技（不同同伴间战技/S 技不重复，S 技需 `cp_cost=100`、`allow_interrupt_queue=true`、`overload_stress>0`）；② 在 `companions` 追加一项（含 `skill_ids`/`s_craft_id`/`max_hp`/`atk`/`speed` 等）；③ 将新角色的 256×320 透明立绘放到 `assets/battle/heroes/<同伴id>.png`（如 `hero_2.png`，运行时自动按 ID 选表）；④ 运行 `tools/import_skills.gd` 重新导出 `.tres`。无需改动 `BattleScene` 等战斗代码。
+- **自动清理孤儿 `.tres`**：`import_skills.gd` 在全部 schema 校验通过后，会对比本次导出的技能 ID 与同伴 ID 列表，自动删除 `data/skills/` 与 `data/skills/companions/` 下已不再出现在 JSON 中的残留 `.tres`（校验失败时不会删除任何文件），因此从 JSON 删除角色后重跑导表即可彻底清干净资源。
+
 主角职业与天赋持久化在 `CycleStateData` 跨轮回继承区（Meta）：`protagonist_job_id`（默认 `&"warrior"`）、`talent_points`（默认 `2`，新档初始值由 `economy.initial_points` 配置约束）、`unlocked_talents`（`Array[StringName]`）；HP/CP/压力仍存 `.session.json` 侧车快照。天赋树规则由纯逻辑 `scripts/town/JobTalentSystem.gd`（`RefCounted`）计算，不改 `CombatResolver` 核心公式；暴击天赋通过 `BattleScene._env_for_attacker` 只对 `hero_1` 生效。
 
 ---

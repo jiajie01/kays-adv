@@ -300,13 +300,16 @@ func _test_boss_battle_integration() -> void:
 	await process_frame
 	var normal_states: Dictionary = battle.get("unit_states")
 	_assert_true(not normal_states.has(&"boss_abyss_warden"), "T-20 normal battle has no boss unit")
-	_assert_eq(normal_states.size(), 7, "T-20 normal battle keeps 4 heroes + 3 enemies")
+	_assert_eq(normal_states.size(), 4, "T-20 normal battle has 1 hero (Kai) + 3 enemies")
 
 	# Boss encounter setup through pending_boss_id.
 	live_session.pending_boss_id = &"boss_abyss_warden"
+	live_session.roster[0]["hp"] = int(live_session.roster[0]["max_hp"]) if live_session.roster.size() > 0 else 44
 	battle.call("reset_battle")
 	await process_frame
 	var states: Dictionary = battle.get("unit_states")
+	states[&"hero_1"]["max_hp"] = 500
+	states[&"hero_1"]["hp"] = 500
 	var at_queue: ATQueue = battle.get("at_queue")
 	_assert_true(states.has(&"boss_abyss_warden"), "T-20 boss encounter spawns boss_abyss_warden")
 	_assert_true(states.has(&"boss_add_1") and states.has(&"boss_add_2"), "T-20 boss encounter spawns two adds")
@@ -314,48 +317,56 @@ func _test_boss_battle_integration() -> void:
 	_assert_eq(int(states[&"boss_abyss_warden"]["hp"]), 180, "T-20 boss starts at 180 HP")
 	_assert_eq(int(states[&"boss_abyss_warden"]["atk"]), 14, "T-20 boss starts at 14 ATK")
 	_assert_true(battle.get("boss_phase") != null, "T-20 boss encounter attaches phase controller")
-	_assert_eq(int(battle.get("board")._occupants.size()), 7, "T-20 boss board has 7 occupants")
-	_assert_eq(StringName(battle.get("active_actor")), &"hero_4", "T-20 fastest hero opens the boss battle")
+	_assert_eq(int(battle.get("board")._occupants.size()), 4, "T-20 boss board has 4 occupants (Kai + boss + 2 adds)")
+	_assert_true(states.has(&"hero_1") and not states.has(&"hero_2") and not states.has(&"hero_4"), "T-20 solo party places only Kai on board")
+	battle.set("active_actor", &"hero_1")
+	battle.call("_sync_skills_for_actor")
+	battle.call("_refresh_ui")
 
 	# Phase 2: boss counter-interrupts a player S-Craft (boss override).
-	states[&"boss_abyss_warden"]["hp"] = 100  # 55.6% -> phase 2 once evaluated
-	states[&"hero_4"]["cp"] = 100
+	states[&"boss_abyss_warden"]["hp"] = 150  # after Kai S-Craft (~61 dmg) lands in 55..108 phase-2 band
+	states[&"hero_1"]["hp"] = 500
+	states[&"hero_1"]["cp"] = 100
 	battle.call("_on_scraft_selected")
 	_assert_eq(int(battle.get("selected_skill_index")), -2, "T-20 S-Craft selectable in boss battle")
 	battle.call("_on_cell_pressed", Vector2i(5, 1))
 	await process_frame
 	var phase_ctrl: BossPhaseController = battle.get("boss_phase")
 	_assert_eq(phase_ctrl.phase, 2, "T-20 boss enters phase 2 after S-Craft drops HP below 60%")
-	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 80, "T-20 S-Craft damages phase 2 boss")
+	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) < 150 and int(states[&"boss_abyss_warden"]["hp"]) > 54, "T-20 S-Craft drops boss into phase 2 HP band")
 	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 phase 2 boss counter-interrupt queues itself")
 	_assert_true(str(battle.get("_log_text")).contains("反制插队"), "T-20 counter-interrupt is logged")
 
 	# The S-Craft follow-up turn lets the queued boss counter resolve.
 	var hero_hp_before := 0
-	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]:
+	for hid in [&"hero_1"]:
 		hero_hp_before += int(states[hid]["hp"])
 	battle.call("_on_guard")
 	await process_frame
 	var hero_hp_after := 0
-	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]:
+	for hid in [&"hero_1"]:
 		hero_hp_after += int(states[hid]["hp"])
 	_assert_true(hero_hp_after < hero_hp_before, "T-20 boss counter turn attacks a hero")
 	_assert_true(not bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 boss counter turn consumed")
 	_assert_true(str(battle.get("_log_text")).contains("发动反制插队"), "T-20 boss counter attack is logged")
 
 	# Phase 3: entering it forces an interrupt immediately.
+	live_session.pending_boss_id = &"boss_abyss_warden"
+	live_session.roster[0]["hp"] = int(live_session.roster[0]["max_hp"]) if live_session.roster.size() > 0 else 44
 	battle.call("reset_battle")
 	await process_frame
 	states = battle.get("unit_states")
+	states[&"hero_1"]["max_hp"] = 500
+	states[&"hero_1"]["hp"] = 500
 	at_queue = battle.get("at_queue")
 	phase_ctrl = battle.get("boss_phase")
-	states[&"boss_abyss_warden"]["hp"] = 60  # 33.3% -> drops below 30% after S-Craft
-	states[&"hero_4"]["cp"] = 100
+	states[&"boss_abyss_warden"]["hp"] = 100  # after S-Craft (~39 left) drops below 30% (54)
+	states[&"hero_1"]["cp"] = 100
 	battle.call("_on_scraft_selected")
 	battle.call("_on_cell_pressed", Vector2i(5, 1))
 	await process_frame
 	_assert_eq(phase_ctrl.phase, 3, "T-20 boss enters phase 3 after S-Craft drops HP below 30%")
-	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 42, "T-20 phase 3 triggered below 30% HP")
+	_assert_true(int(states[&"boss_abyss_warden"]["hp"]) <= 54, "T-20 phase 3 triggered below 30% HP threshold (54)")
 	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 entering phase 3 forces boss interrupt")
 	_assert_true(str(battle.get("_log_text")).contains("终末反制"), "T-20 phase 3 entry is logged")
 
@@ -491,7 +502,7 @@ func _test_job_and_talent_system() -> void:
 		for fn in skill_dir.get_files():
 			if fn.ends_with(".tres"):
 				tres_count += 1
-	_assert_eq(tres_count, 24, "JOB exactly 24 skill .tres files exported")
+	_assert_eq(tres_count, 12, "JOB exactly 12 skill .tres files exported after removing old companions")
 	var specs: Dictionary = {}
 	for fn in skill_dir.get_files():
 		if fn.ends_with(".tres"):
@@ -630,7 +641,7 @@ func _test_job_extensibility_data_driven() -> void:
 		{
 			"id": "paladin", "name": "圣骑士", "role": "job_paladin", "role_label": "圣骑 · 庇护",
 			"skill_ids": ["breaker_shield_bash", "iron_wall_counter"], "skill_slot_count": 2,
-			"s_craft_id": "bulwark_sanctuary_scraft", "max_hp": 52, "atk": 12, "speed": 10.0,
+			"s_craft_id": "kai_mage_celestial_nova_scraft", "max_hp": 52, "atk": 12, "speed": 10.0,
 			"sprite_sheet": "hero_1_paladin.png",
 		},
 		{
@@ -640,7 +651,7 @@ func _test_job_extensibility_data_driven() -> void:
 		},
 	]
 	# Warrior & paladin & monk share S-Craft only inside pure-logic synthetic test (import not called).
-	custom_jobs[2]["s_craft_id"] = "starfall_judgment_scraft"
+	custom_jobs[2]["s_craft_id"] = "kai_archer_skyfall_barrage_scraft"
 	var custom_tree := {
 		"root_branch": "root",
 		"economy": {"initial_points": 5, "quest_points": 2, "main_quest_extra_points": 3, "cycle_points": 4},

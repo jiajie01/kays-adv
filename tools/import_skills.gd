@@ -26,6 +26,7 @@ func _run_import() -> int:
 	var skills: Array = parsed["skills"]
 	var skill_ids: Dictionary = {}
 	var skill_entries: Dictionary = {}
+	var written_skill_files: Dictionary = {}
 	var imported := 0
 	for item in skills:
 		if typeof(item) != TYPE_DICTIONARY:
@@ -79,9 +80,11 @@ func _run_import() -> int:
 			push_error("Failed saving %s (err=%d)" % [out_path, err])
 			return 1
 		imported += 1
+		written_skill_files[String(skill_id) + ".tres"] = true
 
 	var companions: Array = parsed.get("companions", [])
 	var companion_count := 0
+	var written_companion_files: Dictionary = {}
 	var used_s_crafts: Dictionary = {}
 	var companion_kits: Dictionary = {}
 	for item in companions:
@@ -159,10 +162,11 @@ func _run_import() -> int:
 			push_error("Failed saving %s (err=%d)" % [out_path, err])
 			return 1
 		companion_count += 1
+		written_companion_files[String(companion_id) + ".tres"] = true
 
-	# Protagonist job classes (warrior / mage / archer): each owns 3 battle skills + 1 exclusive S-Craft.
+	# Protagonist job classes: each owns skill_slot_count (default 3) battle skills + 1 exclusive S-Craft.
 	# Their S-Crafts are registered in used_s_crafts so they pass the exclusive assignment check
-	# below without disturbing the 4-companion template contracts.
+	# below without disturbing companion template contracts (a job mirroring a companion's full kit is allowed).
 	var job_classes: Array = parsed.get("job_classes", [])
 	var seen_job_ids: Dictionary = {}
 	for j_item in job_classes:
@@ -241,8 +245,29 @@ func _run_import() -> int:
 			push_error("S-Craft %s is not assigned to any companion or job" % String(sid))
 			return 1
 
-	print("Imported %d skills and %d companions into %s" % [imported, companion_count, OUT_DIR])
+	# Only prune stale exported .tres after every schema check has passed.
+	var removed_stale := _cleanup_stale_tres(OUT_DIR, written_skill_files) + _cleanup_stale_tres(COMPANIONS_DIR, written_companion_files)
+
+	print("Imported %d skills and %d companions into %s (removed %d stale .tres)" % [imported, companion_count, OUT_DIR, removed_stale])
 	return 0
+
+
+func _cleanup_stale_tres(dir_path: String, keep_files: Dictionary) -> int:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return 0
+	var removed := 0
+	for file_name in dir.get_files():
+		if not file_name.ends_with(".tres") or keep_files.has(file_name):
+			continue
+		var full_path := dir_path.path_join(file_name)
+		var err := DirAccess.remove_absolute(ProjectSettings.globalize_path(full_path))
+		if err != OK:
+			push_error("Failed removing stale .tres %s (err=%d)" % [full_path, err])
+		else:
+			removed += 1
+			print("Removed stale .tres: %s" % full_path)
+	return removed
 
 
 ## Validates data-driven talent_tree schema and returns "" when valid (or an error message).
