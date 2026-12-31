@@ -10,6 +10,9 @@ const FACILITY_ORDER: Array[StringName] = [&"sanitarium", &"guild_board", &"forg
 ## V3-06: cycle inheritance curve — 50% baseline reputation value is inherited as
 ## legacy tokens (20 converted reputation = 1 token); guild_board Lv2/Lv3 raises
 ## inheritance rate to 55% / 60% without altering locked quest gold multipliers.
+## V4-10 (O-05): converted reputation that does not yet fill a token is carried in
+## CycleStateData.legacy_progress (0..19) across cycles, so partial progress
+## accumulates into the next token instead of being discarded every cycle.
 const LEGACY_BASE_INHERIT_RATE: float = 0.5
 const LEGACY_GUILD_STEP_RATE: float = 0.05
 const LEGACY_REP_PER_TOKEN: int = 20
@@ -94,26 +97,42 @@ static func get_effects(state: CycleStateData) -> Dictionary:
 
 
 ## V3-06: pure reputation -> legacy inheritance projection (does not mutate state).
+## V4-10 (O-05): includes the cumulative-progress ledger — `progress_before` is the
+## carried remainder, `progress_total` = carried + this cycle's converted reputation,
+## `legacy_gain` = whole tokens realized now and `progress_after` = the remainder
+## kept for the next cycles (0..LEGACY_REP_PER_TOKEN-1).
 static func compute_reputation_inheritance(state: CycleStateData) -> Dictionary:
 	var rep := maxi(0, state.reputation) if state != null else 0
 	var rate := float(get_effects(state).get("legacy_inherit_rate", LEGACY_BASE_INHERIT_RATE))
 	var converted := int(floor(float(rep) * rate))
-	var tokens := int(converted / LEGACY_REP_PER_TOKEN)
+	var carried := clampi(int(state.legacy_progress), 0, LEGACY_REP_PER_TOKEN - 1) if state != null else 0
+	var total := carried + converted
+	var tokens := int(total / LEGACY_REP_PER_TOKEN)
+	var leftover := total - tokens * LEGACY_REP_PER_TOKEN
+	var current_tokens := maxi(0, int(state.legacy_tokens)) if state != null else 0
 	return {
 		"reputation": rep,
 		"rate": rate,
 		"inherited_reputation": converted,
 		"legacy_gain": tokens,
+		"progress_before": carried,
+		"progress_total": total,
+		"progress_after": leftover,
+		"tokens_before": current_tokens,
+		"tokens_after": current_tokens + tokens,
+		"rep_per_token": LEGACY_REP_PER_TOKEN,
 	}
 
 
 ## Realizes cycle-end reputation into permanent legacy_tokens before cycle reset.
+## V4-10 (O-05): also persists the leftover progress for the next cycle.
 static func settle_reputation_inheritance(state: CycleStateData) -> int:
 	if state == null:
 		return 0
 	var plan := compute_reputation_inheritance(state)
 	var gain := int(plan["legacy_gain"])
 	state.legacy_tokens = maxi(0, state.legacy_tokens + gain)
+	state.legacy_progress = int(plan["progress_after"])
 	state.reputation = 0
 	return gain
 

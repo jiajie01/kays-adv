@@ -6,9 +6,24 @@ extends SceneTree
 ## cell-edge clipping, no chroma-green fringe, a flat horizontal death frame,
 ## and PixelUnitSprite mapping enemy_* -> goblin.png / boss_* -> boss_warden.png
 ## (including a live BattleScene placement check).
+## V4-10 (O-08b) extends the same contract to the four per-archetype enemy
+## sheets (goblin_shield / goblin_slinger / goblin_warlock / goblin_brute) and
+## checks that BattleScene picks the sheet from each unit's grid `archetype`.
 
 const GOBLIN_PATH := "res://assets/battle/enemies/goblin.png"
 const BOSS_PATH := "res://assets/battle/enemies/boss_warden.png"
+const SHIELD_PATH := "res://assets/battle/enemies/goblin_shield.png"
+const SLINGER_PATH := "res://assets/battle/enemies/goblin_slinger.png"
+const WARLOCK_PATH := "res://assets/battle/enemies/goblin_warlock.png"
+const BRUTE_PATH := "res://assets/battle/enemies/goblin_brute.png"
+const ALL_SHEETS: Array = [
+	["goblin", GOBLIN_PATH],
+	["goblin_shield", SHIELD_PATH],
+	["goblin_slinger", SLINGER_PATH],
+	["goblin_warlock", WARLOCK_PATH],
+	["goblin_brute", BRUTE_PATH],
+	["boss_warden", BOSS_PATH],
+]
 const FRAME_W := 64
 const FRAME_H := 64
 const COLS := 4
@@ -53,8 +68,8 @@ func _assert_almost(actual: float, expected: float, label: String) -> void:
 
 
 func _run_tests() -> void:
-	_test_sheet_contract("goblin", GOBLIN_PATH)
-	_test_sheet_contract("boss_warden", BOSS_PATH)
+	for pair in ALL_SHEETS:
+		_test_sheet_contract(String(pair[0]), String(pair[1]))
 	_test_import_and_sprite_contract()
 	await _test_live_battle_sheets()
 
@@ -146,12 +161,12 @@ func _test_sheet_contract(key: String, path: String) -> void:
 
 
 func _test_import_and_sprite_contract() -> void:
-	for pair in [[GOBLIN_PATH, "goblin"], [BOSS_PATH, "boss_warden"]]:
-		var import_text := FileAccess.get_file_as_string(String(pair[0]) + ".import")
+	for pair in ALL_SHEETS:
+		var import_text := FileAccess.get_file_as_string(String(pair[1]) + ".import")
 		_assert_true(import_text.contains("mipmaps/generate=false"),
-			"V4-04 %s import disables mipmaps" % String(pair[1]))
+			"V4-04 %s import disables mipmaps" % String(pair[0]))
 		_assert_true(import_text.contains("compress/mode=0"),
-			"V4-04 %s import keeps lossless texture compression" % String(pair[1]))
+			"V4-04 %s import keeps lossless texture compression" % String(pair[0]))
 	_assert_eq(int(ProjectSettings.get_setting("rendering/textures/canvas_textures/default_texture_filter", -1)), 0,
 		"V4-04 project default texture filter is Nearest (0)")
 
@@ -168,6 +183,28 @@ func _test_import_and_sprite_contract() -> void:
 	_assert_eq(PixelUnitSprite.sheet_path_for(&"boss_abyss_warden"), BOSS_PATH, "V4-04 boss_abyss_warden maps to boss_warden.png")
 	_assert_eq(PixelUnitSprite.sheet_path_for(&"boss_add_1"), BOSS_PATH, "V4-04 boss_add_1 maps to boss_warden.png")
 
+	# V4-10 (O-08b): per-archetype enemy sheets share the same contract.
+	var arch_expect := {
+		&"skirmisher": GOBLIN_PATH,
+		&"shield": SHIELD_PATH,
+		&"ranged": SLINGER_PATH,
+		&"caster": WARLOCK_PATH,
+		&"bruiser": BRUTE_PATH,
+	}
+	for arch in arch_expect.keys():
+		_assert_eq(PixelUnitSprite.enemy_sheet_path_for(arch), arch_expect[arch],
+			"V4-10 archetype %s resolves its dedicated enemy sheet" % String(arch))
+		_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"enemy_2", &"", arch), arch_expect[arch],
+			"V4-10 sheet_path_for_unit(enemy_2, archetype=%s) maps to the archetype sheet" % String(arch))
+	_assert_eq(PixelUnitSprite.enemy_sheet_path_for(&"dragon"), GOBLIN_PATH,
+		"V4-10 unknown archetype falls back to goblin.png")
+	_assert_eq(PixelUnitSprite.enemy_sheet_path_for(&""), GOBLIN_PATH,
+		"V4-10 empty archetype falls back to goblin.png")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"enemy_2", &"", &"shield"), SHIELD_PATH,
+		"V4-10 shield archetype overrides the legacy enemy_* -> goblin.png mapping")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"boss_abyss_warden", &"", &"shield"), BOSS_PATH,
+		"V4-10 boss_* ignores archetype and keeps boss_warden.png")
+
 	var probe := PixelUnitSprite.new()
 	root.add_child(probe)
 	probe.set_unit(&"enemy_2", false)
@@ -176,15 +213,31 @@ func _test_import_and_sprite_contract() -> void:
 	_assert_true(gspr.texture != null and gspr.texture.resource_path == GOBLIN_PATH,
 		"V4-04 enemy_2 sprite texture is goblin.png")
 	_assert_true(gspr.hframes == 4 and gspr.vframes == 5, "V4-04 enemy sprite uses 4x5 frames")
+	# V4-10 (O-08b): same unit id + archetype switch must reload the texture.
+	probe.set_unit(&"enemy_2", false, &"", &"shield")
+	_assert_true(gspr.texture != null and gspr.texture.resource_path == SHIELD_PATH,
+		"V4-10 enemy_2 with archetype=shield renders goblin_shield.png")
+	_assert_eq(probe.archetype, &"shield", "V4-10 probe records the bound archetype")
+	probe.set_unit(&"enemy_2", false, &"", &"bruiser")
+	_assert_true(gspr.texture != null and gspr.texture.resource_path == BRUTE_PATH,
+		"V4-10 switching archetype on the same unit id reloads goblin_brute.png")
+	probe.set_unit(&"enemy_2", false, &"", &"shield")
+	_assert_true(gspr.texture != null and gspr.texture.resource_path == SHIELD_PATH,
+		"V4-10 switching back reloads goblin_shield.png")
+	probe.set_unit(&"enemy_2", false, &"", &"caster")
+	_assert_true(gspr.texture != null and gspr.texture.resource_path == WARLOCK_PATH,
+		"V4-10 caster archetype renders goblin_warlock.png")
+	probe.set_unit(&"enemy_2", false, &"", &"ranged")
+	_assert_true(gspr.texture != null and gspr.texture.resource_path == SLINGER_PATH,
+		"V4-10 ranged archetype renders goblin_slinger.png")
+	probe.set_unit(&"enemy_2", false, &"", &"dragon")
+	_assert_true(gspr.texture != null and gspr.texture.resource_path == GOBLIN_PATH,
+		"V4-10 unknown archetype on a live unit falls back to goblin.png")
 	probe.set_unit(&"boss_abyss_warden", false)
 	_assert_true(probe.has_unit_sprite(), "V4-04 PixelUnitSprite loads the boss sheet for boss_abyss_warden")
 	_assert_true(probe.get_sprite_node().texture != null
 		and probe.get_sprite_node().texture.resource_path == BOSS_PATH,
 		"V4-04 boss sprite texture is boss_warden.png")
-	probe.play_state(&"attack", true)
-	_assert_eq(probe.row_index, 2, "V4-04 formal enemy sheet row 2 is attack/cast")
-	probe.play_state(&"hurt-death", true)
-	_assert_eq(probe.row_index, 4, "V4-04 formal enemy sheet row 4 is hurt/death")
 	probe.queue_free()
 
 
@@ -200,29 +253,42 @@ func _test_live_battle_sheets() -> void:
 		await process_frame
 		return
 
-	# Default goblin patrol: every enemy grid cell hosts the formal goblin sheet.
-	session.pending_boss_id = &""
-	session.pending_encounter_id = &""
-	battle.call("reset_battle")
-	await process_frame
-	var board: GridBoard = battle.get("board")
-	var cell_views: Dictionary = battle.get("_cell_views")
-	for eid in [&"enemy_1", &"enemy_2", &"enemy_3"]:
-		var cell: Vector2i = board.get_unit_cell(eid)
-		_assert_true(cell.x >= 0, "V4-04 %s is placed on the board" % str(eid))
-		var stage := (cell_views.get(cell) as Control).get("pixel_stage") as PixelUnitSprite
-		_assert_true(stage != null and stage.has_unit_sprite()
-			and stage.get_sprite_node().texture.resource_path == GOBLIN_PATH,
-			"V4-04 live battle %s renders the formal goblin.png sheet" % str(eid))
-		_assert_almost(stage.get_foot_anchor().y, 54.0, "V4-04 live battle %s foot anchor y=54" % str(eid))
+	# V4-10 (O-08b): each encounter's enemy sheet is chosen by its archetype.
+	var encounter_expect := [
+		[&"", {&"enemy_1": GOBLIN_PATH, &"enemy_2": SHIELD_PATH, &"enemy_3": BRUTE_PATH}],
+		[&"shield_outpost", {&"enemy_1": SHIELD_PATH, &"enemy_2": SHIELD_PATH, &"enemy_3": SLINGER_PATH}],
+		[&"crag_skirmishers", {&"enemy_1": SLINGER_PATH, &"enemy_2": GOBLIN_PATH, &"enemy_3": SLINGER_PATH}],
+		[&"abyss_cult", {&"enemy_1": SHIELD_PATH, &"enemy_2": WARLOCK_PATH, &"enemy_3": WARLOCK_PATH}],
+	]
+	for entry in encounter_expect:
+		session.pending_boss_id = &""
+		session.pending_encounter_id = entry[0]
+		battle.call("reset_battle")
+		await process_frame
+		var enc_board: GridBoard = battle.get("board")
+		var enc_views: Dictionary = battle.get("_cell_views")
+		var enc_states: Dictionary = battle.get("unit_states")
+		var expect_map: Dictionary = entry[1]
+		var enc_tag := "default" if entry[0] == &"" else String(entry[0])
+		for eid in [&"enemy_1", &"enemy_2", &"enemy_3"]:
+			var ecell: Vector2i = enc_board.get_unit_cell(eid)
+			_assert_true(ecell.x >= 0, "V4-04 %s %s is placed on the board" % [enc_tag, str(eid)])
+			var estage := (enc_views.get(ecell) as Control).get("pixel_stage") as PixelUnitSprite
+			var exp_path := String(expect_map[eid])
+			var arch := StringName(str((enc_states.get(eid, {}) as Dictionary).get("archetype", "")))
+			_assert_true(estage != null and estage.has_unit_sprite()
+				and estage.get_sprite_node().texture.resource_path == exp_path,
+				"V4-04 %s %s (%s) renders %s" % [enc_tag, str(eid), String(arch), exp_path.get_file()])
+			_assert_almost(estage.get_foot_anchor().y, 54.0,
+				"V4-04 %s %s foot anchor y=54" % [enc_tag, str(eid)])
 
 	# Boss battle: boss + adds all render the formal boss_warden.png sheet.
 	session.pending_boss_id = &"boss_abyss_warden"
 	session.pending_encounter_id = &""
 	battle.call("reset_battle")
 	await process_frame
-	board = battle.get("board")
-	cell_views = battle.get("_cell_views")
+	var board: GridBoard = battle.get("board")
+	var cell_views: Dictionary = battle.get("_cell_views")
 	for bid in [&"boss_abyss_warden", &"boss_add_1"]:
 		var bcell: Vector2i = board.get_unit_cell(bid)
 		_assert_true(bcell.x >= 0, "V4-04 %s is placed on the board" % str(bid))

@@ -38,13 +38,19 @@ func refresh() -> void:
 	if session == null:
 		return
 	var st: CycleStateData = GameState.get_cycle_state()
-	_meta_label.text = "跨轮回继承（不清空）：轮回 %d / 建筑 %s / 羁绊 %s / 永久旗标 %s / 遗产 %d / 遗物 %s" % [
-		st.cycle_number, str(st.building_levels), str(st.hero_bond_levels),
-		str(st.permanent_flags), st.legacy_tokens, str(st.carried_item_ids)
-	]
+	# V4-10 (O-05): show cumulative legacy progress instead of a bare token count so a
+	# cycle that converts < 1 token reads as progress (e.g. 10/20), not as "lost".
 	var plan := FacilitySystem.compute_reputation_inheritance(st)
-	_local_label.text = "当前轮回（重置）：第 %d 天 / 金币 %d / 声望 %d（下轮按 %d%% 继承率折算，可转化为 +%d 遗产代币）/ 世界旗标 %s / 委托 %d 项 / 胜场 %d / 撤退 %d / 消耗品 %d" % [
-		st.current_day, st.gold, st.reputation, int(round(float(plan["rate"]) * 100.0)), int(plan["legacy_gain"]),
+	var per_token := int(plan["rep_per_token"])
+	_meta_label.text = "跨轮回继承（不清空）：轮回 %d / 建筑 %s / 羁绊 %s / 永久旗标 %s / 遗产代币 %d（累计进度 %d/%d）/ 遗物 %s" % [
+		st.cycle_number, str(st.building_levels), str(st.hero_bond_levels),
+		str(st.permanent_flags), st.legacy_tokens, int(plan["progress_before"]), per_token,
+		str(st.carried_item_ids)
+	]
+	_local_label.text = "当前轮回（重置）：第 %d 天 / 金币 %d / 声望 %d（按 %d%% 折算 %d，累加进度 %d/%d → 本轮 +%d 遗产代币，结算后进度 %d/%d）/ 世界旗标 %s / 委托 %d 项 / 胜场 %d / 撤退 %d / 消耗品 %d" % [
+		st.current_day, st.gold, st.reputation, int(round(float(plan["rate"]) * 100.0)),
+		int(plan["inherited_reputation"]), int(plan["progress_before"]), per_token,
+		int(plan["legacy_gain"]), int(plan["progress_after"]), per_token,
 		str(st.world_flags), st.quest_states.size(), session.battles_won, session.retreats,
 		session.inventory_ids.size()
 	]
@@ -56,7 +62,10 @@ func _on_start_next_cycle() -> void:
 	# V3-06: convert cycle reputation into permanent legacy_tokens before reset
 	# (CycleManager itself keeps legacy_tokens untouched and resets reputation/gold).
 	var cur_state := GameState.get_cycle_state()
+	# V4-10 (O-05): plan carries the cumulative progress ledger (before/after, +tokens).
+	var plan := FacilitySystem.compute_reputation_inheritance(cur_state)
 	var gain := FacilitySystem.settle_reputation_inheritance(cur_state)
+	var per_token := int(plan["rep_per_token"])
 	var next_state := CycleManager.start_next_cycle()
 	if next_state != null:
 		session.current_node = -1
@@ -75,7 +84,11 @@ func _on_start_next_cycle() -> void:
 		# V4-09: Cycle Local party state (HP / CP / stress) resets on a new cycle.
 		session.reset_roster_for_new_cycle()
 		session.light_system = LightSystem.new(LightSystem.MAX_LIGHT, GameSession.STARTING_SUPPLIES)
-		session.log_event("遗产结算：声望转化为 +%d 遗产代币；进入第 %d 轮回，天数与委托已重置。" % [gain, next_state.cycle_number])
+		session.log_event("遗产结算：声望 %d 按 %d%% 折算 %d，累计进度 %d/%d → +%d 遗产代币（进度余 %d/%d）；进入第 %d 轮回，天数与委托已重置。" % [
+			int(plan["reputation"]), int(round(float(plan["rate"]) * 100.0)), int(plan["inherited_reputation"]),
+			int(plan["progress_before"]), per_token, gain, int(plan["progress_after"]), per_token,
+			next_state.cycle_number
+		])
 	navigate.emit(&"town")
 
 

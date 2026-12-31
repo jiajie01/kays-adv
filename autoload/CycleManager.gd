@@ -16,6 +16,8 @@ func start_next_cycle() -> CycleStateData:
 	next_cycle.building_levels = current.building_levels.duplicate(true)
 	next_cycle.hero_bond_levels = current.hero_bond_levels.duplicate(true)
 	next_cycle.legacy_tokens = current.legacy_tokens
+	# V4-10 (O-05): partial legacy progress is Meta and carries over between cycles.
+	next_cycle.legacy_progress = clampi(int(current.legacy_progress), 0, FacilitySystem.LEGACY_REP_PER_TOKEN - 1)
 	next_cycle.carried_item_ids = current.carried_item_ids.duplicate()
 	next_cycle.protagonist_job_id = current.protagonist_job_id
 	next_cycle.unlocked_talents = current.unlocked_talents.duplicate()

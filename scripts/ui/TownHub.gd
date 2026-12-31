@@ -59,8 +59,13 @@ func refresh() -> void:
 	var st: CycleStateData = GameState.get_cycle_state()
 	var tide_hint := TideResonanceSystem.town_bond_hint(session.roster, st)
 	var tide_suffix := (" · " + tide_hint) if tide_hint != "" else ""
-	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 补给 %d%s" % [
-		st.cycle_number, st.current_day, st.gold, st.reputation, session.get_supplies(), tide_suffix
+	# V4-10 (O-05): legacy tokens + cumulative progress are shown here too so the
+	# stored progress is visible between cycles, not only on the cycle summary.
+	var legacy_per := FacilitySystem.LEGACY_REP_PER_TOKEN
+	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 遗产 %d（%d/%d）/ 补给 %d%s" % [
+		st.cycle_number, st.current_day, st.gold, st.reputation,
+		st.legacy_tokens, clampi(int(st.legacy_progress), 0, legacy_per - 1), legacy_per,
+		session.get_supplies(), tide_suffix
 	]
 	if _load_button != null:
 		_load_button.disabled = not SaveManager.has_save()

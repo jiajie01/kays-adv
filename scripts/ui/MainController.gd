@@ -92,6 +92,15 @@ func show_event_banner(text: String, seconds: float = 5.0) -> void:
 	_banner_timer = maxf(0.5, seconds)
 
 
+## V4-10 (O-06): dismiss the top-right event banner right away. Used when entering
+## the cycle summary, where a lingering boss/quest banner would overlap the first
+## Meta line of the settlement screen.
+func clear_event_banner() -> void:
+	_banner_timer = 0.0
+	if _event_banner_panel != null:
+		_event_banner_panel.visible = false
+
+
 func _process(delta: float) -> void:
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
@@ -154,6 +163,10 @@ func _build_screens() -> void:
 func show_screen(id: StringName) -> void:
 	if not screens.has(id):
 		return
+	# V4-10 (O-06): the cycle summary is a full-screen settlement view; clear any
+	# lingering boss/quest banner so it cannot overlap the first Meta line.
+	if id == &"cycle":
+		clear_event_banner()
 	var is_boss := id == &"battle" and session != null and session.pending_boss_id != &""
 	# V4-05: UI click + screen-specific BGM (boss theme for pending boss battles).
 	var am := get_node_or_null("/root/AudioManager")

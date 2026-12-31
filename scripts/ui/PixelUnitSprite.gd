@@ -24,6 +24,20 @@ const HERO_SHEET_PATH: String = "res://assets/battle/heroes/%s.png"
 const HERO_JOB_SHEET_PATH: String = "res://assets/battle/heroes/%s_%s.png"
 const GOBLIN_SHEET_PATH: String = "res://assets/battle/enemies/goblin.png"
 const BOSS_SHEET_PATH: String = "res://assets/battle/enemies/boss_warden.png"
+const GOBLIN_SHIELD_SHEET_PATH: String = "res://assets/battle/enemies/goblin_shield.png"
+const GOBLIN_SLINGER_SHEET_PATH: String = "res://assets/battle/enemies/goblin_slinger.png"
+const GOBLIN_WARLOCK_SHEET_PATH: String = "res://assets/battle/enemies/goblin_warlock.png"
+const GOBLIN_BRUTE_SHEET_PATH: String = "res://assets/battle/enemies/goblin_brute.png"
+## V4-10 (O-08b): enemy archetype -> sheet. Every sheet shares the 256x320 4x5
+## contract (64x64 frames, foot anchor 32,54), so swapping archetype art never
+## changes anchors or animation timing.
+const ENEMY_ARCH_SHEET_PATHS: Dictionary = {
+	&"skirmisher": GOBLIN_SHEET_PATH,
+	&"shield": GOBLIN_SHIELD_SHEET_PATH,
+	&"ranged": GOBLIN_SLINGER_SHEET_PATH,
+	&"caster": GOBLIN_WARLOCK_SHEET_PATH,
+	&"bruiser": GOBLIN_BRUTE_SHEET_PATH,
+}
 
 const ROW_IDLE: int = 0
 const ROW_RUN: int = 1
@@ -50,6 +64,7 @@ const VALID_STATES: Array[StringName] = [
 
 var unit_id: StringName = &""
 var job_id: StringName = &""
+var archetype: StringName = &""
 var anim_state: StringName = &"idle"
 var row_index: int = ROW_IDLE
 var frame_index: int = 0
@@ -109,9 +124,20 @@ static func sheet_path_for(unit_id: StringName) -> String:
 	return ""
 
 
+## V4-10 (O-08b): enemy archetype -> dedicated sheet; unknown archetypes keep
+## the classic goblin sheet so legacy/untagged enemies still render.
+static func enemy_sheet_path_for(archetype: StringName) -> String:
+	if ENEMY_ARCH_SHEET_PATHS.has(archetype):
+		return str(ENEMY_ARCH_SHEET_PATHS[archetype])
+	return GOBLIN_SHEET_PATH
+
+
 ## Resolves job-specific sheet for protagonist Kai (hero_1) when present on disk,
 ## falling back to the default hero_1 sheet for warrior or missing art files.
-static func sheet_path_for_unit(p_unit_id: StringName, p_job_id: StringName) -> String:
+## Enemy units additionally resolve their archetype sheet (V4-10 / O-08b).
+static func sheet_path_for_unit(p_unit_id: StringName, p_job_id: StringName, p_archetype: StringName = &"") -> String:
+	if String(p_unit_id).begins_with("enemy_") and p_archetype != &"":
+		return enemy_sheet_path_for(p_archetype)
 	if p_unit_id == &"hero_1" and p_job_id != &"" and JobTalentSystem.is_valid_job(p_job_id):
 		var candidate := JobTalentSystem.get_job_sprite_path(p_job_id)
 		if candidate != "" and ResourceLoader.exists(candidate):
@@ -123,14 +149,17 @@ static func sheet_path_for_unit(p_unit_id: StringName, p_job_id: StringName) -> 
 
 
 ## Configure which unit occupies this sprite stage. Clears sprite if unknown.
-func set_unit(p_unit_id: StringName, p_is_player: bool = true, p_job_id: StringName = &"") -> void:
+## `p_archetype` (enemy only) selects the per-archetype enemy sheet (O-08b).
+func set_unit(p_unit_id: StringName, p_is_player: bool = true, p_job_id: StringName = &"", p_archetype: StringName = &"") -> void:
 	_ensure_nodes()
 	var eff_job := p_job_id if p_unit_id == &"hero_1" else &""
-	if _has_unit and unit_id == p_unit_id and job_id == eff_job and _sprite.texture != null:
+	var eff_arch := p_archetype if String(p_unit_id).begins_with("enemy_") else &""
+	if _has_unit and unit_id == p_unit_id and job_id == eff_job and archetype == eff_arch and _sprite.texture != null:
 		return
 	unit_id = p_unit_id
 	job_id = eff_job
-	var path := sheet_path_for_unit(p_unit_id, eff_job)
+	archetype = eff_arch
+	var path := sheet_path_for_unit(p_unit_id, eff_job, eff_arch)
 	var tex: Texture2D = null
 	if path != "" and ResourceLoader.exists(path):
 		tex = load(path) as Texture2D
@@ -274,6 +303,7 @@ func _clear_unit() -> void:
 	_hide_on_idle_return = false
 	unit_id = &""
 	job_id = &""
+	archetype = &""
 	if _sprite != null:
 		_sprite.visible = false
 	if _shadow != null:

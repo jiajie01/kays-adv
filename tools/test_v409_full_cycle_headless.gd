@@ -364,7 +364,9 @@ func _run_tests() -> void:
 	_assert_eq(StringName(str(main.get("current_screen_id"))), &"battle", "V4-09 node 0 enters battle")
 	_assert_eq(str(session.pending_encounter_id), "abyss_cult", "V4-09 node 0 encounter is abyss_cult")
 	_assert_eq(int(battle.get("unit_states").size()), 5, "V4-09 abyss_cult fields 5 units (2 heroes + 3 enemies)")
-	_assert_eq(_unit_texture_path(battle, &"enemy_1").get_file(), "goblin.png", "V4-09 goblin enemy uses formal sheet")
+	_assert_eq(_unit_texture_path(battle, &"enemy_1").get_file(), "goblin_shield.png", "V4-10 abyss_cult shield enemy uses goblin_shield.png sheet")
+	_assert_eq(_unit_texture_path(battle, &"enemy_2").get_file(), "goblin_warlock.png", "V4-10 abyss_cult caster enemy uses goblin_warlock.png sheet")
+	_assert_eq(_unit_texture_path(battle, &"enemy_3").get_file(), "goblin_warlock.png", "V4-10 abyss_cult caster enemy 2 uses goblin_warlock.png sheet")
 	_assert_eq(_unit_texture_path(battle, &"hero_1").get_file(), "hero_1.png", "V4-09 Kai uses hero_1 sheet")
 	_assert_eq(_unit_texture_path(battle, &"hero_2").get_file(), "hero_2.png", "V4-09 Mingyue uses hero_2 sheet")
 	await process_frame
@@ -527,10 +529,19 @@ func _run_tests() -> void:
 	_assert_eq(str(session.route_id), "standard_patrol", "V4-09 route re-selected for new cycle")
 	_assert_eq(session.get_supplies(), 6, "V4-09 supplies reset to 6")
 	_assert_eq(int(session.light_system.light), 100, "V4-09 light reset to 100")
+	var converted_rep := int(floor(float(rep_before_cycle) * 0.5))
+	var expected_gain := int(converted_rep / FacilitySystem.LEGACY_REP_PER_TOKEN)
+	var expected_progress := converted_rep - expected_gain * FacilitySystem.LEGACY_REP_PER_TOKEN
 	_assert_eq(int(st2.legacy_tokens), expected_tokens,
-		"V4-09 reputation inheritance: 20 rep * 50%% -> 0 tokens (recorded economy observation)")
-	_assert_eq(int(st2.legacy_tokens), int(floor(float(int(floor(float(rep_before_cycle) * 0.5)) / 20.0))),
+		"V4-09 reputation inheritance: 20 rep * 50%% -> 0 tokens this cycle")
+	_assert_eq(int(st2.legacy_tokens), expected_gain,
 		"V4-09 legacy token conversion matches 50%% floor(rep/20)")
+	# V4-10 (O-05): converted reputation below one token is carried as progress
+	# instead of being discarded.
+	_assert_eq(int(st2.legacy_progress), expected_progress,
+		"V4-10 (O-05) leftover converted reputation carries into Meta legacy_progress")
+	_assert_eq(int(st2.legacy_progress), converted_rep,
+		"V4-10 (O-05) 20 rep * 50%% = 10 progress kept even when 0 tokens are minted")
 	# V4-09 fix: Cycle Local party state (HP/CP/stress) must reset at cycle rollover.
 	_assert_eq(int(session.roster[0]["hp"]), int(session.roster[0]["max_hp"]),
 		"V4-09 cycle 2 Kai starts at full HP")

@@ -596,17 +596,19 @@ func _refresh_ui() -> void:
 			var is_player := false
 			var facing := Vector2i.RIGHT
 			var job_id: StringName = &""
+			var archetype: StringName = &""
 			if uid != &"" and unit_states.has(uid):
 				var u: Dictionary = unit_states[uid]
 				facing = CombatResolver.get_facing(u)
 				job_id = StringName(str(u.get("job_id", "")))
+				archetype = StringName(str(u.get("archetype", "")))
 				var facing_glyph := _dir_glyph(facing)
 				label = "%s%s\nHP%d CP%d" % [str(u.get("name", uid)), facing_glyph, int(u.get("hp", 0)), int(u.get("cp", 0))]
 				var max_hp := maxi(1, int(u.get("max_hp", 1)))
 				hp_ratio = float(int(u.get("hp", 0))) / float(max_hp)
 				is_player = bool(u.get("is_player", false))
 			view.z_index = cell.y
-			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing, job_id)
+			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing, job_id, archetype)
 	_apply_target_preview()
 	_refresh_dashboard()
 
@@ -901,8 +903,22 @@ func _begin_turn() -> void:
 	_sync_skills_for_actor()
 	if bool(unit_states[active_actor].get("is_player", false)):
 		_refresh_ui()
+	elif turn_type == "cast_resolve":
+		# V4-10 (O-07/O-08): enemy caster resolves its telegraphed spell.
+		_resolve_enemy_cast(StringName(str(next.get("skill_id", ""))), next.get("target_cell", Vector2i(-1, -1)))
 	else:
 		_enemy_turn()
+
+
+## V4-10 (O-07/O-08): resolve the caster spell whose chant completed this turn.
+func _resolve_enemy_cast(spell_id: StringName, target_cell: Vector2i) -> void:
+	var spell: Dictionary = EnemyIntentSystem.get_spell(spell_id)
+	if spell.is_empty() or not board.is_in_bounds(target_cell):
+		_enemy_turn()
+		return
+	var actor: Dictionary = unit_states.get(active_actor, {})
+	_append_log("%s 完成「%s」的吟唱！" % [str(actor.get("name", active_actor)), str(spell.get("name", spell_id))])
+	_execute_action(active_actor, spell, target_cell)
 
 
 func _enemy_turn() -> void:
@@ -911,17 +927,35 @@ func _enemy_turn() -> void:
 	var target_cell: Vector2i = PartyFormation.pick_enemy_target(
 		board.get_unit_cell(active_actor), board._occupants, unit_states
 	)
-	if target_cell.x >= 0:
-		var spec: Dictionary = BASIC_ATTACK
-		if active_actor == boss_id and boss_phase != null:
-			spec = boss_phase.boss_action_spec(BASIC_ATTACK, _boss_counter_turn)
-			if _boss_counter_turn:
-				_append_log("%s 发动反制插队！（%s）" % [str(unit_states[active_actor].get("name", active_actor)), boss_phase.describe_counter_rule()])
-			_boss_counter_turn = false
-		_execute_action(active_actor, spec, target_cell)
-	else:
+	if target_cell.x < 0:
 		# V4-03P: no living hero left to hit -> defeat (was wrongly treated as victory).
 		_end_battle(false)
+		return
+	# Boss AI stays on BossPhaseController (phase-scaled attacks / counters).
+	if active_actor == boss_id and boss_phase != null:
+		var boss_spec: Dictionary = boss_phase.boss_action_spec(BASIC_ATTACK, _boss_counter_turn)
+		if _boss_counter_turn:
+			_append_log("%s 发动反制插队！（%s）" % [str(unit_states[active_actor].get("name", active_actor)), boss_phase.describe_counter_rule()])
+		_boss_counter_turn = false
+		_execute_action(active_actor, boss_spec, target_cell)
+		return
+	# V4-10 (O-07/O-08): per-archetype enemy AI (pure EnemyIntentSystem).
+	var actor: Dictionary = unit_states.get(active_actor, {})
+	var intent: Dictionary = EnemyIntentSystem.choose_intent(actor)
+	var actor_name := str(actor.get("name", active_actor))
+	if str(intent.get("kind", "attack")) == &"cast":
+		var spell_id := StringName(str(intent.get("id", "")))
+		var start_at := float(intent.get("cast_start_at", EnemyIntentSystem.CASTER_CAST_START_AT))
+		at_queue.begin_cast(active_actor, spell_id, target_cell, start_at)
+		_append_log("%s 开始吟唱「%s」……（读条中：击退 2 格或眩晕可打断）" % [actor_name, str(intent.get("label", spell_id))])
+		_refresh_ui()
+		_begin_turn()
+		return
+	var action_spec: Dictionary = intent.get("spec", BASIC_ATTACK)
+	var intent_id := StringName(str(intent.get("id", "")))
+	if intent_id != &"basic":
+		_append_log("%s 发动「%s」%s" % [actor_name, str(intent.get("label", "攻击")), str(intent.get("suffix", ""))])
+	_execute_action(active_actor, action_spec, target_cell)
 
 
 func _on_skill_selected(index: int) -> void:
@@ -1137,6 +1171,10 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 		elif ev["type"] == &"cast_interrupted":
 			var interrupted_uid := StringName(str(ev.get("target_id", "")))
 			_append_log("%s 的读条被打断！" % str(unit_states.get(interrupted_uid, {}).get("name", interrupted_uid)))
+			if not bool(unit_states.get(interrupted_uid, {}).get("is_player", false)):
+				# V4-10 (O-08): enemy caster's chant was cancelled — next action is a weak jab.
+				EnemyIntentSystem.on_cast_interrupted(unit_states[interrupted_uid])
+				_append_log("%s 的吟唱被打断，下一动只能反噬！" % str(unit_states.get(interrupted_uid, {}).get("name", interrupted_uid)))
 			if TideResonanceSystem.is_tide_sorceress(interrupted_uid, unit_states.get(interrupted_uid, {})):
 				var tide_unit: Dictionary = unit_states[interrupted_uid]
 				var spent := int(tide_unit.get("tide_last_cp_spent", 0))
@@ -1163,6 +1201,9 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 		_update_boss_phase()
 		if used_s_craft_interrupt and attacker_id != boss_id:
 			_try_boss_counter_interrupt()
+	# V4-10: advance per-unit enemy AI cadence after a resolved enemy action.
+	if not bool(unit_states.get(attacker_id, {}).get("is_player", false)):
+		EnemyIntentSystem.record_action(unit_states[attacker_id])
 
 	at_queue.consume_turn(attacker_id)
 	# V4-01: 潮汐共鸣 — 补给充足时溟月施法 / 调律后行动条微幅加速（羁绊 Lv.3 解锁共鸣残响）。

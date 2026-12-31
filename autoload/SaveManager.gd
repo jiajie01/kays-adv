@@ -78,6 +78,8 @@ func validate_state(state: CycleStateData) -> StringName:
 		return &"invalid_gold"
 	if state.legacy_tokens < 0:
 		return &"invalid_legacy_tokens"
+	if state.legacy_progress < 0 or state.legacy_progress >= FacilitySystem.LEGACY_REP_PER_TOKEN:
+		return &"invalid_legacy_progress"
 	if not (state.building_levels is Dictionary):
 		return &"invalid_building_levels"
 	if not (state.hero_bond_levels is Dictionary):

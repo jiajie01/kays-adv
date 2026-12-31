@@ -12,6 +12,8 @@ extends Resource
 }
 @export var hero_bond_levels: Dictionary = {}
 @export var legacy_tokens: int = 0
+## V4-10 (O-05): converted reputation carried toward the next legacy token (0..19, Meta).
+@export var legacy_progress: int = 0
 @export var carried_item_ids: Array[StringName] = []
 ## Protagonist (hero_1 "凯") job & talent Meta progression (preserved across cycles).
 @export var protagonist_job_id: StringName = &"warrior"

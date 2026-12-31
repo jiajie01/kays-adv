@@ -20,6 +20,7 @@ var _terrain: int = GridBoard.TerrainType.NORMAL
 var hp_bar: ProgressBar
 var pixel_stage: PixelUnitSprite
 var _bound_unit_id: StringName = &""
+var _bound_archetype: StringName = &""
 var _run_return_tween: Tween
 
 
@@ -63,7 +64,8 @@ func setup(
 	terrain: int = GridBoard.TerrainType.NORMAL,
 	unit_id: StringName = &"",
 	facing: Vector2i = Vector2i.ZERO,
-	job_id: StringName = &""
+	job_id: StringName = &"",
+	archetype: StringName = &""
 ) -> void:
 	cell = p_cell
 	_base_text = text
@@ -78,12 +80,12 @@ func setup(
 		if _hp_ratio < 0.3:
 			fill = UiTheme.GOLD
 		UiTheme.style_progress(hp_bar, fill)
-	sync_unit_sprite(unit_id, facing, is_player, job_id)
+	sync_unit_sprite(unit_id, facing, is_player, job_id, archetype)
 	clear_preview()
 
 
 ## Updates unit identity / facing without interrupting an in-flight animation.
-func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_job_id: StringName = &"") -> void:
+func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_job_id: StringName = &"", p_archetype: StringName = &"") -> void:
 	if pixel_stage == null:
 		return
 	if unit_id == &"":
@@ -93,14 +95,18 @@ func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_
 			_bound_unit_id = &""
 			return
 		_bound_unit_id = &""
+		_bound_archetype = &""
 		pixel_stage.set_unit(&"", is_player, &"")
 		return
-	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != (p_job_id if unit_id == &"hero_1" else &"")
-	pixel_stage.set_unit(unit_id, is_player, p_job_id)
+	var eff_job := p_job_id if unit_id == &"hero_1" else &""
+	var eff_arch := p_archetype if String(unit_id).begins_with("enemy_") else &""
+	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != eff_job or pixel_stage.archetype != eff_arch
+	pixel_stage.set_unit(unit_id, is_player, p_job_id, p_archetype)
 	pixel_stage.set_flip(facing.x < 0 if facing != Vector2i.ZERO else not is_player)
 	if changed and pixel_stage.anim_state != &"idle":
 		pixel_stage.play_state(&"idle", true)
 	_bound_unit_id = unit_id
+	_bound_archetype = eff_arch
 
 
 func reset_unit_visual() -> void:
@@ -108,6 +114,7 @@ func reset_unit_visual() -> void:
 		_run_return_tween.kill()
 	_run_return_tween = null
 	_bound_unit_id = &""
+	_bound_archetype = &""
 	if pixel_stage != null:
 		pixel_stage.set_unit(&"")
 

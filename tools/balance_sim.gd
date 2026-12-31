@@ -324,6 +324,8 @@ class SimFight:
 	var round_acted: Dictionary = {}
 	var counts_in_round: bool = true
 	var boss_counter_turn: bool = false
+	## V4-10: false when an enemy began a chant (ATQueue.begin_cast) instead of completing an action.
+	var turn_consumed: bool = true
 	var actions: int = 0
 	var apology_triggers: int = 0
 	var weak_hits: int = 0
@@ -358,8 +360,11 @@ class SimFight:
 				print("-- act#%d round=%d actor=%s hp=%d cp=%d sup=%d boss_phase=%s" % [
 					actions, at_queue._round_index, str(active_actor), int(unit_states[active_actor].hp),
 					int(unit_states[active_actor].cp), supply, str(boss_phase.phase if boss_phase != null else -1)])
+			turn_consumed = true
 			if bool(unit_states[active_actor].get("is_player", false)):
 				_player_turn(active_actor)
+			elif turn_type == "cast_resolve":
+				_enemy_cast_resolve(active_actor, StringName(str(next.get("skill_id", ""))), next.get("target_cell", Vector2i(-1, -1)))
 			else:
 				_enemy_turn(active_actor)
 			var players := _count_side(true)
@@ -369,7 +374,8 @@ class SimFight:
 			if enemies == 0:
 				result["victory"] = true
 				break
-			_finish_round_tracking(active_actor)
+			if turn_consumed:
+				_finish_round_tracking(active_actor)
 
 		var hp_sum := 0.0
 		var max_sum := 0.0
@@ -496,6 +502,11 @@ class SimFight:
 				var uid := StringName(str(ev["unit_id"]))
 				board.remove_unit(uid)
 				at_queue.set_alive(uid, false)
+			if str(ev.get("type", "")) == "cast_interrupted":
+				# V4-10: mirror BattleScene — enemy caster interrupted -> next action is a weak jab.
+				var tid := StringName(str(ev.get("target_id", "")))
+				if unit_states.has(tid) and not bool(unit_states[tid].get("is_player", false)):
+					EnemyIntentSystem.on_cast_interrupted(unit_states[tid])
 			if bool(ev.get("weak_amplified", false)):
 				weak_hits += 1
 
@@ -567,6 +578,7 @@ class SimFight:
 
 	func _enemy_turn(actor_id: StringName) -> void:
 		# V4-03P: same nearest-living-tank rule as BattleScene._enemy_turn.
+		turn_consumed = true
 		var target_cell: Vector2i = PartyFormation.pick_enemy_target(
 			board.get_unit_cell(actor_id), board._occupants, unit_states
 		)
@@ -578,17 +590,49 @@ class SimFight:
 			spec = _boss_action_spec()
 			was_counter = boss_counter_turn
 			boss_counter_turn = false
+		else:
+			# V4-10 (O-07/O-08): per-archetype enemy AI, same pure module as BattleScene.
+			var intent: Dictionary = EnemyIntentSystem.choose_intent(unit_states[actor_id])
+			if str(intent.get("kind", "attack")) == "cast":
+				at_queue.begin_cast(actor_id, StringName(str(intent["id"])), target_cell,
+					float(intent.get("cast_start_at", EnemyIntentSystem.CASTER_CAST_START_AT)))
+				turn_consumed = false
+				return
+			spec = intent.get("spec", BASIC_ATTACK)
 		if trace:
 			print("   E %s atk=%d target=%s counter=%s" % [str(actor_id), int(unit_states[actor_id].atk), str(target_cell), str(was_counter)])
 		var outcome: Dictionary = resolver.resolve_action(actor_id, spec, target_cell, board, at_queue, unit_states, rng, {})
 		if bool(outcome.get("ok", false)):
 			if trace:
 				for ev in outcome["events"]:
-					if str(ev.get("type", "")) in ["damage", "downed", "stress_break"]:
+					if str(ev.get("type", "")) in ["damage", "downed", "stress_break", "cast_interrupted"]:
 						print("      ", str(ev))
 			_apply_events(outcome["events"])
 			if boss_phase != null:
 				_update_boss_phase()
+			if actor_id != boss_id:
+				EnemyIntentSystem.record_action(unit_states[actor_id])
+		at_queue.consume_turn(actor_id)
+
+	## V4-10 (O-07/O-08): enemy caster resolves its telegraphed spell on `cast_resolve`.
+	func _enemy_cast_resolve(actor_id: StringName, spell_id: StringName, target_cell: Vector2i) -> void:
+		turn_consumed = true
+		var spell: Dictionary = EnemyIntentSystem.get_spell(spell_id)
+		if spell.is_empty() or not board.is_in_bounds(target_cell):
+			_enemy_turn(actor_id)
+			return
+		if trace:
+			print("   E %s cast_resolve %s -> %s" % [str(actor_id), str(spell_id), str(target_cell)])
+		var outcome: Dictionary = resolver.resolve_action(actor_id, spell, target_cell, board, at_queue, unit_states, rng, {})
+		if bool(outcome.get("ok", false)):
+			if trace:
+				for ev in outcome["events"]:
+					if str(ev.get("type", "")) in ["damage", "downed", "stress_break", "cast_interrupted"]:
+						print("      ", str(ev))
+			_apply_events(outcome["events"])
+			if boss_phase != null:
+				_update_boss_phase()
+			EnemyIntentSystem.record_action(unit_states[actor_id])
 		at_queue.consume_turn(actor_id)
 
 	func _player_turn(actor_id: StringName) -> void:
