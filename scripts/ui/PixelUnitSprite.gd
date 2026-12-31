@@ -18,6 +18,8 @@ const ROWS: int = 5
 ## Foot contact point inside every 64x64 frame (x centered so flip_h pivots on feet).
 const FOOT_X: float = 32.0
 const FEET_Y: float = 54.0
+## Shadow stays on the ground plane relative to foot_anchor regardless of body bob / hurt pose.
+const SHADOW_GROUND_OFFSET: Vector2 = Vector2(0.0, -2.0)
 
 const SHADOW_TEX_PATH: String = "res://assets/battle/shadow.png"
 const HERO_SHEET_PATH: String = "res://assets/battle/heroes/%s.png"
@@ -209,6 +211,27 @@ func get_foot_global_position() -> Vector2:
 	return get_global_transform() * foot_anchor
 
 
+func get_shadow_ground_offset() -> Vector2:
+	return SHADOW_GROUND_OFFSET
+
+
+func get_shadow_ground_point() -> Vector2:
+	return foot_anchor + SHADOW_GROUND_OFFSET
+
+
+func sync_shadow_to_ground() -> void:
+	_ensure_nodes()
+	foot_anchor = _clamp_point(foot_anchor)
+	_pin_shadow_ground()
+
+
+func _pin_shadow_ground() -> void:
+	if _shadow != null:
+		_shadow.position = foot_anchor + SHADOW_GROUND_OFFSET
+		_shadow.rotation = 0.0
+		_shadow.scale = Vector2(pixel_scale, pixel_scale)
+
+
 func get_sprite_rect_local() -> Rect2:
 	var scaled_w := float(FRAME_W) * pixel_scale
 	var scaled_h := float(FRAME_H) * pixel_scale
@@ -323,9 +346,7 @@ func _apply_transform() -> void:
 		_sprite.flip_h = flip_h
 		# Sprite center is (32,32) in the 64x64 frame; foot is (32,54) -> 22px below center.
 		_sprite.position = foot_anchor - Vector2(0.0, (FEET_Y - FRAME_H * 0.5) * pixel_scale)
-	if _shadow != null:
-		_shadow.scale = Vector2(pixel_scale, pixel_scale)
-		_shadow.position = foot_anchor + Vector2(0.0, -2.0)
+	_pin_shadow_ground()
 
 
 func _clamp_point(p: Vector2) -> Vector2:
@@ -342,3 +363,4 @@ func _clamp_point(p: Vector2) -> Vector2:
 func _apply_frame() -> void:
 	if _sprite != null and _has_unit:
 		_sprite.frame_coords = Vector2i(frame_index, row_index)
+	_pin_shadow_ground()

@@ -200,6 +200,50 @@ static func style_battle_button(button: Button, kind: String = "normal", font_si
 	button.add_theme_font_size_override("font_size", font_size)
 
 
+const LOCK_BADGE_CP := Color(1.0, 0.62, 0.34)
+const LOCK_BADGE_SUPPLY := Color(0.50, 0.86, 1.0)
+
+
+static func lock_badge_style(lock_kind: StringName = &"cp") -> StyleBoxFlat:
+	var accent := LOCK_BADGE_CP if lock_kind == &"cp" else (LOCK_BADGE_SUPPLY if lock_kind == &"supply" else RED)
+	return make_style(Color(0.09, 0.06, 0.08, 0.95), accent, 1, 4, 1)
+
+
+static func apply_lock_badge(button: Button, lock_kind: StringName = &"") -> void:
+	if button == null:
+		return
+	var badge := button.get_node_or_null("LockBadge") as Label
+	if lock_kind == &"":
+		if badge != null:
+			badge.visible = false
+		return
+	if badge == null:
+		badge = Label.new()
+		badge.name = "LockBadge"
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.z_index = 2
+		badge.anchor_left = 1.0
+		badge.anchor_right = 1.0
+		badge.anchor_top = 0.0
+		badge.anchor_bottom = 0.0
+		badge.offset_left = -58.0
+		badge.offset_right = -5.0
+		badge.offset_top = -7.0
+		badge.offset_bottom = 11.0
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		button.add_child(badge)
+	badge.visible = true
+	badge.text = "缺CP" if lock_kind == &"cp" else ("缺补给" if lock_kind == &"supply" else "不可用")
+	badge.add_theme_stylebox_override("normal", lock_badge_style(lock_kind))
+	badge.add_theme_font_size_override("font_size", 10)
+	badge.add_theme_color_override("font_color", LOCK_BADGE_CP if lock_kind == &"cp" else (LOCK_BADGE_SUPPLY if lock_kind == &"supply" else TEXT))
+	badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	badge.add_theme_constant_override("outline_size", 2)
+	var base_tip := button.tooltip_text.trim_prefix("⛔ ")
+	button.tooltip_text = ("⛔ " + base_tip + "\n提示：补足 CP 后即可施放（普攻可回复 CP）。") if lock_kind == &"cp" else ("⛔ " + base_tip + "\n提示：补足队伍补给后即可施放。")
+
+
 static func make_battle_section(parent: Control, title: String, accent: Color = CYAN) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL

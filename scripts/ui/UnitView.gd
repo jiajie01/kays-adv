@@ -107,6 +107,7 @@ func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_
 	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != eff_job or pixel_stage.archetype != eff_arch
 	pixel_stage.set_unit(unit_id, is_player, p_job_id, p_archetype)
 	pixel_stage.set_flip(facing.x < 0 if facing != Vector2i.ZERO else not is_player)
+	pixel_stage.sync_shadow_to_ground()
 	if changed and pixel_stage.anim_state != &"idle":
 		pixel_stage.play_state(&"idle", true)
 	_bound_unit_id = unit_id

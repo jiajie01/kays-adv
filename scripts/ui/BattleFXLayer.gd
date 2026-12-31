@@ -40,6 +40,16 @@ var last_float_text_cell: Vector2i = Vector2i(-1, -1)
 var crit_fx_count: int = 0
 var back_attack_fx_count: int = 0
 var _wall_pending: Dictionary = {}
+# BGM ducking state (logic counters update even in headless / without a BGM player).
+var duck_count: int = 0
+var last_duck_amount_db: float = 0.0
+var is_ducking: bool = false
+var _duck_tween: Tween
+var _duck_player: AudioStreamPlayer
+var _duck_base_db: float = 0.0
+var _duck_restore_pending: bool = false
+var _edge_flash_panel: Panel
+var _edge_flash_tween: Tween
 
 var _host: Object
 
@@ -99,9 +109,101 @@ func cancel_transients() -> void:
 	hitstop_pending_duration = 0.0
 	hitstop_pending_amplitude = 0.0
 	_wall_pending.clear()
+	if _edge_flash_tween != null and _edge_flash_tween.is_valid():
+		_edge_flash_tween.kill()
+	_edge_flash_tween = null
+	_edge_flash_panel = null
+	_stop_bgm_duck()
 	restore_flash_cells()
 	for child in get_children():
 		child.queue_free()
+
+
+## ---------- BGM ducking & screen-edge flash (presentation only) ----------
+
+func duck_bgm(duration: float = 0.35, amount_db: float = 10.0) -> void:
+	duck_count += 1
+	last_duck_amount_db = amount_db
+	is_ducking = true
+	if not is_inside_tree():
+		return
+	var am := get_node_or_null("/root/AudioManager")
+	if am == null:
+		return
+	var player := am.get("_bgm_player") as AudioStreamPlayer
+	if player == null or not is_instance_valid(player):
+		return
+	if _duck_tween != null and _duck_tween.is_valid():
+		_duck_tween.kill()
+		_duck_tween = null
+	if not _duck_restore_pending or _duck_player != player:
+		_duck_base_db = player.volume_db
+	_duck_player = player
+	_duck_restore_pending = true
+	player.volume_db = maxf(-60.0, _duck_base_db - absf(amount_db))
+	var hold := minf(0.06, maxf(0.05, duration) * 0.2)
+	var ramp := maxf(0.05, duration)
+	var tw := create_tween()
+	_duck_tween = tw
+	tw.tween_interval(hold)
+	tw.tween_property(player, "volume_db", _duck_base_db, ramp).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(func() -> void:
+		_duck_restore_pending = false
+		is_ducking = false
+		_duck_tween = null
+	)
+
+
+func _stop_bgm_duck() -> void:
+	if _duck_tween != null and _duck_tween.is_valid():
+		_duck_tween.kill()
+	_duck_tween = null
+	if _duck_restore_pending and _duck_player != null and is_instance_valid(_duck_player):
+		_duck_player.volume_db = _duck_base_db
+	_duck_restore_pending = false
+	is_ducking = false
+
+
+func get_ducking_state() -> Dictionary:
+	return {
+		"duck_count": duck_count,
+		"last_duck_amount_db": last_duck_amount_db,
+		"is_ducking": is_ducking,
+	}
+
+
+func flash_screen_edge(color: Color = Color(1.0, 0.45, 0.3, 0.65), duration: float = 0.3) -> void:
+	if not is_inside_tree():
+		return
+	if _edge_flash_tween != null and _edge_flash_tween.is_valid():
+		_edge_flash_tween.kill()
+		_edge_flash_tween = null
+	if _edge_flash_panel == null or not is_instance_valid(_edge_flash_panel):
+		_edge_flash_panel = Panel.new()
+		_edge_flash_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0, 0, 0, 0)
+		sb.set_border_width_all(5)
+		sb.set_content_margin_all(0)
+		_edge_flash_panel.add_theme_stylebox_override("panel", sb)
+		add_child(_edge_flash_panel)
+		_edge_flash_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel_sb := _edge_flash_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if panel_sb != null:
+		panel_sb.border_color = color
+	_edge_flash_panel.visible = true
+	_edge_flash_panel.modulate = Color.WHITE
+	_edge_flash_tween = create_tween()
+	_edge_flash_tween.tween_property(_edge_flash_panel, "modulate:a", 0.0, maxf(0.08, duration))
+	_edge_flash_tween.tween_callback(func() -> void:
+		if _edge_flash_panel != null and is_instance_valid(_edge_flash_panel):
+			_edge_flash_panel.visible = false
+	)
+
+
+func on_s_craft_burst() -> void:
+	duck_bgm(0.45, 12.0)
+	flash_screen_edge(Color(0.82, 0.62, 1.0, 0.65), 0.4)
 
 
 ## ---------- P1 T-18: hitstop / micro-shake / floating text / INTERRUPT! ----------
@@ -136,6 +238,7 @@ func on_combat_event(ev: Dictionary) -> void:
 				spawn_float_text(dmg_cell, "背击!", back_style["color"], int(back_style["size"]), &"back")
 			if bool(ev.get("crit", false)):
 				crit_fx_count += 1
+				duck_bgm(0.4, 11.0)
 				var crit_style: Dictionary = FLOAT_KINDS[&"crit"]
 				spawn_float_text(dmg_cell, "CRIT!", crit_style["color"], int(crit_style["size"]), &"crit")
 		&"cast_interrupted":
@@ -143,6 +246,7 @@ func on_combat_event(ev: Dictionary) -> void:
 			var int_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
 			trigger_hitstop(0.1, 6.0)
 			flash_target_cell(int_cell)
+			flash_screen_edge(Color(1.0, 0.42, 0.32, 0.6), 0.32)
 			var int_style: Dictionary = FLOAT_KINDS[&"interrupt"]
 			spawn_float_text(int_cell, "INTERRUPT!", int_style["color"], int(int_style["size"]), &"interrupt")
 			spawn_banner("INTERRUPT!")
@@ -299,6 +403,8 @@ func trigger_hitstop(duration: float, amplitude: float) -> void:
 	hitstop_count += 1
 	shake_count += 1
 	last_hitstop_duration = duration
+	if amplitude >= 5.0 or duration >= 0.09:
+		duck_bgm(0.35, 10.0)
 	if not is_inside_tree():
 		return
 	hitstop_pending_duration = maxf(hitstop_pending_duration, duration)

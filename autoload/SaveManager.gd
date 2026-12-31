@@ -166,6 +166,15 @@ func capture_session_snapshot(session) -> Dictionary:
 			"tide_weak_rounds": int(hero.get("tide_weak_rounds", 0)),
 			"tide_apology_state": bool(hero.get("tide_apology_state", false)),
 		})
+	var route_id_str := str(session.route_id)
+	var node_index := int(session.current_node)
+	var current_node_id_str := ""
+	if node_index >= 0:
+		var route_nodes := RouteTemplates.nodes_for(StringName(route_id_str))
+		if node_index < route_nodes.size():
+			current_node_id_str = str(route_nodes[node_index].get("id", ""))
+			if current_node_id_str.is_empty():
+				current_node_id_str = str(node_index)
 	return {
 		"version": SESSION_SNAPSHOT_VERSION,
 		"roster": roster_rows,
@@ -186,7 +195,9 @@ func capture_session_snapshot(session) -> Dictionary:
 		"run_gold_earned": int(session.run_gold_earned),
 		"economy_cycle_number": int(session.economy_cycle_number),
 		# V4-08: route template + Cycle Local consumables and once-per-cycle shrine claims.
-		"route_id": str(session.route_id),
+		"route_id": route_id_str,
+		"current_route_id": route_id_str,
+		"current_node_id": current_node_id_str,
 		# V4-13: stationed town (city A departure -> city B arrival) persisted too.
 		"current_town_id": str(session.current_town_id),
 		"inventory_ids": inventory_rows,
@@ -202,7 +213,8 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 		return false
 	if not (snap.get("roster") is Array):
 		return false
-	if snap.get("light") == null or snap.get("supplies") == null or snap.get("current_node") == null:
+	var has_node_position := snap.get("current_node") != null or not str(snap.get("current_node_id", "")).is_empty()
+	if snap.get("light") == null or snap.get("supplies") == null or not has_node_position:
 		return false
 
 	# Sync job/talent-driven max_hp & skills from loaded .tres Meta BEFORE clamping HP below,
@@ -233,6 +245,10 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	ls.torch_lit = bool(snap.get("torch_lit", false))
 	# V4-08: restore route template before clamping current_node to its node count.
 	var snap_route := StringName(str(snap.get("route_id", "")))
+	if not RouteTemplates.is_valid_route(snap_route):
+		var alias_route := StringName(str(snap.get("current_route_id", "")))
+		if RouteTemplates.is_valid_route(alias_route):
+			snap_route = alias_route
 	if RouteTemplates.is_valid_route(snap_route):
 		session.route_id = snap_route
 		session.dungeon_nodes = RouteTemplates.nodes_for(snap_route)
@@ -251,7 +267,14 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 		for k3 in (snap["claimed_shrines"] as Dictionary).keys():
 			session.claimed_shrines[str(k3)] = bool(snap["claimed_shrines"][k3])
 	session.shrine_cycle_number = maxi(1, int(snap.get("shrine_cycle_number", 1)))
-	session.current_node = clampi(int(snap["current_node"]), -1, maxi(-1, session.dungeon_nodes.size() - 1))
+	var restored_node := int(snap.get("current_node", session.current_node))
+	var snap_node_id := str(snap.get("current_node_id", ""))
+	if not snap_node_id.is_empty():
+		for i in range(session.dungeon_nodes.size()):
+			if str(session.dungeon_nodes[i].get("id", "")) == snap_node_id:
+				restored_node = i
+				break
+	session.current_node = clampi(restored_node, -1, maxi(-1, session.dungeon_nodes.size() - 1))
 	session.battles_won = maxi(0, int(snap.get("battles_won", 0)))
 	session.retreats = maxi(0, int(snap.get("retreats", 0)))
 	session.pending_boss_id = StringName(str(snap.get("pending_boss_id", "")))

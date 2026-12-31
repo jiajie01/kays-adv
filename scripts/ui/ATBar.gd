@@ -95,6 +95,8 @@ func setup(
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		panel.set_meta("unit_id", uid)
 		panel.set_meta("active", is_active)
+		panel.set_meta("at_tags", slot_tags)
+		panel.set_meta("delayed_or_interrupted", slot_tags.has("DELAY") or slot_tags.has("DELAY_CAPPED") or slot_tags.has("INTERRUPT"))
 		panel.add_theme_stylebox_override("panel", UiTheme.battle_slot_box(
 			UiTheme.GOLD if (is_active and slot_tags.is_empty()) else _border_color(slot_tags),
 			is_active or not slot_tags.is_empty()

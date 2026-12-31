@@ -37,6 +37,10 @@ var _risk_label: Label
 var _party_strip: PartySpriteStrip
 var _bg_banner: TextureRect
 var _party_portrait_row: HBoxContainer
+var _side_preview_row: HBoxContainer
+var _side_preview: TextureRect
+var _side_preview_label: Label
+var _inspected_node_index: int = -1
 
 
 func _ready() -> void:
@@ -56,6 +60,24 @@ func _ready() -> void:
 	_bg_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	route_section.add_child(_bg_banner)
 	_route_info_label = UiBuilder.add_label(route_section, "", 13, UiTheme.GOLD)
+	_side_preview_row = HBoxContainer.new()
+	_side_preview_row.name = "SideBranchPreviewRow"
+	_side_preview_row.add_theme_constant_override("separation", 8)
+	_side_preview_row.visible = false
+	route_section.add_child(_side_preview_row)
+	_side_preview = TextureRect.new()
+	_side_preview.name = "SideBranchPreview"
+	_side_preview.custom_minimum_size = Vector2(96, 32)
+	_side_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_side_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_side_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_side_preview_row.add_child(_side_preview)
+	_side_preview_label = Label.new()
+	_side_preview_label.name = "SideBranchPreviewLabel"
+	_side_preview_label.add_theme_font_size_override("font_size", 12)
+	_side_preview_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_side_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_side_preview_row.add_child(_side_preview_label)
 	_party_portrait_row = HBoxContainer.new()
 	_party_portrait_row.name = "PartyPortraitRow"
 	_party_portrait_row.add_theme_constant_override("separation", 4)
@@ -134,6 +156,7 @@ func refresh() -> void:
 	_corridor_label.text = "节点路线：" + "  ".join(parts)
 	_refresh_route_cards()
 	_refresh_bg_banner()
+	_refresh_side_preview()
 	_refresh_party_portraits()
 	_light_bar.value = clampf(float(ls.light) / float(LightSystem.MAX_LIGHT), 0.0, 1.0) * 100.0
 	UiTheme.style_progress(_light_bar,
@@ -174,6 +197,7 @@ func _refresh_route_picker() -> void:
 func _on_select_route(route_id: StringName) -> void:
 	if session == null or not session.set_route(route_id):
 		return
+	_inspected_node_index = -1
 	route_changed.emit(route_id)
 	refresh()
 
@@ -319,17 +343,30 @@ func _refresh_route_cards() -> void:
 		var accent := UiTheme.GOLD if is_current else (UiTheme.MUTED if is_visited else UiTheme.CYAN)
 		var kind := StringName(str(node.get("kind", "")))
 		var icon := str(NODE_ICONS.get(kind, "·"))
+		var toll := RouteTemplates.node_supplies_cost(node)
 		var card := Button.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.name = "NodeCard_%d" % i
-		card.tooltip_text = str(node.get("omen", ""))
+		var branch: Dictionary = node.get("side_branch", {})
+		if kind == &"crossroad" and not branch.is_empty():
+			var branch_bg := str(branch.get("preview_bg", branch.get("bg", "bg_cave")))
+			var lock_tag := "暂锁" if bool(branch.get("locked", false)) else "可探索"
+			card.tooltip_text = "%s\n支线预览：%s（%s）· 背景 %s · %s" % [
+				str(node.get("omen", "")), str(branch.get("label", "支线")), lock_tag,
+				branch_bg, str(branch.get("unlock_hint", ""))
+			]
+		elif kind == &"battle" and node.has("encounter_id"):
+			card.tooltip_text = "%s\n林间轻度遇敌（%s）+ 补给消耗 -%d" % [
+				str(node.get("omen", "")), str(node.get("encounter_id", "")), toll
+			]
+		else:
+			card.tooltip_text = str(node.get("omen", ""))
 		# R-04: texture icon on the card; the text glyph stays as fallback prefix.
 		var icon_tex := _node_icon_texture(kind)
 		if icon_tex != null:
 			card.icon = icon_tex
 			card.expand_icon = true
 			card.add_theme_constant_override("icon_max_width", 18)
-		var toll := RouteTemplates.node_supplies_cost(node)
 		var toll_note := (" · 补给-%d" % toll) if toll > 0 else ""
 		card.text = "%s%s%d·%s\n%s%s" % [
 			"▶ " if is_current else ("✓ " if is_visited else ""),
@@ -358,10 +395,49 @@ func _refresh_route_cards() -> void:
 		_route_box.add_child(card)
 
 
+## Cave side-branch preview shown beside the route info without touching _bg_banner.
+func _refresh_side_preview() -> void:
+	if _side_preview_row == null or _side_preview == null or _side_preview_label == null or session == null:
+		return
+	var node: Dictionary = {}
+	if _inspected_node_index >= 0 and _inspected_node_index < session.dungeon_nodes.size():
+		var inspected: Dictionary = session.dungeon_nodes[_inspected_node_index]
+		if StringName(str(inspected.get("kind", ""))) == &"crossroad":
+			node = inspected
+	if node.is_empty():
+		var cur := session.current_node_info()
+		if StringName(str(cur.get("kind", ""))) == &"crossroad":
+			node = cur
+	var branch: Dictionary = {}
+	if not node.is_empty():
+		branch = node.get("side_branch", {})
+	if branch.is_empty():
+		_side_preview_row.visible = false
+		_side_preview.texture = null
+		_side_preview_label.text = ""
+		return
+	var bg_key := str(branch.get("preview_bg", branch.get("bg", "bg_cave")))
+	if bg_key.is_empty():
+		bg_key = "bg_cave"
+	var bg_path := BG_DIR + bg_key + ".png"
+	var tex: Texture2D = null
+	if ResourceLoader.exists(bg_path):
+		tex = load(bg_path) as Texture2D
+	_side_preview.texture = tex
+	_side_preview.tooltip_text = "洞穴支线预览背景：%s" % bg_key
+	var lock_tag := "暂锁" if bool(branch.get("locked", false)) else "开放"
+	_side_preview_label.text = "洞穴支线预览：%s（%s）· %s" % [
+		str(branch.get("label", "洞穴支线")), lock_tag, str(branch.get("unlock_hint", ""))
+	]
+	_side_preview_label.tooltip_text = _side_preview_label.text
+	_side_preview_row.visible = true
+
+
 ## V4-13: click-to-march — only the immediately next node accepts the party.
 func _on_route_card_pressed(index: int) -> void:
 	if session == null:
 		return
+	_inspected_node_index = index
 	if index != session.current_node + 1:
 		session.log_event("只能从当前节点继续前进（下一节点为第 %d 格）。" % (session.current_node + 2))
 		refresh()

@@ -104,7 +104,7 @@ const TEMPLATES: Dictionary = {
 			{"id": &"crossroad_clearing", "kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
 				"supplies": 1,
 				"side_branch": {"id": &"cave_detour", "label": "洞穴支线", "bg": "bg_cave",
-					"locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）"},
+					"preview_bg": "bg_cave", "locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）"},
 				"omen": "岔路深处有洞穴入口（支线暂锁）"},
 			{"id": &"forest_ambush_2", "kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
 				"supplies": 1, "encounter_id": &"crag_skirmishers",

@@ -102,6 +102,7 @@ const FX_PROPS := [
 	"hitstop_batch_running", "hitstop_active", "hitstop_pending_duration", "hitstop_pending_amplitude",
 	"last_hitstop_duration", "paused_fx_tweens", "flash_overlays", "shake_origin", "shake_running",
 	"shake_tween", "float_text_spawn_count", "last_float_text_cell", "crit_fx_count", "back_attack_fx_count",
+	"duck_count", "last_duck_amount_db", "is_ducking",
 ]
 
 
@@ -560,6 +561,7 @@ func _refresh_ui() -> void:
 		if s_craft.is_empty():
 			_scraft_button.text = "S 技：—"
 			_scraft_button.disabled = true
+			UiTheme.apply_lock_badge(_scraft_button, &"")
 		else:
 			var sc_cost := int(s_craft.get("cp_cost", 100))
 			var sc_prefix := "▶ " if selected_skill_index == SLOT_SCRAFT else ""
@@ -568,21 +570,26 @@ func _refresh_ui() -> void:
 			var sc_prep := TideResonanceSystem.prepare_skill(s_craft, _party_supplies())
 			var sc_disabled := not player_turn or actor_cp < sc_cost or not bool(sc_prep.get("allowed", true))
 			var sc_lock := ""
+			var sc_badge: StringName = &""
 			if player_turn and actor_cp < sc_cost:
 				sc_lock = "（CP 不足 %d/%d）" % [actor_cp, sc_cost]
+				sc_badge = &"cp"
 			elif player_turn and not bool(sc_prep.get("allowed", true)):
 				sc_lock = "（补给不足 %d/%d）" % [_party_supplies(), sc_supply]
+				sc_badge = &"supply"
 			_scraft_button.text = "%sS 技：%s (%d CP 插队%s)%s" % [
 				sc_prefix, str(s_craft.get("name", s_craft.get("id", ""))), sc_cost, sc_supply_note, sc_lock
 			]
 			_scraft_button.tooltip_text = ("无法施放：" + sc_lock) if sc_lock != "" else ""
 			_scraft_button.disabled = sc_disabled
+			UiTheme.apply_lock_badge(_scraft_button, sc_badge)
 	for i in range(_skill_buttons.size()):
 		var btn: Button = _skill_buttons[i]
 		if i >= skills.size():
 			btn.text = "—"
 			btn.disabled = true
 			btn.tooltip_text = ""
+			UiTheme.apply_lock_badge(btn, &"")
 			continue
 		var spec: Dictionary = skills[i]
 		var prep := TideResonanceSystem.prepare_skill(spec, _party_supplies())
@@ -600,16 +607,20 @@ func _refresh_ui() -> void:
 				supply_note = " / 粮%d" % supply_cost_raw
 		# V4-12: label the grey-out reason right on the skill chip (missing CP / supplies).
 		var lock_note := ""
+		var lock_kind: StringName = &""
 		if player_turn:
 			if not affordable:
 				lock_note = "（CP 不足 %d/%d）" % [actor_cp, cost]
+				lock_kind = &"cp"
 			elif not allowed:
 				lock_note = "（补给不足 %d/%d）" % [_party_supplies(), supply_cost_raw]
+				lock_kind = &"supply"
 		btn.text = "%s%s (CP %d / %s%s)%s" % [
 			prefix, str(spec.get("name", spec.get("id", ""))), cost, str(spec.get("shape", "")), supply_note, lock_note
 		]
 		btn.tooltip_text = ("无法施放：" + lock_note) if lock_note != "" else ""
 		btn.disabled = not player_turn or not affordable or not allowed
+		UiTheme.apply_lock_badge(btn, lock_kind)
 
 	if _log_label != null:
 		# V4-12: collapsed log shows only the latest few entries (kept compact).
@@ -1039,6 +1050,7 @@ func _execute_action(attacker_id: StringName, skill_spec: Dictionary, target_cel
 			_append_log("本回合插队次数已用尽。")
 			return
 		used_s_craft_interrupt = true
+		if _fx != null: _fx.on_s_craft_burst()
 
 	var outcome := resolver.resolve_action(attacker_id, skill_spec, target_cell, board, at_queue, unit_states, _rng, _env_for_attacker(attacker_id))
 	if not bool(outcome["ok"]):
