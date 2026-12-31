@@ -1,7 +1,7 @@
 # kays-adv V0.3 阶段任务台账
 
 - **项目**：Godot 4.7.2 单机回合制 JRPG（`kays-adv`）
-- **基线状态**：MVP（`T-01` ~ `T-12`）与 V0.2（`T-13` ~ `T-20`、`P-09`/`P-10`）已完成；`run_headless_checks.sh` 13 步全绿（928 项断言，`combined_exit_code=0`）。
+- **基线状态**：MVP（`T-01` ~ `T-12`）与 V0.2（`T-13` ~ `T-20`、`P-09`/`P-10`）已完成；V0.3 收官时 `run_headless_checks.sh` 13 步全绿（928 项断言，`combined_exit_code=0`；当前门禁已扩展至 24 步 4356 项测试断言，最新见执行记录末行）。
 - **核心门禁**：`./run_headless_checks.sh`（默认保持 `scripts/combat/` 核心数学公式零非必要改动）。
 
 ---
@@ -78,3 +78,4 @@
 - 2026-12-31 | V4-12 | 6dc07eb4dbf1fff74a704edc9a3e6b6d841b5046 | 0 | 战斗交互体验重构（详见 V0.4 台账 V4-12）：`BattleScene.gd`/`ATBar.gd`/`BattlePreviewController.gd`/`BattleFXLayer.gd`/`UiTheme.gd`/`UnitView.gd` 重排为「顶部薄 HUD + 单行薄 AT 时间轴 + 放大战场网格 + 精简技能栏与态势栏（战斗记录默认折叠）」；`UiTheme` 统一战斗 StyleBoxFlat（深蓝灰半透明底 + 1px 细描边）；技能按钮标注置灰原因（CP/补给不足），技能悬停高亮网格可达范围 + 推拉箭头/落点 + AT 受影响槽位，格子悬停保留精确 AoE/背击/撞墙预估；`BattleFXLayer` 飘字按 damage/crit/back/wall/interrupt/supply 分色与 per-cell lane 错位，撞墙伤害显示「撞墙 -N」；`test_v407_refactor` 112→200 断言；22 步门禁全绿 `combined_exit_code=0`、0 SCRIPT ERROR、总断言 3733→3821；`scripts/combat/` 与 `.tscn` 零改动。
 - 2026-12-31 | V4-13 | 87d57169a1684ae8c4e73c5430b25c0e31265c7f | 0 | 固定双城城际主干线闭环（详见 V0.4 台账 V4-13）：`RouteTemplates.twin_city_road` 5 节点（城邦A → 林间小径×2 → 岔路空地[洞穴支线 `side_branch` 仅数据预留/暂锁] → 城邦B），节点带 bg/补给/预兆/遭遇 ID，`_validate_intercity` 校验 + `TOWNS` 城邦注册表（city_a/city_b 委托受理清单）；`DungeonMap` 横向连线卡片点击前进 + 小队移动闪光 + 节点补给扣除，抵达城邦B 切 TownHub；`TownHub` 按 `current_town_id` 区分城邦标题与委托受理（他城「（他城受理）」禁用）；`SaveManager` sidecar 持久化 `current_town_id`（legacy 回落 city_a）；新增 `test_v413_intercity_headless.gd` 123 断言接入第 23 步（bit `4194304`），23 步全绿 `combined_exit_code=0`、0 SCRIPT ERROR、总断言 3821→3952；`scripts/combat/` 与 `.tscn` 零改动。
 - 2026-12-31 | V4-13/R-04 | 8a64bb81ab4470c8b611746e9f4731048074ba7f | 0 | 双城固定路线闭环美术挂接（详见 V0.4 台账 V4-13/R-04）：节点 `id/type/bg_key/supplies_cost` 规范化契约与访问器；`assets/dungeon/` 背景占位横幅（随节点切换）、节点纹理图标（缺失回落文本字形）、`portraits/mingyue.png` 小队头像；`test_v413_intercity` 123→271 断言，23 步门禁全绿（总断言 4100，`combined_exit_code=0`）；`scripts/combat/` 零改动
+- 2026-12-31 | OVERNIGHT-W1~W3 & V4-14~V4-17 | 25d87f2 / e5b4464 / a874177 / c59acc15bc924b88c2372c9f1f0817504bc89b4a | 0 | 多子 Agent 过夜编排三波本地提交收口（素材/绿幕工具与主角三系天赋只读骨架、双城侧车契约字段与战斗角标/音效 ducking 计数/阴影校准、交接报告与压测报告，无回滚无阻塞），并继续完成 V0.4 台账遗留 V4-14（溟月 `hero_2_apology.png` 认错立绘换装与「·认错」标签）、V4-15（营火羁绊/剧情台词与 Boss 横幅收束）、V4-16（城邦 A/B 市集差异、`market_purchases` 侧车账本、城邦背景缩略图，新增第 24 步 `test_v416_town_market` 131 断言）、V4-17（`balance_sim` `avgHp` 修正与第 3 同伴 `docs/THIRD_COMPANION_PROPOSAL.md` 提案）；同步修正缺 CP 角标越界与 TownHub 标题挤压两处真机视觉问题；门禁 **24 步全绿**（`combined_exit_code=0`，0 `SCRIPT ERROR`，23 个测试日志断言合计 **4356**），资产校验 PASS=25 WARN=8 FAIL=0，`scripts/combat/` 零改动（仅本地 commit，未 push）。
