@@ -36,14 +36,15 @@ func refresh() -> void:
 	if session == null:
 		return
 	var st: CycleStateData = GameState.get_cycle_state()
-	_meta_label.text = "跨轮回继承（不清空）：轮回 %d / 建筑 %s / 羁绊 %s / 永久旗标 %s / 遗产 %d" % [
+	_meta_label.text = "跨轮回继承（不清空）：轮回 %d / 建筑 %s / 羁绊 %s / 永久旗标 %s / 遗产 %d / 遗物 %s" % [
 		st.cycle_number, str(st.building_levels), str(st.hero_bond_levels),
-		str(st.permanent_flags), st.legacy_tokens
+		str(st.permanent_flags), st.legacy_tokens, str(st.carried_item_ids)
 	]
 	var plan := FacilitySystem.compute_reputation_inheritance(st)
-	_local_label.text = "当前轮回（重置）：第 %d 天 / 金币 %d / 声望 %d（下轮按 %d%% 继承率折算，可转化为 +%d 遗产代币）/ 世界旗标 %s / 委托 %d 项 / 胜场 %d / 撤退 %d" % [
+	_local_label.text = "当前轮回（重置）：第 %d 天 / 金币 %d / 声望 %d（下轮按 %d%% 继承率折算，可转化为 +%d 遗产代币）/ 世界旗标 %s / 委托 %d 项 / 胜场 %d / 撤退 %d / 消耗品 %d" % [
 		st.current_day, st.gold, st.reputation, int(round(float(plan["rate"]) * 100.0)), int(plan["legacy_gain"]),
-		str(st.world_flags), st.quest_states.size(), session.battles_won, session.retreats
+		str(st.world_flags), st.quest_states.size(), session.battles_won, session.retreats,
+		session.inventory_ids.size()
 	]
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
 	_log_label.text = "记录：\n" + "\n".join(tail)
@@ -62,6 +63,9 @@ func _on_start_next_cycle() -> void:
 		session.pending_boss_id = &""
 		session.pending_encounter_id = &""
 		session.reset_economy_for_cycle(next_state.cycle_number)
+		# V4-08: consumables are Cycle Local; relics in carried_item_ids stay Meta.
+		session.inventory_ids.clear()
+		session.select_route(next_state, true)
 		# V4-01: Meta bond persists across cycles; Cycle Local weak/apology states reset.
 		TideResonanceSystem.ensure_meta(next_state)
 		TideResonanceSystem.reset_cycle_local(session.roster)

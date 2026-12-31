@@ -101,7 +101,7 @@ func _run_tests() -> void:
 	# Dungeon: route cards + light meter fill the corridor screen.
 	var dungeon: Control = screens[&"dungeon"]
 	var route_box: HBoxContainer = dungeon.get("_route_box")
-	_assert_eq(route_box.get_child_count(), 6, "O-01 dungeon route renders 6 node cards")
+	_assert_eq(route_box.get_child_count(), 7, "O-01 dungeon route renders 7 node cards (V4-08 adds pre-boss shrine)")
 	var light_bar: ProgressBar = dungeon.get("_light_bar")
 	_assert_true(light_bar.value > 0.0, "O-01 dungeon light gauge populated")
 	_assert_true(str((dungeon.get("_risk_label") as Label).text).contains("遇敌倍率"), "O-01 dungeon risk label shown")

@@ -7,6 +7,9 @@ const SUPPLY_COST: int = 1
 const HEAL_RATIO: float = 0.25
 const STRESS_RELIEF: int = 20
 const MAX_STRESS: int = 100
+## V4-08: one-time pre-boss restoration shrine (no supply / no day cost).
+const PRE_BOSS_HEAL_RATIO: float = 0.30
+const PRE_BOSS_STRESS_RELIEF: int = 20
 
 const DIALOGUES: PackedStringArray = [
 	"「火光还亮着，就还没到认输的时候。」——队员整理着绷带，彼此确认了下一步的路线。",
@@ -45,6 +48,46 @@ const HINT_CALM: String = "形势平稳｜火光尚暖，暂无迫近的危机�
 
 func can_camp(node_kind: StringName) -> bool:
 	return node_kind == &"camp"
+
+
+## V4-08: the pre-boss shrine is a distinct node kind from the supply-based camp.
+static func can_use_shrine(node_kind: StringName) -> bool:
+	return node_kind == &"shrine"
+
+
+## V4-08: pure pre-boss recovery. Unlike rest, it consumes no supplies or days,
+## heals a fixed share of max_hp (including reviving downed 0 HP members),
+## relieves stress and clears temporary tide weak/apology states.
+static func resolve_pre_boss_recovery(
+	roster: Array[Dictionary],
+	bonuses: Dictionary = {}
+) -> Dictionary:
+	var heal_ratio := maxf(0.0, PRE_BOSS_HEAL_RATIO + float(bonuses.get("shrine_heal_bonus", 0.0)))
+	var stress_relief := maxi(0, PRE_BOSS_STRESS_RELIEF + int(bonuses.get("shrine_stress_bonus", 0)))
+	var results: Array[Dictionary] = []
+	for unit in roster:
+		if typeof(unit) != TYPE_DICTIONARY:
+			continue
+		var max_hp := maxi(1, int(unit.get("max_hp", 1)))
+		var before_hp := int(unit.get("hp", 0))
+		var before_stress := int(unit.get("stress", 0))
+		var healed_hp := mini(max_hp, before_hp + maxi(1, int(round(max_hp * heal_ratio))))
+		var next_stress := clampi(before_stress - stress_relief, 0, MAX_STRESS)
+		unit["hp"] = healed_hp
+		unit["stress"] = next_stress
+		var cleared_tide_weak := false
+		if int(unit.get("tide_weak_rounds", 0)) > 0 or bool(unit.get("tide_apology_state", false)):
+			TideResonanceSystem.clear_weak_state(unit)
+			cleared_tide_weak = true
+		results.append({
+			"unit_id": StringName(str(unit.get("id", ""))),
+			"hp_gain": healed_hp - before_hp,
+			"stress_relief": before_stress - next_stress,
+			"tide_weak_cleared": cleared_tide_weak,
+			"hp": healed_hp,
+			"stress": next_stress,
+		})
+	return {"ok": true, "heal_ratio": heal_ratio, "results": results}
 
 
 ## V4-06: classify camp dialogue perspective by current party size.

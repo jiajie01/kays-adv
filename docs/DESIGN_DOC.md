@@ -284,6 +284,18 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **兼容契约**：`BattleScene` 实现 `_get()` / `_set()` 将全部既有下划线预览/FX 属性透明代理到两个子模块，并保留 `_on_combat_event()`、`_apply_target_preview()`、`_current_preview_skill_index()`、`_spawn_float_text()` 等薄转发方法；`EventBus` 连接与所有既有测试调用方式不变，`test_p1_feedback`（27 断言）与 `test_p0_wiring_feedback`（136 断言）逐项通过。
 - **门禁与验证**：新增 `tools/test_v407_refactor_headless.gd`（**112 断言**）接入 `run_headless_checks.sh` 第 19 步（bit `262144`）：校验模块职责与零战斗数学调用、瘦身后行数区间、live `FxLayer` 节点复用与全屏覆盖、`_get`/`_set` 双向代理、悬停预览只读性（棋盘占用/AT 队列/单位快照前后不变）、顿帧冻结飘字与闪白释放、震屏结束、暴击/背击/打断飘字与对称横幅、`reset_battle()` 清理残留 FX 节点。19 步门禁全绿（**2726 断言**，`combined_exit_code=0`，0 SCRIPT ERROR），实机 `--path` 截图与 V4-06 一致无回归。
 
+### 2.12 多路线迷宫模板、Boss 前恢复点与基础道具（V4-08）
+
+- **纯逻辑路线模板 `scripts/dungeon/RouteTemplates.gd`（`RefCounted`）**：3 套 7 节点模板（`ROUTE_ORDER = standard_patrol / ruin_survey / abyss_ascent`），均含 `validate()`、`nodes_for()`（深拷贝）、`select_for_state(st)`、`route_label()`。每套统一在索引 `4` 放置 `shrine`（战前·恢复点）、索引 `5` 为 `boss`、索引 `6` 为 `exit`，差异在前段遭遇与密室道具：
+  - `standard_patrol`「标准巡逻线」（推荐 `bounty_goblin_chief`）：走廊·遭遇 → 营火·休整 → 哨所·守卫（`shield_outpost`）→ 密室·补给（`calm_incense`）→ 战前·恢复点 → 守望者 → 出口。
+  - `ruin_survey`「遗迹勘测线」（推荐 `survey_ruins`）：走廊·遭遇 → 营火·休整 → 崖径·斥候（`crag_skirmishers`）→ 密室·补给（`healing_draught`）→ 战前·恢复点 → 守望者 → 出口。
+  - `abyss_ascent`「深渊突入线」（推荐 `main_abyss_gate`）：前庭·咒术（`abyss_cult`）→ 营火·休整 → 哨所·守卫 → 密室·遗物（`abyss_amulet`）→ 战前·恢复点 → 守望者 → 出口。
+  - **按委托切换**：`select_for_state(st)` 依据 `quest_states` 中 active 委托选择路线（`crisis_*` / `main_abyss_gate` / `main_warden_showdown` → `abyss_ascent`；`survey_ruins` / `followup_ruin_echo` → `ruin_survey`；其余 → `standard_patrol`）；`GameSession.select_route()` 仅在非中途探索时自动切换，`DungeonMap` 的 `_route_picker` 支持手动切换且中途探索锁定以防节点倒退。
+- **Boss 前恢复点（解决 2.6 风险 #1）**：`CampResolver` 新增 `can_use_shrine()` 与纯函数 `resolve_pre_boss_recovery(roster, bonuses)`：不消耗补给/天数，全队按 `PRE_BOSS_HEAL_RATIO = 0.30` 回复最大 HP（含 0 HP 倒地成员复活至 30%）、降低 `PRE_BOSS_STRESS_RELIEF = 20` 压力并清除溟月示弱/认错 Cycle Local 状态。`GameSession.claim_shrine_recovery(st)` 通过 `claimed_shrines[route_id:4]` 与 `shrine_cycle_number` 保证**每轮回每路线仅一次**，防止撤退重刷；`EventBus.shrine_restored(heal_pct)` 触发右上角 5 秒横幅与事件日志。
+- **基础道具 `scripts/dungeon/ItemCatalog.gd`（`RefCounted`）**：3 件物品（`healing_draught` 补给药：全队 +30% 最大 HP 并救回倒地；`calm_incense` 降压香：全队 -25 压力；`abyss_amulet` 深渊护符：跨轮回遗物，战前恢复点额外 +10% 回复）。`apply_consumable()` 为纯函数（同 `CampResolver.resolve_rest` 就地修改 roster 并返回逐人增量），`shrine_bonuses(state)` 只读 Meta `carried_item_ids`。
+- **Meta / Cycle Local 隔离与存档**：`GameSession.claim_node_item()` 复用 `claimed_treasures["item_<node>"]` 每轮回一次性守卫，金币闭环保持不变；遗物写入 `CycleStateData.carried_item_ids`（Meta，随 `.tres` 保存并跨轮回继承），消耗品写入 `GameSession.inventory_ids`（Cycle Local，随 `session.json` 侧车保存并在 `CycleSummary` 开启新轮回时清空）。`SaveManager` 的 `capture_session_snapshot()` / `apply_session_snapshot()` 同步 `route_id`、`inventory_ids`、`claimed_shrines`、`shrine_cycle_number`，读档后按 `route_id` 重建节点表再钳制 `current_node`。`DungeonMap` 提供道具快捷使用按钮与 `EventBus.item_used` 横幅；`CycleSummary` 分别展示 Meta 遗物与 Cycle Local 消耗品。
+- **模拟证据与门禁**：`tools/balance_sim.gd` 的 `mode=run` 镜像战前恢复点（默认 `pre_boss_heal=0.30`，支持覆盖供敏感性分析）。30 种子整轮对比：无恢复点（`pre_boss_heal=0`）时 `solo:warrior` 13% / `solo:archer` 0% / `duo:mage+mingyue` 0% / `duo:archer+mingyue` 0%；启用 30% 恢复点后 `solo:warrior` 97% / `duo:mage+mingyue` 17%（0.35 时 100%），而 `duo:archer+mingyue` 仍需额外补给；以 `pre_boss_heal=0.60` 等效验证「30% 恢复点 + 一枚补给药（30%）」可令六种编成全部达到 100% 胜率（Boss 进场余血 77~94%），既解除低血死局又保留道具消耗决策。新增 `tools/test_v408_route_items_headless.gd`（**151 断言**）接入 `run_headless_checks.sh` 第 20 步（bit `524288`），覆盖三路线校验/深拷贝/委托路由、道具与恢复点纯计算、`GameSession` 单次领取与跨轮回刷新、存档侧车往返与 Meta 隔离、live 路线切换/密室道具/快捷使用/战前恢复横幅/进入 Boss。
+
 ---
 
 ## 三、 探索、委托与轮回系统
@@ -291,7 +303,8 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 ### 3.1 探索循环（暗黑地牢味）
 * **光照与补给**：探索步数消耗天数与光照；亮度影响遇敌率、暴击/压力增幅与隐藏事件检定。
 * **营地休整**：消耗天数与补给进行回血/降压，并按队伍人数/角色与补给触发动态营火对话（V4-06），结合委托完成/危机演化/Boss 战前形势提示补充羁绊感。
-* **撤退与保留**：允许随时撤退保留大部分战利品，但委托倒计时仍按消耗天数推进。
+* **多路线与战前恢复点（V4-08）**：3 套 7 节点路线模板按委托自动切换或手动选择；Boss 前一格固定为一次性「战前·恢复点」（0 补给/0 天数、30% 最大 HP、可救回倒地成员、-20 压力，每轮回一次），密室一次性掉落消耗品或跨轮回遗物，可在走廊界面快捷使用消耗品。
+* **撤退与保留**：允许随时撤退保留大部分战利品，但委托倒计时仍按消耗天数推进；战前恢复点与密室奖励按轮回防重刷。
 
 ### 3.2 委托系统（`QuestData` 静态配置 + `QuestRuntime` 动态存档）
 * **分类**：悬赏讨伐（`BOUNTY`）、迷宫勘测（`SURVEY`）、人物羁绊（`CHARACTER`）、主线（`MAIN`）。
@@ -306,6 +319,8 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 | **跨轮回继承区（Meta Progression）** | `cycle_number`、`unlocked_endings`、`permanent_flags`、`building_levels`、`hero_bond_levels`、`legacy_tokens`、`carried_item_ids`、`protagonist_job_id`、`talent_points`、`unlocked_talents` | **永不清空**，`cycle_number + 1`，字典执行深拷贝；新轮回 `talent_points + 2` |
 | **当前轮回状态区（Cycle Local）** | `current_day`、`gold`、`reputation`、`world_flags`、`roster_runtime`、`quest_states` | **每次轮回重置**，天数归 `1`，清空委托与当周目标记 |
 
+> V4-08 补充：`carried_item_ids` 中增加的 `abyss_amulet` 属 **Meta**（跨轮回遗物，提供战前恢复点 +10% 回复）；`GameSession.inventory_ids`（补给药/降压香）与 `claimed_shrines` / `shrine_cycle_number`（战前恢复点每轮回一次守卫）属 **Cycle Local**，随 `session.json` 侧车保存并在新轮回重置。
+
 > V4-01 补充：溟月（`hero_2`）的临时「示弱认错」态（`tide_weak_rounds` / `tide_apology_state` / `tide_apology_reason`）与 `tide_last_cp_spent` 属 **Cycle Local**——写入 `session.json` 战斗侧车并在 `apply_session_snapshot` 恢复，进入新轮回由 `CycleSummary` 调用 `TideResonanceSystem.reset_cycle_local(session.roster)` 清空，营地休整/撤离止损同样清除；`hero_bond_levels["hero_2"]`（溟月羁绊等级，营地休整 `+1`，上限 Lv.5，Lv.3 解锁「共鸣残响」）属 **Meta**，跨轮回保留。
 
 ---
@@ -316,7 +331,7 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 res://
 ├── AGENTS.md                       # AI 协作规范、命名约定与 WorkBuddy 门禁约束
 ├── autoload/                       # 全局单例：EventBus / GameState / QuestManager / CycleManager / SaveManager / AudioManager（音频表现层）
-│   ├── EventBus.gd                 # days_advanced / battle_ended / cycle_started / combat_event / quest_completed / quest_evolved / boss_announced
+│   ├── EventBus.gd                 # days_advanced / battle_ended / cycle_started / combat_event / quest_completed / quest_evolved / boss_announced / shrine_restored / item_used
 │   ├── GameState.gd                # CycleStateData 持有者与天数推进
 │   ├── CycleManager.gd             # 轮回结算、重置、继承隔离
 │   └── QuestManager.gd             # 委托接取、倒计时监听、演化与叙事事件发出
@@ -325,12 +340,12 @@ res://
 ├── scripts/
 │   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd
 │   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd / PartyFormation.gd（纯 RefCounted）
-│   ├── dungeon/                    # LightSystem.gd / CampResolver.gd
-│   └── ui/                         # BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / CampView.gd / ATBar.gd
+│   ├── dungeon/                    # LightSystem.gd / CampResolver.gd / RouteTemplates.gd / ItemCatalog.gd（纯 RefCounted）
+│   └── ui/                         # GameSession.gd / BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / DungeonMap.gd / CampView.gd / ATBar.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
-├── tools/                          # import_skills.gd / test_combat_headless.gd / test_v407_refactor_headless.gd
+├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd
 ├── docs/                           # DESIGN_DOC.md / WORKBUDDY_TASK_LEDGER.md
-└── run_headless_checks.sh          # 一键无头门禁（19 步；位掩码见脚本尾部说明）
+└── run_headless_checks.sh          # 一键无头门禁（20 步；位掩码见脚本尾部说明）
 ```
 
 ---

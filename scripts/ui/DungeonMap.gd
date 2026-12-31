@@ -3,6 +3,7 @@ extends Control
 signal navigate(screen_id: StringName)
 signal save_requested
 signal load_requested
+signal route_changed(route_id: StringName)
 
 const AMBUSH_BASE_CHANCE: float = 0.3
 ## V4-02: light-caused camp ambush pulls this encounter from data/encounters/encounters.json.
@@ -17,6 +18,9 @@ var _continue_battle_button: Button
 var _load_button: Button
 var _rng: RandomNumberGenerator = null
 var _route_box: HBoxContainer
+var _route_info_label: Label
+var _route_picker: HBoxContainer
+var _item_box: HBoxContainer
 var _light_bar: ProgressBar
 var _risk_label: Label
 var _party_strip: PartySpriteStrip
@@ -30,14 +34,21 @@ func _ready() -> void:
 	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 
 	var route_section := UiTheme.make_section(root, "节点路线图", UiTheme.CYAN)
+	_route_info_label = UiBuilder.add_label(route_section, "", 13, UiTheme.GOLD)
 	_corridor_label = UiBuilder.add_label(route_section, "", 14, UiTheme.MUTED)
 	_route_box = HBoxContainer.new()
 	_route_box.add_theme_constant_override("separation", 6)
 	route_section.add_child(_route_box)
 
-	var light_section := UiTheme.make_section(root, "光照与遇敌风险", UiTheme.PURPLE)
+	var light_section := UiTheme.make_section(root, "光照、遇敌风险与道具", UiTheme.PURPLE)
 	_light_bar = UiTheme.make_hp_bar(light_section, 1.0, true)
 	_risk_label = UiBuilder.add_label(light_section, "", 13, UiTheme.MUTED)
+	_route_picker = HBoxContainer.new()
+	_route_picker.add_theme_constant_override("separation", 4)
+	light_section.add_child(_route_picker)
+	_item_box = HBoxContainer.new()
+	_item_box.add_theme_constant_override("separation", 4)
+	light_section.add_child(_item_box)
 
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 4)
@@ -65,7 +76,8 @@ func refresh() -> void:
 		return
 	var ls: LightSystem = session.light_system
 	var mods: Dictionary = ls.get_modifiers()
-	_status_label.text = "迷宫走廊 · 第 %d 天 / 光照 %d (%s) / 补给 %d / 火把 %s / 遇敌×%.2f" % [
+	_status_label.text = "迷宫走廊 · %s · 第 %d 天 / 光照 %d (%s) / 补给 %d / 火把 %s / 遇敌×%.2f" % [
+		RouteTemplates.route_label(session.route_id),
 		int(GameState.get_cycle_state().current_day),
 		ls.light,
 		str(mods["tier"]),
@@ -73,6 +85,15 @@ func refresh() -> void:
 		"已点燃" if ls.torch_lit else "未点燃",
 		float(mods["encounter_rate_mult"]),
 	]
+	if _route_info_label != null:
+		var tpl := RouteTemplates.get_template(session.route_id)
+		_route_info_label.text = "当前路线：%s（推荐委托 %s）" % [
+			str(tpl.get("name", session.route_id)),
+			QuestManager.get_quest_title(StringName(str(tpl.get("recommended_quest", "")))),
+		]
+		_route_info_label.tooltip_text = str(tpl.get("description", ""))
+	_refresh_route_picker()
+	_refresh_item_box()
 	var parts: Array[String] = []
 	for i in range(session.dungeon_nodes.size()):
 		var node: Dictionary = session.dungeon_nodes[i]
@@ -98,6 +119,71 @@ func refresh() -> void:
 
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
 	_log_label.text = "记录：\n" + "\n".join(tail)
+
+
+## V4-08: manual route picker (locked while mid-expedition to prevent node rewind).
+func _refresh_route_picker() -> void:
+	if _route_picker == null or session == null:
+		return
+	UiBuilder.clear_children(_route_picker)
+	var locked := session.expedition_active and session.current_node >= 0
+	var route_prefix := UiBuilder.add_label(_route_picker, "路线：", 12, UiTheme.MUTED)
+	route_prefix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	route_prefix.custom_minimum_size = Vector2(46, 0)
+	for rid in RouteTemplates.ROUTE_ORDER:
+		var short_name := str(RouteTemplates.get_template(rid).get("name", rid)).trim_suffix("线")
+		var btn := UiBuilder.add_button(_route_picker, ("▶" if rid == session.route_id else "") + short_name,
+			Callable(self, "_on_select_route").bind(rid), "primary" if rid == session.route_id else "normal")
+		btn.disabled = locked and rid != session.route_id
+
+
+func _on_select_route(route_id: StringName) -> void:
+	if session == null or not session.set_route(route_id):
+		return
+	route_changed.emit(route_id)
+	refresh()
+
+
+## V4-08: quick-use consumables carried in the Cycle Local session inventory.
+func _refresh_item_box() -> void:
+	if _item_box == null or session == null:
+		return
+	UiBuilder.clear_children(_item_box)
+	var counts := session.inventory_counts()
+	var item_prefix := UiBuilder.add_label(_item_box, "道具：", 12, UiTheme.MUTED)
+	item_prefix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	item_prefix.custom_minimum_size = Vector2(46, 0)
+	if counts.is_empty():
+		var empty_hint := UiBuilder.add_label(_item_box, "无（密室可获得道具）", 12, UiTheme.MUTED)
+		empty_hint.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		return
+	for item_id in ItemCatalog.ITEM_ORDER:
+		var count := int(counts.get(item_id, 0))
+		if count <= 0:
+			continue
+		var def := ItemCatalog.get_definition(item_id)
+		var btn := UiBuilder.add_button(_item_box, "%s ×%d" % [str(def.get("name", item_id)), count],
+			Callable(self, "_on_use_item").bind(item_id), "ally")
+		btn.tooltip_text = str(def.get("description", ""))
+		btn.name = "ItemButton_%s" % String(item_id)
+
+
+func _on_use_item(item_id: StringName) -> void:
+	if session == null:
+		return
+	var res := session.use_consumable(item_id)
+	if not bool(res.get("ok", false)):
+		session.log_event("无法使用「%s」（%s）。" % [ItemCatalog.item_name(item_id), str(res.get("reason", &"unknown"))])
+		refresh()
+		return
+	var summary: Array[String] = []
+	for entry in res.get("results", []):
+		summary.append("%s HP+%d 压-%d" % [
+			str(entry["unit_id"]), int(entry["hp_gain"]), int(entry["stress_relief"])
+		])
+	session.log_event("使用「%s」：%s" % [ItemCatalog.item_name(item_id), "，".join(summary)])
+	EventBus.item_used.emit(item_id, ItemCatalog.item_name(item_id))
+	refresh()
 
 
 ## O-01: visual route cards with current/visited/upcoming accents.
@@ -164,12 +250,32 @@ func _on_advance() -> void:
 				return
 			session.log_event("抵达营火节点，可生火休整。")
 		&"treasure":
-			var gold := session.claim_treasure_gold(session.current_node, int(GameState.get_cycle_state().cycle_number))
-			GameState.get_cycle_state().gold += gold
+			var st: CycleStateData = GameState.get_cycle_state()
+			var gold := session.claim_treasure_gold(session.current_node, int(st.cycle_number))
+			st.gold += gold
 			if gold > 0:
 				session.log_event("在密室获得 %d 金币（本趟收益累计 %d）。" % [gold, session.run_gold_earned])
 			else:
 				session.log_event("密室已被搜刮过，没有额外金币。")
+			var item_id := StringName(str(session.current_node_info().get("item_id", "")))
+			if ItemCatalog.is_valid_item(item_id):
+				var ires := session.claim_node_item(item_id, session.current_node, int(st.cycle_number), st)
+				if bool(ires["ok"]):
+					var storage := "跨轮回遗物栏（Meta）" if ItemCatalog.is_relic(item_id) else "本轮回道具栏"
+					session.log_event("密室取得「%s」，已存入%s。" % [ItemCatalog.item_name(item_id), storage])
+				elif StringName(str(ires["reason"])) == &"already_owned":
+					session.log_event("遗迹护符「%s」已在跨轮回遗物栏中。" % ItemCatalog.item_name(item_id))
+		&"shrine":
+			# V4-08: one-time pre-boss recovery; zero supplies/day, once per cycle.
+			var res := session.claim_shrine_recovery(GameState.get_cycle_state())
+			if bool(res["ok"]):
+				var heal_pct := int(round(float(res["heal_ratio"]) * 100.0))
+				session.log_event("战前恢复点：全队回复 %d%% 最大 HP、降低 %d 压力（不消耗补给与天数）。" % [
+					heal_pct, CampResolver.PRE_BOSS_STRESS_RELIEF
+				])
+				EventBus.shrine_restored.emit(heal_pct)
+			else:
+				session.log_event("战前恢复点的余辉本轮回已用尽。")
 		&"exit":
 			session.expedition_active = false
 			session.log_event("抵达出口，返回据点。")

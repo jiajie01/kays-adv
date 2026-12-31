@@ -8,7 +8,8 @@ extends SceneTree
 ## Modes:
 ##   mode=matrix (default): single full-HP battles per setup x encounter.
 ##   mode=run: full dungeon route with carried HP/CP/stress/supplies:
-##             corridor(goblin_patrol) -> camp rest -> outpost(shield_outpost) -> treasure -> boss.
+##             corridor(goblin_patrol) -> camp rest -> outpost(shield_outpost) -> treasure
+##             -> V4-08 pre-boss restoration shrine (pre_boss_heal=0.30, 0 supply/day) -> boss.
 ##
 ## Usage (from the project root):
 ##   godot --headless --path . --script res://tools/balance_sim.gd -- runs=40
@@ -266,6 +267,13 @@ func _run_dungeon(setup: Dictionary, seed_val: int, talents_csv: String, trace: 
 	var st4 := _advance_step(light, supplies)
 	light = int(st4["light"])
 	supplies = int(st4["supplies"])
+	# V4-08: pre-boss restoration shrine (zero supply / zero day, once per cycle).
+	var pre_boss_heal := clampf(float(ov.get("pre_boss_heal", "0.30")), 0.0, 1.0)
+	if pre_boss_heal > 0.0:
+		for hero in party:
+			var max_hp := maxi(1, int(hero.get("max_hp", 1)))
+			hero["hp"] = mini(max_hp, int(hero.get("hp", 0)) + maxi(1, int(round(max_hp * pre_boss_heal))))
+			hero["stress"] = clampi(int(hero.get("stress", 0)) - 20, 0, 100)
 	out["reached_boss"] = true
 	out["stage"] = "boss"
 	out["boss_entry_hp"] = _party_hp_pct(party)

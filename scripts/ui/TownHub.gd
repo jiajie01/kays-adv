@@ -138,6 +138,8 @@ func _on_upgrade_facility(facility_id: StringName) -> void:
 func _on_accept_quest(quest_id: StringName) -> void:
 	if QuestManager.accept_quest(quest_id):
 		session.log_event("接取委托：%s" % str(quest_id))
+		# V4-08: route template follows the accepted quest when no run is underway.
+		session.select_route(GameState.get_cycle_state())
 	else:
 		session.log_event("无法接取委托：%s" % str(quest_id))
 	refresh()

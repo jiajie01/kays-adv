@@ -29,6 +29,8 @@ func _ready() -> void:
 	TideResonanceSystem.ensure_meta(GameState.get_cycle_state())
 	session.apply_job_talents(GameState.get_cycle_state(), false)
 	QuestManager.register_quest_templates(session.quest_templates)
+	# V4-08: pick the route template matching active quests at session start.
+	session.select_route(GameState.get_cycle_state(), true)
 
 	if not EventBus.days_advanced.is_connected(Callable(self, "_on_days_advanced")):
 		EventBus.days_advanced.connect(Callable(self, "_on_days_advanced"))
@@ -38,6 +40,8 @@ func _ready() -> void:
 	EventBus.quest_completed.connect(Callable(self, "_on_quest_completed"))
 	EventBus.quest_evolved.connect(Callable(self, "_on_quest_evolved"))
 	EventBus.boss_announced.connect(Callable(self, "_on_boss_announced"))
+	EventBus.shrine_restored.connect(Callable(self, "_on_shrine_restored"))
+	EventBus.item_used.connect(Callable(self, "_on_item_used"))
 
 	_build_screens()
 	_build_mute_button()
@@ -46,7 +50,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	for sig in ["quest_completed", "quest_evolved", "boss_announced"]:
+	for sig in ["quest_completed", "quest_evolved", "boss_announced", "shrine_restored", "item_used"]:
 		var cb := Callable(self, "_on_" + sig)
 		if EventBus.is_connected(sig, cb):
 			EventBus.disconnect(sig, cb)
@@ -257,6 +261,7 @@ func _on_quest_completed(_quest_id: StringName, title: String) -> void:
 	if session == null:
 		return
 	session.log_event("委托完成：%s" % title)
+	session.select_route(GameState.get_cycle_state())
 	show_event_banner("委托完成 · %s" % title)
 
 
@@ -265,6 +270,7 @@ func _on_quest_evolved(from_id: StringName, _to_quest_id: StringName, title: Str
 	if session == null:
 		return
 	session.log_event("危机演化：%s → %s" % [QuestManager.get_quest_title(from_id), title])
+	session.select_route(GameState.get_cycle_state())
 	show_event_banner("危机演化 · %s" % title)
 
 
@@ -275,3 +281,12 @@ func _on_boss_announced(boss_id: StringName) -> void:
 	var label := "终末守望者" if boss_id == &"boss_abyss_warden" else str(boss_id)
 	session.log_event("战前提示：%s 已在深处苏醒。" % label)
 	show_event_banner("决战将至 · %s" % label, 6.0)
+
+
+## V4-08: pre-boss shrine and consumable cues (logs are written by DungeonMap).
+func _on_shrine_restored(heal_pct: int) -> void:
+	show_event_banner("战前恢复点 · 全队回复 %d%% 最大 HP" % heal_pct, 5.0)
+
+
+func _on_item_used(_item_id: StringName, item_name: String) -> void:
+	show_event_banner("使用道具 · %s" % item_name, 3.5)

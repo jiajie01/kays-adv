@@ -389,12 +389,13 @@ func _test_boss_battle_integration() -> void:
 	_assert_true(bool(at_queue.get_entry_snapshot(&"boss_abyss_warden").get("s_craft_queued", false)), "T-20 entering phase 3 forces boss interrupt")
 	_assert_true(str(battle.get("_log_text")).contains("终末反制"), "T-20 phase 3 entry is logged")
 
-	# Walking onto the boss node arms the final boss encounter.
-	_assert_eq(StringName(live_session.dungeon_nodes[4]["kind"]), &"boss", "T-20 node 5 is the boss node")
-	live_session.current_node = 3
+	# V4-08: pre-boss restoration node sits immediately before the final boss.
+	_assert_eq(StringName(live_session.dungeon_nodes[4]["kind"]), &"shrine", "T-20 node 5 is the pre-boss restoration shrine")
+	_assert_eq(StringName(live_session.dungeon_nodes[5]["kind"]), &"boss", "T-20 node 6 is the boss node")
+	live_session.current_node = 4
 	dungeon.call("_on_advance")
 	await process_frame
-	_assert_eq(int(live_session.current_node), 4, "T-20 dungeon step reaches boss node")
+	_assert_eq(int(live_session.current_node), 5, "T-20 dungeon step reaches boss node")
 	_assert_eq(live_session.pending_boss_id, &"boss_abyss_warden", "T-20 boss node arms the final boss")
 	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "T-20 boss node enters battle screen")
 

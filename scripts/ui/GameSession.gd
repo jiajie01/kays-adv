@@ -15,6 +15,12 @@ var camp_resolver: CampResolver = CampResolver.new()
 var roster: Array[Dictionary] = []
 var quest_templates: Array[QuestData] = []
 var dungeon_nodes: Array[Dictionary] = []
+## V4-08: quest-driven route template + Cycle Local consumable inventory.
+var route_id: StringName = &"standard_patrol"
+var inventory_ids: Array[StringName] = []
+## V4-08: once-per-cycle pre-boss shrine claims (keyed by route:node, cycle guarded).
+var claimed_shrines: Dictionary = {}
+var shrine_cycle_number: int = 1
 var current_node: int = -1
 var battles_won: int = 0
 var retreats: int = 0
@@ -234,14 +240,100 @@ func _init_quest_templates() -> void:
 
 
 func _init_dungeon_nodes() -> void:
-	dungeon_nodes = [
-		{"kind": &"battle", "label": "走廊·遭遇"},
-		{"kind": &"camp", "label": "营火·休整"},
-		{"kind": &"battle", "label": "哨所·守卫", "encounter_id": &"shield_outpost"},
-		{"kind": &"treasure", "label": "密室·补给"},
-		{"kind": &"boss", "label": "深处·守望者"},
-		{"kind": &"exit", "label": "出口·返回据点"},
-	]
+	dungeon_nodes = RouteTemplates.nodes_for(route_id)
+
+
+## ---------- V4-08: route templates, pre-boss shrine and consumables ----------
+
+
+func set_route(next_route: StringName, force: bool = false) -> bool:
+	if RouteTemplates.validate(next_route) != &"":
+		return false
+	if not force and expedition_active and current_node >= 0:
+		return false
+	if route_id == next_route and current_node < 0 and not expedition_active:
+		return true
+	route_id = next_route
+	dungeon_nodes = RouteTemplates.nodes_for(route_id)
+	current_node = -1
+	log_event("路线切换为「%s」。" % RouteTemplates.route_label(route_id))
+	return true
+
+
+func select_route(st: CycleStateData, force: bool = false) -> StringName:
+	var target := RouteTemplates.select_for_state(st)
+	set_route(target, force)
+	return route_id
+
+
+func shrine_key() -> String:
+	return "%s:%d" % [String(route_id), RouteTemplates.SHRINE_NODE_INDEX]
+
+
+func can_claim_shrine(cycle_number: int) -> bool:
+	if shrine_cycle_number != cycle_number:
+		return true
+	return not bool(claimed_shrines.get(shrine_key(), false))
+
+
+func claim_shrine_recovery(st: CycleStateData) -> Dictionary:
+	var cycle_number := int(st.cycle_number) if st != null else 1
+	if shrine_cycle_number != cycle_number:
+		claimed_shrines.clear()
+		shrine_cycle_number = cycle_number
+	var key := shrine_key()
+	if bool(claimed_shrines.get(key, false)):
+		return {"ok": false, "reason": &"already_claimed", "results": [], "heal_ratio": 0.0}
+	var bonuses := ItemCatalog.shrine_bonuses(st)
+	var res := CampResolver.resolve_pre_boss_recovery(roster, bonuses)
+	claimed_shrines[key] = true
+	return {
+		"ok": true,
+		"reason": &"",
+		"results": res["results"],
+		"heal_ratio": float(res["heal_ratio"]),
+	}
+
+
+## Once-per-cycle item reward; relics go to Meta carried_item_ids,
+## consumables to the Cycle Local session inventory.
+func claim_node_item(item_id: StringName, node_index: int, cycle_number: int, st: CycleStateData) -> Dictionary:
+	_ensure_economy_cycle(cycle_number)
+	if not ItemCatalog.is_valid_item(item_id):
+		return {"ok": false, "reason": &"invalid_item", "repeat": false}
+	var key := "item_%d" % node_index
+	if bool(claimed_treasures.get(key, false)):
+		return {"ok": false, "reason": &"already_claimed", "repeat": true}
+	claimed_treasures[key] = true
+	if ItemCatalog.is_relic(item_id):
+		if st == null:
+			return {"ok": false, "reason": &"null_state", "repeat": false}
+		if st.carried_item_ids.has(item_id):
+			return {"ok": false, "reason": &"already_owned", "repeat": true}
+		st.carried_item_ids.append(item_id)
+		return {"ok": true, "reason": &"relic_granted", "repeat": false}
+	inventory_ids.append(item_id)
+	return {"ok": true, "reason": &"consumable_granted", "repeat": false}
+
+
+func inventory_counts() -> Dictionary:
+	var counts: Dictionary = {}
+	for item_id in inventory_ids:
+		counts[item_id] = int(counts.get(item_id, 0)) + 1
+	return counts
+
+
+func use_consumable(item_id: StringName) -> Dictionary:
+	if not ItemCatalog.is_consumable(item_id):
+		return {"ok": false, "reason": &"invalid_item", "results": []}
+	var idx := inventory_ids.find(item_id)
+	if idx < 0:
+		return {"ok": false, "reason": &"not_in_inventory", "results": []}
+	var res := ItemCatalog.apply_consumable(item_id, roster)
+	if not bool(res.get("ok", false)):
+		return res
+	inventory_ids.remove_at(idx)
+	return {"ok": true, "reason": &"", "results": res["results"]}
 
 
 func log_event(text: String) -> void:
@@ -278,6 +370,8 @@ func set_supplies(value: int) -> void:
 func reset_economy_for_cycle(cycle_number: int) -> void:
 	claimed_treasures.clear()
 	cleared_battle_loot.clear()
+	claimed_shrines.clear()
+	shrine_cycle_number = maxi(1, cycle_number)
 	run_gold_earned = 0
 	economy_cycle_number = maxi(1, cycle_number)
 

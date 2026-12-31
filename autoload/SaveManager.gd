@@ -94,6 +94,9 @@ func validate_state(state: CycleStateData) -> StringName:
 		return &"invalid_world_flags"
 	if not (state.carried_item_ids is Array):
 		return &"invalid_carried_item_ids"
+	for item_id in state.carried_item_ids:
+		if str(item_id).is_empty():
+			return &"invalid_carried_item_entry"
 	if String(state.protagonist_job_id) == "" or not JobTalentSystem.is_valid_job(state.protagonist_job_id):
 		return &"invalid_protagonist_job_id"
 	if state.talent_points < 0:
@@ -147,6 +150,9 @@ func session_snapshot_path(state_path: String = SAVE_PATH) -> String:
 func capture_session_snapshot(session) -> Dictionary:
 	if session == null:
 		return {}
+	var inventory_rows: Array[String] = []
+	for item_id in session.inventory_ids:
+		inventory_rows.append(str(item_id))
 	var roster_rows: Array = []
 	for hero in session.roster:
 		roster_rows.append({
@@ -177,6 +183,11 @@ func capture_session_snapshot(session) -> Dictionary:
 		"cleared_battle_loot": session.cleared_battle_loot.duplicate(true),
 		"run_gold_earned": int(session.run_gold_earned),
 		"economy_cycle_number": int(session.economy_cycle_number),
+		# V4-08: route template + Cycle Local consumables and once-per-cycle shrine claims.
+		"route_id": str(session.route_id),
+		"inventory_ids": inventory_rows,
+		"claimed_shrines": session.claimed_shrines.duplicate(true),
+		"shrine_cycle_number": int(session.shrine_cycle_number),
 	}
 
 
@@ -216,6 +227,22 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	ls.supplies = maxi(0, int(snap["supplies"]))
 	ls.steps = maxi(0, int(snap.get("steps", 0)))
 	ls.torch_lit = bool(snap.get("torch_lit", false))
+	# V4-08: restore route template before clamping current_node to its node count.
+	var snap_route := StringName(str(snap.get("route_id", "")))
+	if RouteTemplates.is_valid_route(snap_route):
+		session.route_id = snap_route
+		session.dungeon_nodes = RouteTemplates.nodes_for(snap_route)
+	session.inventory_ids.clear()
+	if snap.get("inventory_ids") is Array:
+		for raw_id in snap["inventory_ids"]:
+			var item_id := StringName(str(raw_id))
+			if ItemCatalog.is_consumable(item_id):
+				session.inventory_ids.append(item_id)
+	session.claimed_shrines.clear()
+	if snap.get("claimed_shrines") is Dictionary:
+		for k3 in (snap["claimed_shrines"] as Dictionary).keys():
+			session.claimed_shrines[str(k3)] = bool(snap["claimed_shrines"][k3])
+	session.shrine_cycle_number = maxi(1, int(snap.get("shrine_cycle_number", 1)))
 	session.current_node = clampi(int(snap["current_node"]), -1, maxi(-1, session.dungeon_nodes.size() - 1))
 	session.battles_won = maxi(0, int(snap.get("battles_won", 0)))
 	session.retreats = maxi(0, int(snap.get("retreats", 0)))
