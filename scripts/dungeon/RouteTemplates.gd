@@ -85,8 +85,8 @@ const TEMPLATES: Dictionary = {
 			{"kind": &"exit", "label": "出口·返回据点"},
 		],
 	},
-	# V4-13: fixed intercity main line. Node contract: kind / label / bg (背景键) /
-	# supplies (per-node supply toll) / optional encounter_id; town nodes carry
+	# V4-13: fixed intercity main line. R-01 node contract: id / type (kind) /
+	# label / bg_key / supplies_cost / optional encounter_id; town nodes carry
 	# town_id, the crossroad reserves the (locked) cave side branch data.
 	&"twin_city_road": {
 		"id": &"twin_city_road",
@@ -95,21 +95,21 @@ const TEMPLATES: Dictionary = {
 		"description": "固定城际主干线：城邦A → 林间小径 → 岔路（洞穴支线暂锁） → 林间小径 → 城邦B",
 		"recommended_quest": &"",
 		"nodes": [
-			{"kind": &"town", "label": "城邦A·晨风哨站", "bg": "bg_town_a",
+			{"id": &"city_a_depart", "kind": &"town", "label": "城邦A·晨风哨站", "bg": "bg_town_a",
 				"supplies": 0, "town_id": &"city_a", "departure": true,
 				"omen": "整备出发：检查补给与委托"},
-			{"kind": &"battle", "label": "林间小径·巡逻", "bg": "bg_forest_1",
+			{"id": &"forest_patrol_1", "kind": &"battle", "label": "林间小径·巡逻", "bg": "bg_forest_1",
 				"supplies": 1, "encounter_id": &"goblin_patrol",
 				"omen": "林间有哥布林巡逻的足迹"},
-			{"kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
+			{"id": &"crossroad_clearing", "kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
 				"supplies": 1,
 				"side_branch": {"id": &"cave_detour", "label": "洞穴支线", "bg": "bg_cave",
 					"locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）"},
 				"omen": "岔路深处有洞穴入口（支线暂锁）"},
-			{"kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
+			{"id": &"forest_ambush_2", "kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
 				"supplies": 1, "encounter_id": &"crag_skirmishers",
 				"omen": "崖径斥候在林间游走"},
-			{"kind": &"town", "label": "城邦B·灰岩城", "bg": "bg_town_b",
+			{"id": &"city_b_arrive", "kind": &"town", "label": "城邦B·灰岩城", "bg": "bg_town_b",
 				"supplies": 0, "town_id": &"city_b", "arrival": true,
 				"omen": "城墙灯火可见：抵达城邦B"},
 		],
@@ -132,15 +132,41 @@ static func route_label(route_id: StringName) -> String:
 	return str(tpl.get("name", str(route_id)))
 
 
+## R-01: nodes_for normalizes every node to the canonical contract —
+## id / type / label / bg_key / supplies_cost — while keeping the legacy
+## kind / bg / supplies keys for backwards compatibility.
 static func nodes_for(route_id: StringName) -> Array[Dictionary]:
 	var tpl := get_template(route_id)
 	if tpl.is_empty():
 		return []
 	var out: Array[Dictionary] = []
+	var idx := 0
 	for node in tpl.get("nodes", []):
+		idx += 1
 		if node is Dictionary:
-			out.append((node as Dictionary).duplicate(true))
+			var d := (node as Dictionary).duplicate(true)
+			if str(d.get("id", "")).is_empty():
+				d["id"] = "%s_%02d" % [String(route_id), idx]
+			d["type"] = str(d.get("type", d.get("kind", "")))
+			d["bg_key"] = str(d.get("bg_key", d.get("bg", "")))
+			d["supplies_cost"] = int(d.get("supplies_cost", d.get("supplies", 0)))
+			out.append(d)
 	return out
+
+
+## ---------- R-01: canonical node field accessors (legacy-key tolerant) ----------
+
+
+static func node_id(node: Dictionary) -> StringName:
+	return StringName(str(node.get("id", "")))
+
+
+static func node_type(node: Dictionary) -> StringName:
+	return StringName(str(node.get("type", node.get("kind", ""))))
+
+
+static func node_bg_key(node: Dictionary) -> String:
+	return str(node.get("bg_key", node.get("bg", "")))
 
 
 ## Pure validation used by headless gate tests; returns &"" on success.
@@ -183,6 +209,8 @@ static func _validate_intercity(tpl: Dictionary) -> StringName:
 			return &"invalid_node_entry"
 		var d := node as Dictionary
 		var kind := StringName(str(d.get("kind", "")))
+		if str(d.get("id", "")).is_empty():
+			return &"invalid_node_id"
 		if not NODE_KINDS.has(kind) or str(d.get("label", "")).is_empty():
 			return &"invalid_node_kind_or_label"
 		if str(d.get("bg", "")).is_empty():
@@ -222,9 +250,10 @@ static func town_label(town_id: StringName) -> String:
 	return str(info.get("name", str(town_id)))
 
 
-## Per-node supply toll (0 for town endpoints; forest/crossroad nodes cost supplies).
+## R-01: per-node supply toll (0 for town endpoints; forest/crossroad nodes cost
+## supplies). Reads the canonical supplies_cost first, legacy supplies second.
 static func node_supplies_cost(node: Dictionary) -> int:
-	return maxi(0, int(node.get("supplies", 0)))
+	return maxi(0, int(node.get("supplies_cost", node.get("supplies", 0))))
 
 
 ## Quest-driven route selection by currently active quest states (pure read).

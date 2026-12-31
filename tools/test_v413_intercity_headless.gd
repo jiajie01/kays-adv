@@ -15,9 +15,11 @@ func _initialize() -> void:
 
 func _run_tests() -> void:
 	_test_route_templates()
+	_test_node_contract()
 	_test_towns()
 	_test_session_logic()
 	_test_save_sync()
+	_test_art_assets()
 	await _test_live_ui()
 	print("=== V4-13 Intercity Main Line Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -105,12 +107,57 @@ func _test_route_templates() -> void:
 
 	_assert_true(EncounterTable.list_ids().has(&"goblin_patrol"), "V4-13 goblin_patrol exists in encounter table")
 	_assert_true(EncounterTable.list_ids().has(&"crag_skirmishers"), "V4-13 crag_skirmishers exists in encounter table")
-
-	# Deep copy contract still holds for the new template.
 	nodes[0]["label"] = "MUTATED"
 	_assert_eq(str(RouteTemplates.nodes_for(&"twin_city_road")[0]["label"]), "城邦A·晨风哨站",
 		"V4-13 nodes_for returns deep copies")
 	_assert_eq(RouteTemplates.validate(&"unknown_route"), &"unknown_route", "V4-13 unknown route rejected")
+
+
+## R-01: canonical per-node contract — id / type / label / bg_key /
+## supplies_cost / encounter_id — is normalized by nodes_for and exposed
+## through the tolerant accessors.
+func _test_node_contract() -> void:
+	var expected_ids: Array[String] = [
+		"city_a_depart", "forest_patrol_1", "crossroad_clearing", "forest_ambush_2", "city_b_arrive",
+	]
+	var expected_tolls := [0, 1, 1, 1, 0]
+	var nodes := RouteTemplates.nodes_for(&"twin_city_road")
+	_assert_eq(nodes.size(), expected_ids.size(), "R-01 five intercity nodes to contract-check")
+	for i in range(nodes.size()):
+		var node := nodes[i] as Dictionary
+		_assert_eq(str(RouteTemplates.node_id(node)), expected_ids[i], "R-01 node %d id" % i)
+		_assert_true(node.has("id"), "R-01 node %d carries id" % i)
+		_assert_eq(str(node.get("type", "")), str(node.get("kind", "")), "R-01 node %d type mirrors kind" % i)
+		_assert_eq(StringName(str(node.get("type", ""))), RouteTemplates.node_type(node),
+			"R-01 node %d node_type accessor" % i)
+		_assert_false(str(node.get("label", "")).is_empty(), "R-01 node %d carries label" % i)
+		_assert_eq(str(node.get("bg_key", "")), str(node.get("bg", "")), "R-01 node %d bg_key mirrors bg" % i)
+		_assert_eq(str(node.get("bg_key", "")), RouteTemplates.node_bg_key(node),
+			"R-01 node %d node_bg_key accessor" % i)
+		_assert_false(RouteTemplates.node_bg_key(node).is_empty(), "R-01 node %d bg_key non-empty" % i)
+		_assert_true(node.has("supplies_cost"), "R-01 node %d carries supplies_cost" % i)
+		_assert_eq(int(node.get("supplies_cost", -1)), expected_tolls[i], "R-01 node %d supplies_cost value" % i)
+		_assert_eq(RouteTemplates.node_supplies_cost(node), expected_tolls[i],
+			"R-01 node %d node_supplies_cost accessor" % i)
+	# Forest legs keep their optional encounter ids under the canonical shape.
+	_assert_eq(StringName(str(nodes[1].get("encounter_id", ""))), &"goblin_patrol", "R-01 node1 encounter_id")
+	_assert_eq(StringName(str(nodes[3].get("encounter_id", ""))), &"crag_skirmishers", "R-01 node3 encounter_id")
+	# Legacy routes also gain generated ids + aliases through nodes_for.
+	for rid in [&"standard_patrol", &"ruin_survey", &"abyss_ascent"]:
+		var legacy := RouteTemplates.nodes_for(rid)
+		_assert_eq(legacy.size(), 7, "R-01 route %s keeps 7 nodes" % str(rid))
+		for j in range(legacy.size()):
+			_assert_false(str(RouteTemplates.node_id(legacy[j])).is_empty(),
+				"R-01 route %s node %d has a generated id" % [str(rid), j])
+			_assert_true((legacy[j] as Dictionary).has("type") and (legacy[j] as Dictionary).has("bg_key")
+				and (legacy[j] as Dictionary).has("supplies_cost"),
+				"R-01 route %s node %d carries canonical aliases" % [str(rid), j])
+	# Validation keeps guarding the intercity line (id check included).
+	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "R-01 intercity validation passes with node ids")
+	# Deep copy contract still holds for the new template.
+	nodes[0]["id"] = &"MUTATED"
+	_assert_eq(str(RouteTemplates.nodes_for(&"twin_city_road")[0]["id"]), "city_a_depart",
+		"R-01 nodes_for id stays a deep copy")
 
 
 func _test_towns() -> void:
@@ -198,6 +245,26 @@ func _test_save_sync() -> void:
 	_assert_eq(StringName(str(restored3.current_town_id)), &"city_a", "V4-13 invalid town id ignored on load")
 
 
+## R-04: art hooks are actually on disk and importable (backgrounds, node
+## icons, portraits — mingyue.png is the hero_2 portrait).
+func _test_art_assets() -> void:
+	var bg_keys := ["bg_town_a", "bg_town_b", "bg_forest_1", "bg_forest_2", "bg_crossroad", "bg_cave"]
+	for key in bg_keys:
+		var p := "res://assets/dungeon/backgrounds/%s.png" % key
+		_assert_true(FileAccess.file_exists(p), "R-04 background placeholder exists: %s" % key)
+		_assert_true(ResourceLoader.exists(p), "R-04 background importable: %s" % key)
+	for file in ["node_town", "node_battle", "node_crossroad", "node_camp",
+			"node_treasure", "node_shrine", "node_boss", "node_exit"]:
+		var ip := "res://assets/dungeon/icons/%s.png" % file
+		_assert_true(FileAccess.file_exists(ip), "R-04 node icon exists: %s" % file)
+		_assert_true(ResourceLoader.exists(ip), "R-04 node icon importable: %s" % file)
+	for pp in ["res://assets/dungeon/portraits/mingyue.png", "res://assets/dungeon/portraits/hero_1.png"]:
+		_assert_true(FileAccess.file_exists(pp), "R-04 portrait exists: %s" % pp)
+		_assert_true(ResourceLoader.exists(pp), "R-04 portrait importable: %s" % pp)
+	var tex := load("res://assets/dungeon/portraits/mingyue.png") as Texture2D
+	_assert_true(tex != null and tex.get_width() > 0, "R-04 mingyue.png loads as a texture")
+
+
 func _test_live_ui() -> void:
 	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
 	root.add_child(main)
@@ -231,6 +298,29 @@ func _test_live_ui() -> void:
 	_assert_true(info.contains("双城官道"), "V4-13 route info shows the intercity template")
 	_assert_true(info.contains("城邦A"), "V4-13 route info shows the stationed town")
 
+	# ---- R-04: art hooks are wired into the live DungeonMap ----
+	var banner := dungeon.get("_bg_banner") as TextureRect
+	_assert_true(banner != null, "R-04 dungeon owns a bg banner")
+	_assert_true(dungeon.has_method("_node_bg_texture") and dungeon.has_method("_node_icon_texture"),
+		"R-04 dungeon exposes bg/icon resolvers")
+	_assert_eq(banner.texture, null,
+		"R-04 pre-expedition banner stays empty (current_node=-1 has no bg)")
+	var card0 := route_box.get_child(0) as Button
+	_assert_true(card0.icon != null, "R-04 town card shows a texture icon")
+	var card1 := route_box.get_child(2) as Button
+	_assert_true(card1.icon != null, "R-04 battle card shows a texture icon")
+	var portraits: HBoxContainer = dungeon.get("_party_portrait_row")
+	_assert_true(portraits != null, "R-04 dungeon owns a party portrait row")
+	var portrait_count := 0
+	var mingyue_portrait: TextureRect = null
+	for child in portraits.get_children():
+		if child is TextureRect:
+			portrait_count += 1
+			if str(child.name).contains("hero_2"):
+				mingyue_portrait = child
+	_assert_true(portrait_count >= 2, "R-04 portrait row renders the roster")
+	_assert_true(mingyue_portrait != null, "R-04 mingyue portrait hooked into the dungeon strip")
+
 	# ---- march the whole line via click-to-advance ----
 	town.call("_on_enter_dungeon")
 	main.call("show_screen", &"dungeon")
@@ -248,6 +338,9 @@ func _test_live_ui() -> void:
 	_assert_true(tail.contains("整备出发"), "V4-13 departure is logged")
 	_assert_eq(session.get_supplies(), supplies_before - 1,
 		"V4-13 departure step costs only the torch supply (town toll is 0)")
+	# R-04: the bg banner follows the current node's placeholder background.
+	var banner_path := str(banner.texture.resource_path) if banner.texture != null else ""
+	_assert_true(banner_path.contains("bg_town_a"), "R-04 departure banner shows bg_town_a")
 	# Clicking the current card again is refused.
 	dungeon.call("_on_route_card_pressed", 0)
 	await process_frame
@@ -267,6 +360,9 @@ func _test_live_ui() -> void:
 	_assert_eq(session.get_supplies(), supplies_before - 3, "V4-13 node 1 costs torch + 1 supply toll")
 	var omen_tooltip := str((route_box.get_child(2) as Button).tooltip_text)
 	_assert_false(omen_tooltip.is_empty(), "V4-13 upcoming node card carries an omen tooltip")
+	# R-04: forest leg swaps the banner to the forest placeholder.
+	banner_path = str(banner.texture.resource_path) if banner.texture != null else ""
+	_assert_true(banner_path.contains("bg_forest_1"), "R-04 forest leg banner shows bg_forest_1")
 
 	# Crossroad node 2: locked cave branch message, no navigation.
 	main.call("show_screen", &"dungeon")

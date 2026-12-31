@@ -9,6 +9,17 @@ const AMBUSH_BASE_CHANCE: float = 0.3
 ## V4-02: light-caused camp ambush pulls this encounter from data/encounters/encounters.json.
 const AMBUSH_ENCOUNTER_ID: StringName = &"crag_skirmishers"
 
+## R-04: dungeon art hooks — placeholder backgrounds, node icons and party
+## portraits all resolve through these prefixes and fail soft to text glyphs.
+const BG_DIR: String = "res://assets/dungeon/backgrounds/"
+const ICON_DIR: String = "res://assets/dungeon/icons/"
+const PORTRAIT_DIR: String = "res://assets/dungeon/portraits/"
+## R-04: unit-id -> portrait file. Mingyue (hero_2) lands as mingyue.png.
+const PORTRAIT_FILES: Dictionary = {
+	&"hero_1": "hero_1.png",
+	&"hero_2": "mingyue.png",
+}
+
 var session: GameSession
 var _status_label: Label
 var _corridor_label: Label
@@ -24,6 +35,8 @@ var _item_box: HBoxContainer
 var _light_bar: ProgressBar
 var _risk_label: Label
 var _party_strip: PartySpriteStrip
+var _bg_banner: TextureRect
+var _party_portrait_row: HBoxContainer
 
 
 func _ready() -> void:
@@ -34,7 +47,20 @@ func _ready() -> void:
 	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 
 	var route_section := UiTheme.make_section(root, "节点路线图", UiTheme.CYAN)
+	# R-04: current-node background placeholder banner above the route cards.
+	_bg_banner = TextureRect.new()
+	_bg_banner.name = "BgBanner"
+	_bg_banner.custom_minimum_size = Vector2(0, 56)
+	_bg_banner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bg_banner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_bg_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	route_section.add_child(_bg_banner)
 	_route_info_label = UiBuilder.add_label(route_section, "", 13, UiTheme.GOLD)
+	_party_portrait_row = HBoxContainer.new()
+	_party_portrait_row.name = "PartyPortraitRow"
+	_party_portrait_row.add_theme_constant_override("separation", 4)
+	_party_portrait_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	route_section.add_child(_party_portrait_row)
 	_corridor_label = UiBuilder.add_label(route_section, "", 14, UiTheme.MUTED)
 	_route_box = HBoxContainer.new()
 	_route_box.add_theme_constant_override("separation", 6)
@@ -107,6 +133,8 @@ func refresh() -> void:
 		parts.append("%s%d:%s" % [mark, i + 1, str(node["label"])])
 	_corridor_label.text = "节点路线：" + "  ".join(parts)
 	_refresh_route_cards()
+	_refresh_bg_banner()
+	_refresh_party_portraits()
 	_light_bar.value = clampf(float(ls.light) / float(LightSystem.MAX_LIGHT), 0.0, 1.0) * 100.0
 	UiTheme.style_progress(_light_bar,
 		UiTheme.GREEN if str(mods["tier"]) == "bright" else (UiTheme.GOLD if str(mods["tier"]) == "dim" else UiTheme.RED))
@@ -203,6 +231,77 @@ const NODE_ICONS: Dictionary = {
 	&"treasure": "◈", &"shrine": "✚", &"boss": "☠", &"exit": "➤",
 }
 
+## R-04: kind -> icon texture file under ICON_DIR (missing files fall back to text glyphs).
+const NODE_ICON_FILES: Dictionary = {
+	&"town": "node_town.png", &"battle": "node_battle.png", &"crossroad": "node_crossroad.png",
+	&"camp": "node_camp.png", &"treasure": "node_treasure.png", &"shrine": "node_shrine.png",
+	&"boss": "node_boss.png", &"exit": "node_exit.png",
+}
+
+
+func _node_icon_texture(kind: StringName) -> Texture2D:
+	var file := str(NODE_ICON_FILES.get(kind, ""))
+	if file.is_empty():
+		return null
+	var path := ICON_DIR + file
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
+## R-04: current-node background placeholder (soft fallback keeps the panel dark).
+func _node_bg_texture(node: Dictionary) -> Texture2D:
+	var key := RouteTemplates.node_bg_key(node)
+	if key.is_empty():
+		return null
+	var path := BG_DIR + key + ".png"
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
+func _refresh_bg_banner() -> void:
+	if _bg_banner == null or session == null:
+		return
+	var node := session.current_node_info()
+	var tex := _node_bg_texture(node)
+	_bg_banner.texture = tex
+	if tex != null:
+		_bg_banner.tooltip_text = "当前场景：%s" % RouteTemplates.node_bg_key(node)
+	else:
+		_bg_banner.tooltip_text = ""
+
+
+## R-04: static portrait strip (hero_1 + mingyue.png) beside the route info.
+func _refresh_party_portraits() -> void:
+	if _party_portrait_row == null or session == null:
+		return
+	UiBuilder.clear_children(_party_portrait_row)
+	var hint := UiBuilder.add_label(_party_portrait_row, "小队：", 12, UiTheme.MUTED)
+	hint.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	hint.custom_minimum_size = Vector2(46, 0)
+	for hero in session.roster:
+		var uid := StringName(str(hero.get("id", "")))
+		if uid == &"":
+			continue
+		var file := str(PORTRAIT_FILES.get(uid, ""))
+		var path := PORTRAIT_DIR + (file if not file.is_empty() else (String(uid) + ".png"))
+		var tex: Texture2D = null
+		if ResourceLoader.exists(path):
+			tex = load(path) as Texture2D
+		if tex == null:
+			continue
+		var tr := TextureRect.new()
+		tr.name = "Portrait_%s" % String(uid)
+		tr.texture = tex
+		tr.custom_minimum_size = Vector2(34, 34)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tr.tooltip_text = str(hero.get("name", String(uid)))
+		_party_portrait_row.add_child(tr)
+
+
 func _refresh_route_cards() -> void:
 	if _route_box == null or session == null:
 		return
@@ -224,6 +323,12 @@ func _refresh_route_cards() -> void:
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.name = "NodeCard_%d" % i
 		card.tooltip_text = str(node.get("omen", ""))
+		# R-04: texture icon on the card; the text glyph stays as fallback prefix.
+		var icon_tex := _node_icon_texture(kind)
+		if icon_tex != null:
+			card.icon = icon_tex
+			card.expand_icon = true
+			card.add_theme_constant_override("icon_max_width", 18)
 		var toll := RouteTemplates.node_supplies_cost(node)
 		var toll_note := (" · 补给-%d" % toll) if toll > 0 else ""
 		card.text = "%s%s%d·%s\n%s%s" % [
