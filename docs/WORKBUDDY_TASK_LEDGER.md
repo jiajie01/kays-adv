@@ -73,5 +73,5 @@
 
 ### Remote sync status (origin/main behind 35 commits)
 - All work + ledgers are committed locally (`main` at 53b0f98, clean tree). `git push origin main` **fails in this environment**: HTTPS to github.com via the local proxy returns 504 / schannel TLS handshake error (and direct HTTPS times out); SSH to github.com on port 22 connects but `~/.ssh/id_ed25519` is not authorized for the account (`Permission denied (publickey)`).
-- To continue on another machine before the remote is reachable: use the offline bundle `C:/Users/Z/WorkBuddy/2026-12-30-21-02-02/downloads/kays-adv-main-53b0f98.bundle` (`git clone kays-adv-main-53b0f98.bundle kays-adv` or `git fetch <bundle> main`). Once network/credentials are fixed: `git push origin main` (35 commits).
+- To continue on another machine before the remote is reachable: use the offline bundle `C:/Users/Z/WorkBuddy/2026-12-30-21-02-02/downloads/kays-adv-main.bundle` (`git clone kays-adv-main.bundle kays-adv` or `git fetch <bundle> main`). Once network/credentials are fixed: `git push origin main` (35 commits).
 
