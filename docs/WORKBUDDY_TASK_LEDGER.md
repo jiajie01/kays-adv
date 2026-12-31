@@ -85,3 +85,7 @@
 
 ### Push completion note
 - `git push origin main` completed over HTTPS through `127.0.0.1:7897` using a one-shot credential helper; the PAT was not persisted in git config, credential manager, or any repository/workspace file. For future pushes either supply a token again or store credentials in the OS credential manager.
+
+### Git Credential Manager setup (local machine)
+- Stored the user-provided GitHub HTTPS PAT in Git Credential Manager via `git credential-manager store` (Windows Credential Manager entry `git:https://github.com`). Verified `git ls-remote origin HEAD` and `git push origin main` succeed with `GIT_TERMINAL_PROMPT=0` and no interactive login. No token value is stored in git config or any repository/workspace file; repo-local `http.proxy=http://127.0.0.1:7897` remains set.
+
