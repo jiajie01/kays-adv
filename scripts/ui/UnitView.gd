@@ -1,6 +1,6 @@
 extends Button
 
-## Grid cell view (O-01 themed tile + HP gauge + V3-03 48px pixel unit sprite).
+## Grid cell view (O-01 themed tile + HP gauge + V3-03 64px pixel unit sprite).
 ## Clicking selects the cell as an action target; preview decorations visualize
 ## AoE rings, push/pull arrows and wall impact. Sprite tint uses self_modulate so
 ## the child PixelUnitSprite never inherits button tinting.
@@ -8,8 +8,8 @@ extends Button
 signal cell_hovered(cell: Vector2i)
 signal cell_unhovered(cell: Vector2i)
 
-const SPRITE_LEFT_MARGIN: float = 56.0
-const CELL_FOOT_ANCHOR: Vector2 = Vector2(26.0, 52.0)
+const SPRITE_LEFT_MARGIN: float = 68.0
+const CELL_FOOT_ANCHOR: Vector2 = Vector2(32.0, 54.0)
 
 var cell: Vector2i = Vector2i.ZERO
 var _base_text: String = ""
@@ -38,8 +38,8 @@ func _ready() -> void:
 		pixel_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(pixel_stage)
 	pixel_stage.position = Vector2(2.0, 0.0)
-	pixel_stage.size = Vector2(52.0, 64.0)
-	pixel_stage.custom_minimum_size = Vector2(52.0, 64.0)
+	pixel_stage.size = Vector2(64.0, 64.0)
+	pixel_stage.custom_minimum_size = Vector2(64.0, 64.0)
 	pixel_stage.set_foot_anchor(CELL_FOOT_ANCHOR)
 
 	hp_bar = ProgressBar.new()

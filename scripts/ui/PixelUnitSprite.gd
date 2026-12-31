@@ -1,21 +1,23 @@
 class_name PixelUnitSprite
 extends Control
 
-## V3-03 / V3-04: reusable 48px pixel-art unit sprite stage with a fixed foot
+## V3-03 / V3-04: reusable 64px pixel-art unit sprite stage with a fixed foot
 ## anchor, contact shadow, nearest-neighbour sampling and explicit state machine.
+## 64x64 frames (256x320 sheet) give normal-proportion sprites (~50px tall) room
+## at integer pixel_scale = 1.0 without losing glasses / emblem details.
 ## Used by grid UnitView cells and by non-grid screens (camp/town/dungeon strips)
 ## so character anchor and shadow rules stay identical everywhere.
 
 signal anim_state_changed(new_state: StringName)
 
-const FRAME_W: int = 48
-const FRAME_H: int = 48
+const FRAME_W: int = 64
+const FRAME_H: int = 64
 const COLS: int = 4
 const ROWS: int = 5
 
-## Foot contact point inside every 48x48 frame (matches tools/generate_sprites.py).
-const FOOT_X: float = 24.0
-const FEET_Y: float = 41.0
+## Foot contact point inside every 64x64 frame (x centered so flip_h pivots on feet).
+const FOOT_X: float = 32.0
+const FEET_Y: float = 54.0
 
 const SHADOW_TEX_PATH: String = "res://assets/battle/shadow.png"
 const HERO_SHEET_PATH: String = "res://assets/battle/heroes/%s.png"
@@ -50,7 +52,7 @@ var anim_state: StringName = &"idle"
 var row_index: int = ROW_IDLE
 var frame_index: int = 0
 ## Local position of the foot contact point inside this Control.
-var foot_anchor: Vector2 = Vector2(26.0, 52.0)
+var foot_anchor: Vector2 = Vector2(32.0, 54.0)
 var pixel_scale: float = 1.0
 var flip_h: bool = false
 
@@ -271,7 +273,7 @@ func _apply_transform() -> void:
 	if _sprite != null:
 		_sprite.scale = Vector2(pixel_scale, pixel_scale)
 		_sprite.flip_h = flip_h
-		# Sprite center is (24,24) in the 48x48 frame; foot is (24,41) -> +17px below center.
+		# Sprite center is (32,32) in the 64x64 frame; foot is (32,54) -> 22px below center.
 		_sprite.position = foot_anchor - Vector2(0.0, (FEET_Y - FRAME_H * 0.5) * pixel_scale)
 	if _shadow != null:
 		_shadow.scale = Vector2(pixel_scale, pixel_scale)

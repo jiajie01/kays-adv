@@ -199,11 +199,13 @@ func _run_tests() -> void:
 		"V3-03 project default texture filter is Nearest (0)")
 	_assert_true(battle.y_sort_enabled, "V3-04 BattleScene root has Y-Sort enabled")
 	_assert_true(dungeon.y_sort_enabled, "V3-04 DungeonMap root has Y-Sort enabled")
-	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4"]:
+	_assert_eq(PixelUnitSprite.FRAME_W * PixelUnitSprite.COLS, 256, "V3-03 frame width 64 yields 256px sheet")
+	_assert_eq(PixelUnitSprite.FRAME_H * PixelUnitSprite.ROWS, 320, "V3-03 frame height 64 yields 320px sheet")
+	for hid in [&"hero_1", &"hero_2", &"hero_3", &"hero_4", &"enemy_goblin", &"boss_warden"]:
 		var sheet_path := PixelUnitSprite.sheet_path_for(hid)
 		var tex := load(sheet_path) as Texture2D
-		_assert_true(tex != null and tex.get_width() == 192 and tex.get_height() == 240,
-			"V3-03 %s sheet is 192x240 (4x5 of 48px)" % str(hid))
+		_assert_true(tex != null and tex.get_width() == 256 and tex.get_height() == 320,
+			"V3-03 %s sheet is 256x320 (4x5 of 64px)" % str(hid))
 	var hero_stage := hero_tile.get("pixel_stage") as PixelUnitSprite
 	_assert_true(hero_stage != null and hero_stage.has_unit_sprite(), "V3-03 hero tile hosts a live PixelUnitSprite")
 	if hero_stage != null:
@@ -212,8 +214,12 @@ func _run_tests() -> void:
 		_assert_true(spr != null and spr.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and spr.hframes == 4 and spr.vframes == 5,
 			"V3-03 hero Sprite2D uses Nearest and 4x5 hframes/vframes")
 		_assert_true(shd != null and shd.visible and shd.texture != null, "V3-04 hero contact shadow is visible with texture")
+		_assert_eq(hero_stage.pixel_scale, 1.0, "V3-03 hero sprite keeps integer pixel_scale 1.0 for normal proportions")
 		_assert_true(hero_tile.size.x > 0.0 and hero_tile.get_global_rect().encloses(Rect2(hero_stage.get_foot_global_position() - Vector2(0, 1), Vector2(1, 1))),
 			"V3-04 hero foot anchor is inside its grid tile")
+		var srect: Rect2 = hero_stage.get_global_transform() * hero_stage.get_sprite_rect_local()
+		_assert_true(hero_tile.get_global_rect().encloses(srect),
+			"V3-04 full 64x64 sprite frame rect stays inside its grid tile")
 	_assert_eq(hero_tile.z_index, 0, "V3-04 row 0 tiles z_index 0")
 	_assert_eq((cell_views[Vector2i(0, 2)] as Control).z_index, 2, "V3-04 row 2 tiles z_index 2 (Y order)")
 

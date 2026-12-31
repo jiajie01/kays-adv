@@ -5,8 +5,8 @@ extends HBoxContainer
 ## Uses the exact same PixelUnitSprite foot anchor, contact shadow and nearest
 ## sampling rules as the 7x3 battle grid, with deterministic per-index Z order.
 
-const STRIP_STAGE_SIZE: Vector2 = Vector2(52.0, 48.0)
-const STRIP_FOOT_ANCHOR: Vector2 = Vector2(26.0, 42.0)
+const STRIP_STAGE_SIZE: Vector2 = Vector2(64.0, 64.0)
+const STRIP_FOOT_ANCHOR: Vector2 = Vector2(32.0, 54.0)
 const HEADER_MARGIN: float = 16.0
 
 var _stages: Dictionary = {}
@@ -54,7 +54,9 @@ func reposition_on_header(host: Control, header: PanelContainer) -> void:
 		local_end = Vector2(host_w - 16.0, 58.0)
 	# Align strip to header top edge (independent of per-screen header text height)
 	# so foot baselines stay identical across camp / dungeon / town.
-	var y: float = local_top_left.y + 2.0
+	# 64px tall stages with feet at local y=54: lift strip so soles rest on the
+	# header bottom border (y ~56) instead of dangling below it.
+	var y: float = maxf(0.0, local_top_left.y - 10.0)
 	size = Vector2(custom_minimum_size.x, STRIP_STAGE_SIZE.y)
 	position = Vector2(local_end.x - custom_minimum_size.x - 14.0, y)
 

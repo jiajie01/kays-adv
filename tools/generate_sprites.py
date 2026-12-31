@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate 48px 5-row pixel-art combat sheets for kays-adv (V3-03).
 
-Sheet layout: 4 columns x 5 rows = 192x240 RGBA PNG, transparent background.
+Output sheet layout: 4 columns x 5 rows = 256x320 RGBA PNG (64x64 cells).
+Legacy placeholder primitives are drawn at 48x48 and centered onto 64x64 cells
+so foot (24, 41) lands on the engine anchor (32, 54).
 Rows (fixed contract shared with PixelUnitSprite / UnitView):
   0: idle
   1: run
@@ -546,11 +548,14 @@ def build_sheet(key, pal):
     kind = pal["kind"]
     atk_poses = POSES["cast"] if kind == "caster" else (POSES["attack_ranger"] if kind in ("ranger",) else POSES["attack_melee"])
     rows = [POSES["idle"], POSES["run"], atk_poses, POSES["defense"], POSES["hurt_death"]]
-    sheet = Image.new("RGBA", (FRAME_W * COLS, FRAME_H * ROWS), (0, 0, 0, 0))
+    cell_w, cell_h = 64, 64
+    pad_x = (cell_w - FRAME_W) // 2   # 8: legacy FOOT_X 24 -> 32
+    pad_y = 54 - FEET_Y               # 13: legacy FEET_Y 41 -> 54
+    sheet = Image.new("RGBA", (cell_w * COLS, cell_h * ROWS), (0, 0, 0, 0))
     for r, row in enumerate(rows):
         for c, ps in enumerate(row):
             frame = render_frame(pal, ps)
-            sheet.alpha_composite(frame, (c * FRAME_W, r * FRAME_H))
+            sheet.alpha_composite(frame, (c * cell_w + pad_x, r * cell_h + pad_y))
     return sheet
 
 
@@ -571,7 +576,7 @@ def main():
     os.makedirs(enemy_dir, exist_ok=True)
     for key in ["hero_1", "hero_2", "hero_3", "hero_4"]:
         build_sheet(key, THEMES[key]).save(os.path.join(hero_dir, f"{key}.png"))
-        print(f"wrote assets/battle/heroes/{key}.png (192x240 RGBA)")
+        print(f"wrote assets/battle/heroes/{key}.png (256x320 RGBA, 64px cells)")
     build_sheet("goblin", THEMES["goblin"]).save(os.path.join(enemy_dir, "goblin.png"))
     build_sheet("boss_warden", THEMES["boss_warden"]).save(os.path.join(enemy_dir, "boss_warden.png"))
     print("wrote enemy sheets goblin.png / boss_warden.png")
@@ -583,8 +588,8 @@ def main():
     if os.path.isdir(qa_dir):
         keys = ["hero_1", "hero_2", "hero_3", "hero_4", "goblin", "boss_warden"]
         scale = 2
-        sheet_px_w = FRAME_W * COLS
-        sheet_px_h = FRAME_H * ROWS
+        sheet_px_w = 64 * COLS
+        sheet_px_h = 64 * ROWS
         prev = Image.new("RGBA", (sheet_px_w * scale * 3 + 80, sheet_px_h * scale * 2 + 60), (16, 22, 36, 255))
         # checkerboard behind for transparency verification
         d = ImageDraw.Draw(prev)
