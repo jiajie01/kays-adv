@@ -56,6 +56,8 @@
 
 `mvp_skills.json` 顶层 `job_classes` 数组（职业模板）与 `talent_tree` 对象（天赋经济、分支列与节点）是职业/天赋的**唯一配置源**；`tools/import_skills.gd` 负责严格校验，`JobTalentSystem`（纯逻辑 `RefCounted`）运行时读取缓存，UI（`JobTalentView`）与战斗选皮均按配置动态生成。
 
+**主角视觉契约（设定 v2，2026-12-31 起）**：凯的战斗形象统一为**同一套棕色皮甲装束**（黑框方眼镜、深棕黑短发保留；皮甲内露出白 Polo 黑领与左胸红徽），切换职业**只更换手中的武器**——战士持骑士长剑、法师持青蓝水晶法杖、弓箭手持反曲猎弓。三职业贴图是同一身体的武器变体：`hero_1.png`（皮甲+铁剑）为母版，`hero_1_mage.png` / `hero_1_archer.png` 仅武器与武器驱动的攻击/防御动作不同，身体逐像素一致。当前仓库中的三张旧立绘（重甲/紫袍/绿披风）为旧设定占位，将在新皮甲母版出图后整体替换，替换时文件名与配置均不变。
+
 `job_classes` 单项 schema：
 
 ```json
@@ -116,7 +118,7 @@
 - `nodes[].branch`：所属分支 ID。若节点引用了一个 `branches` 中未显式列出的分支 ID，或某职业有专属节点却缺少分支列，运行时会自动补出对应分支列，不会丢节点。
 - `nodes[].req` / `reqs`：前置支持单个字符串（`"req": "tal_a"`）或多个前置数组（`"req": ["tal_a", "tal_b"]`）。导入校验强制前置引用必须存在且**无环（DAG）**。
 - `nodes[].job` / `jobs`：生效职业范围；省略时继承所属分支的 `jobs`，空数组表示全职业生效。`bonus` 支持 `max_hp`（int）、`atk`（int）、`speed`（float）、`crit_bonus`（0~1 float）以及任意自定义数值字段（会汇总进 `entry["talent_bonuses"]` 供后续战斗扩展消费）。
-- **新增职业步骤**：① 在 `skills` 中配好新战技与专属 S 技；② 在 `job_classes` 追加一项（设置 `sprite_sheet` 或放置 `hero_1_<id>.png` 到 `assets/battle/heroes/`）；③ 在 `talent_tree.branches` 与 `nodes` 中追加该职业分支与天赋；④ 运行 `godot --headless --path . --script res://tools/import_skills.gd` 导出 `.tres` 并自动校验 schema，无需修改任何 `.gd` 代码。若新职业贴图尚未出图，战斗格会自动回退到默认 `hero_1.png` 而不会空白。
+- **新增职业步骤**：① 在 `skills` 中配好新战技与专属 S 技；② 在 `job_classes` 追加一项（按主角视觉契约 v2，新职业贴图只做**新武器变体**：服装与母版一致，仅换武器；设置 `sprite_sheet` 或放置 `hero_1_<id>.png` 到 `assets/battle/heroes/`）；③ 在 `talent_tree.branches` 与 `nodes` 中追加该职业分支与天赋；④ 运行 `godot --headless --path . --script res://tools/import_skills.gd` 导出 `.tres` 并自动校验 schema，无需修改任何 `.gd` 代码。若新职业贴图尚未出图，战斗格会自动回退到默认 `hero_1.png` 而不会空白。
 - **新增天赋步骤**：只需在 `talent_tree.nodes` 追加节点并指定 `branch`、`cost`、`req`/`reqs`、`job`（或继承分支）与 `bonus` 即可；洗点与跨轮回继承自动覆盖新节点。
 
 #### `companions` 队伍同伴（当前状态：仅保留主角凯单人队伍）
