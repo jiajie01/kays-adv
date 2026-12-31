@@ -10,6 +10,7 @@ var _quest_box: VBoxContainer
 var _facility_box: VBoxContainer
 var _save_button: Button
 var _load_button: Button
+var _resume_button: Button
 var _log_label: Label
 
 
@@ -33,6 +34,8 @@ func _ready() -> void:
 	_save_button.name = "SaveButton"
 	_load_button = UiBuilder.add_button(actions, "读取进度", Callable(self, "_on_load_game"), "normal")
 	_load_button.name = "LoadButton"
+	_resume_button = UiBuilder.add_button(actions, "返回迷宫", Callable(self, "_on_resume_explore"), "craft")
+	_resume_button.name = "ResumeExploreButton"
 	root.add_child(actions)
 
 	UiBuilder.add_label(root, "据点设施（升级消耗金币，等级跨轮回永久继承）", 14, UiTheme.PURPLE)
@@ -53,6 +56,8 @@ func refresh() -> void:
 	]
 	if _load_button != null:
 		_load_button.disabled = not SaveManager.has_save()
+	if _resume_button != null:
+		_resume_button.text = "继续战斗" if session.battle_session_active else "返回迷宫"
 
 	UiBuilder.clear_children(_quest_box)
 	for tpl in session.quest_templates:
@@ -153,3 +158,7 @@ func _on_save_game() -> void:
 
 func _on_load_game() -> void:
 	load_requested.emit()
+
+
+func _on_resume_explore() -> void:
+	navigate.emit(&"battle" if session.battle_session_active else &"dungeon")

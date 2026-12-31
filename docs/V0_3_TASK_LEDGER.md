@@ -1,0 +1,46 @@
+# kays-adv V0.3 阶段任务台账
+
+- **项目**：Godot 4.7.2 单机回合制 JRPG（`kays-adv`）
+- **基线状态**：MVP（`T-01` ~ `T-12`）与 V0.2（`T-13` ~ `T-20`、`P-09`/`P-10`）已完成；`run_headless_checks.sh` 13 步全绿（928 项断言，`combined_exit_code=0`）。
+- **核心门禁**：`./run_headless_checks.sh`（默认保持 `scripts/combat/` 核心数学公式零非必要改动）。
+
+---
+
+## 一、 V0.3 任务总表
+
+| Task ID | 阶段 | 任务名称 | 核心交付物（路径） | 依赖 | 验收命令 / 门禁 | 状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **V3-01** | A | Git 工作区提交与基线锁定 | Git commit、`docs/PLAYTEST_ISSUES.md` | P-09, P-10 | `git status` 干净（排除 `.godot/` 与 `logs/`）；记录 commit hash | DONE | 基线提交 `78df22d`；核对 `unpack_mvp_archive.sh` 存在 M0 漂移并加非空目录拒绝覆盖护栏（`--force` / `FORCE_UNPACK=1` 显式放行） |
+| **V3-02** | A | O-02 人工试玩与 hover 预览抽查 | `docs/PLAYTEST_ISSUES.md`（关闭 O-02） | V3-01 | Godot 4.7.2 真机验证技能悬停、AT 条高亮、`actor_facing` 网格红圈、CP 不足提示 | DONE | computer-use 驱动 Godot 4.7.2 全屏实机 + OS 真实鼠标逐项核对；关闭 O-02，归档 P-11；门禁 13 步全绿（949 断言） |
+| **V3-03** | B | 48px 五行战斗帧接入（hero_1 ~ hero_4） | `scenes/battle/UnitView.tscn`、`scripts/ui/UnitView.gd`、`assets/` | V3-02 | `idle` / `run` / `attack\|cast` / `defense` / `hurt-death` 状态切换正常；门禁退出码 `0` | TODO | 透明背景、最近邻过滤（无抗锯齿/渐变） |
+| **V3-04** | B | 脚底锚点、阴影、边界与 Y-Sort 校准 | `scenes/battle/BattleScene.tscn`、`UnitView.tscn`、`DungeonMap.tscn` | V3-03 | 单位不漂浮、不穿模；顿帧闪白与伤害飘字不遮挡关键 AT 槽位 | TODO | 统一 7×3 网格与营地/据点角色锚点及接触阴影 |
+| **V3-05** | C | 拉扯打断、S 技过载与 Boss 反制调优 | `data/skills/mvp_skills.json`、`BossPhaseController.gd` | V3-02 | 重跑 `tools/import_skills.gd` 与 13 步门禁全绿 | TODO | 核心公式保持最小克制改动，优先调 JSON 数值 |
+| **V3-06** | C | 设施收益与轮回继承曲线复核 | `scripts/town/FacilitySystem.gd`、`CampResolver.gd` | V3-05 | 无单调刷钱解；`save_slot_1.tres` 与 `session.json` 读档恢复一致 | TODO | 重点核对疗养院降压、金币/声望产出与继承比例 |
+
+---
+
+## 二、 分批执行说明（给 WorkBuddy 的红线）
+
+### 批次 A：先锁绿线与真机收口（V3-01 ~ V3-02）
+1. **先提交再动手**：把 `P-09`/`P-10` 修复、第 13 步测试 `tools/test_p0_wiring_feedback_headless.gd` 及文档更新先做一次短提交（暂不强制 `push`），汇报 commit hash。
+2. **人工真机抽查**：你在 Godot 4.7.2 里按以下清单核对并关闭 `O-02`：
+   - 悬停不同技能时，AT 条延迟/插队高亮与网格红圈（含 `actor_facing`）是否一致。
+   - CP 不足时是否显式提示「无 AT 变化预览」。
+   - 战斗中切到营地/据点再切回，棋盘与单位状态是否完整保留。
+   - `TownHub` / `DungeonMap` 的「保存进度」「读取进度」按钮启停与恢复是否符合预期。
+
+### 批次 B：视觉与空间锚定收口（V3-03 ~ V3-04）
+1. **像素资产规范**：`hero_1` ~ `hero_4` 战斗帧统一采用 `48px` 五行透明 PNG，导入设置关闭 Filter/Mipmaps（使用 Nearest）。
+2. **空间锚定**：在 `UnitView.tscn` 统一脚底锚点与接触阴影，`BattleScene.tscn` 与营地场景按 `Y-Sort` 层级排序并做边界钳制，确保顿帧闪白、飘字和 `INTERRUPT!` 横幅不遮挡 AT 条。
+
+### 批次 C：数值与经济平衡（V3-05 ~ V3-06）
+1. **技能唯一源**：所有技能数值改动只改 `data/skills/mvp_skills.json`，然后通过 `tools/import_skills.gd` 重新生成 `.tres`。
+2. **门禁验证**：每批改动完成后必须执行 `./run_headless_checks.sh`，确认 13 步全绿（`combined_exit_code=0`）。
+
+---
+
+## 三、 执行记录（每轮 WorkBuddy 完成后追加）
+
+- `YYYY-MM-DD | Task ID | Commit Hash | Gate Exit Code | 变更摘要与遗留项`
+- 2026-12-31 | V3-01 | 78df22d54fd649d4f7ecb7999d03f5d99a5fbd41（基线提交）；批次 A 提交见下行 | 0 | P-09/P-10 提交锁基线；确认 unpack_mvp_archive.sh 与当前代码存在 M0 漂移（12/16 文件不一致、缺 project.godot 等），加入非空目录覆盖保护。遗留：脚本保留为 M0 历史快照（非当前工程一键导出器）。
+- 2026-12-31 | V3-02 | 批次 A 提交（hash 见批次 B 记录补录） | 0 | Godot 4.7.2 全屏实机 + OS 真实鼠标完成 O-02 全项核对并关闭 O-02；修复真机发现的 P-11（技能按钮移向格子预览回退普攻、禁用按钮 hover 捕获、暂离/继续战斗纯 UI 通路、DungeonMap 读取按钮）；门禁 13 步全绿合计 949 断言。

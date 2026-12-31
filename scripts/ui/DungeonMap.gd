@@ -2,6 +2,7 @@ extends Control
 
 signal navigate(screen_id: StringName)
 signal save_requested
+signal load_requested
 
 const AMBUSH_BASE_CHANCE: float = 0.3
 
@@ -10,6 +11,8 @@ var _status_label: Label
 var _corridor_label: Label
 var _log_label: Label
 var _camp_button: Button
+var _continue_battle_button: Button
+var _load_button: Button
 var _rng: RandomNumberGenerator = null
 var _route_box: HBoxContainer
 var _light_bar: ProgressBar
@@ -38,8 +41,13 @@ func _ready() -> void:
 	UiBuilder.add_button(actions, "点火把（-1 补给 / +25 光照）", Callable(self, "_on_torch"), "ally")
 	_camp_button = UiBuilder.add_button(actions, "营地休整", Callable(self, "_on_camp"), "craft")
 	UiBuilder.add_button(actions, "撤退（保留 80% 金币）", Callable(self, "_on_retreat"), "danger")
+	_continue_battle_button = UiBuilder.add_button(actions, "继续战斗", Callable(self, "_on_continue_battle"), "craft")
+	_continue_battle_button.name = "ContinueBattleButton"
+	UiBuilder.add_button(actions, "返回据点", Callable(self, "_on_back_town"), "normal")
 	var save_btn := UiBuilder.add_button(actions, "保存进度", Callable(self, "_on_save_game"), "normal")
 	save_btn.name = "SaveButton"
+	_load_button = UiBuilder.add_button(actions, "读取进度", Callable(self, "_on_load_game"), "normal")
+	_load_button.name = "LoadButton"
 	root.add_child(actions)
 
 	var log_section := UiTheme.make_section(root, "探索记录", UiTheme.GOLD)
@@ -77,6 +85,10 @@ func refresh() -> void:
 		"已点燃" if ls.torch_lit else "未点燃",
 	]
 	_camp_button.disabled = not session.camp_resolver.can_camp(session.current_node_info()["kind"])
+	if _continue_battle_button != null:
+		_continue_battle_button.disabled = not session.battle_session_active
+	if _load_button != null:
+		_load_button.disabled = not SaveManager.has_save()
 
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
 	_log_label.text = "记录：\n" + "\n".join(tail)
@@ -167,6 +179,19 @@ func set_ambush_seed(seed_value: int) -> void:
 
 func _on_save_game() -> void:
 	save_requested.emit()
+
+
+func _on_load_game() -> void:
+	load_requested.emit()
+
+
+func _on_continue_battle() -> void:
+	if session.battle_session_active:
+		navigate.emit(&"battle")
+
+
+func _on_back_town() -> void:
+	navigate.emit(&"town")
 
 
 func _on_torch() -> void:

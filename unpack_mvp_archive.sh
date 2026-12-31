@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
+# NOTE (V0.3 / V3-01): This is the historical M0 bootstrap snapshot (2026-12-30).
+# Its embedded files have drifted from the current repository baseline and lack
+# project.godot, scenes/, SaveManager.gd, scripts/ui/ and later test suites.
+# Do NOT run it inside the live repository root: it only extracts into an empty
+# directory by default (use FORCE_UNPACK=1 or --force as an explicit override).
+# For the current project baseline, clone the git repository or use `git archive`.
 set -euo pipefail
 
+FORCE_UNPACK="${FORCE_UNPACK:-0}"
+if [ "${2:-}" = "--force" ]; then
+  FORCE_UNPACK=1
+fi
+
 OUT_ROOT="${1:-.}"
+if [ -d "$OUT_ROOT" ] && [ -n "$(ls -A "$OUT_ROOT" 2>/dev/null)" ] && [ "$FORCE_UNPACK" != "1" ]; then
+  echo "[ERROR] Target directory '$OUT_ROOT' is not empty." >&2
+  echo "unpack_mvp_archive.sh is a historical M0 skeleton snapshot; running it on a non-empty repository would overwrite newer files and downgrade run_headless_checks.sh to a 3-step gate." >&2
+  echo "Extract into a fresh empty directory (e.g. ./unpack_mvp_archive.sh /tmp/m0-skeleton), or pass --force / FORCE_UNPACK=1 if you really intend to overwrite." >&2
+  exit 2
+fi
 mkdir -p "$OUT_ROOT"
 
 write_file() {

@@ -52,6 +52,10 @@ var _rng: RandomNumberGenerator
 
 # P1 read-only hover preview state
 var _hovered_skill_index: int = -99  # -99=none, -1=basic attack, >=0=skill
+# V3-02 (O-02): remembers the last hovered skill while the cursor moves from the
+# skill button onto a target cell (button mouse_exited would otherwise snap the
+# grid preview back to the default basic attack).
+var _last_hovered_skill_index: int = HOVER_NONE
 var _hovered_cell: Vector2i = Vector2i(-1, -1)
 var _hover_at_tags: Dictionary = {}
 var _preview_aoe_cells: Array[Vector2i] = []
@@ -274,15 +278,29 @@ func _init_skill_buttons() -> void:
 	if _skill_box == null:
 		return
 	_attack_button = UiBuilder.add_button(_skill_box, "普通攻击 (0 CP / +15 CP)", Callable(self, "_on_basic_attack_selected"), "primary")
-	_attack_button.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(-1))
-	_attack_button.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+	_bind_skill_hover_target(_attack_button, -1)
 	_skill_buttons.clear()
 	for i in range(3):
 		var btn := UiBuilder.add_button(_skill_box, "", Callable(self, "_on_skill_selected").bind(i))
 		UiTheme.style_button(btn, "normal", 13)
-		btn.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(i))
-		btn.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+		_bind_skill_hover_target(btn, i)
 		_skill_buttons.append(btn)
+
+
+## V3-02 (O-02): disabled buttons (e.g. CP-insufficient skills) swallow hover in
+## some Godot GUI paths. A transparent child Control with MOUSE_FILTER_PASS always
+## receives mouse_entered/exited (even over a disabled Button) while letting clicks
+## pass through to enabled buttons. Button.disabled itself stays untouched.
+func _bind_skill_hover_target(btn: Button, index: int) -> void:
+	btn.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(index))
+	btn.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+	var catcher := Control.new()
+	catcher.name = "HoverCatcher"
+	catcher.mouse_filter = Control.MOUSE_FILTER_PASS
+	btn.add_child(catcher)
+	catcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	catcher.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(index))
+	catcher.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
 
 
 func _build_ui() -> void:
@@ -329,8 +347,8 @@ func _build_ui() -> void:
 	actions.add_theme_constant_override("separation", 4)
 	_guard_button = UiBuilder.add_button(actions, "防御蓄力 (+20 CP，推进 AT)", Callable(self, "_on_guard"), "ally")
 	_scraft_button = UiBuilder.add_button(actions, "S 技", Callable(self, "_on_scraft_selected"), "craft")
-	_scraft_button.mouse_entered.connect(Callable(self, "_on_skill_hover").bind(SLOT_SCRAFT))
-	_scraft_button.mouse_exited.connect(Callable(self, "_on_skill_unhover"))
+	_bind_skill_hover_target(_scraft_button, SLOT_SCRAFT)
+	UiBuilder.add_button(actions, "暂离现场", Callable(self, "_on_suspend_battle"), "normal")
 	UiBuilder.add_button(actions, "撤退", Callable(self, "_on_retreat"), "danger")
 	command_box.add_child(actions)
 
@@ -519,7 +537,18 @@ func _refresh_at_bar() -> void:
 func _current_preview_skill_index() -> int:
 	if _hovered_skill_index >= SLOT_SCRAFT:
 		return _hovered_skill_index
+	if _hovered_cell.x >= 0 and _last_hovered_skill_index >= SLOT_SCRAFT:
+		return _last_hovered_skill_index
 	return selected_skill_index
+
+
+func _preview_at_tooltip() -> String:
+	var base := "AT 悬停预览 · 标签来源：全体潜在目标（悬停目标格可精确到指定 AoE）" if _hovered_cell.x < 0 else "AT 悬停预览 · 标签来源：目标格 (%d, %d) 的精确 AoE" % [_hovered_cell.x, _hovered_cell.y]
+	var spec: Dictionary = _spec_for_slot(_current_preview_skill_index())
+	var actor: Dictionary = unit_states.get(active_actor, {})
+	if not spec.is_empty() and int(actor.get("cp", 0)) < int(spec.get("cp_cost", 0)):
+		base += " | CP 不足 (%d/%d)，无 AT 变化预览" % [int(actor.get("cp", 0)), int(spec.get("cp_cost", 0))]
+	return base
 
 
 func _compute_hover_at_tags(order: Array[Dictionary]) -> Dictionary:
@@ -642,6 +671,7 @@ func _on_skill_hover(index: int) -> void:
 	if finished:
 		return
 	_hovered_skill_index = index
+	_last_hovered_skill_index = index
 	_refresh_at_bar()
 	_apply_target_preview()
 	# Coordinate skill-hover feedback with target preview: when no cell is hovered
@@ -652,7 +682,10 @@ func _on_skill_hover(index: int) -> void:
 			_preview_label.text = "技能预览：%s（CP %d）· 悬停目标格查看精确范围/推拉与 AT 影响" % [
 				str(preview_spec.get("name", "普通攻击")), int(preview_spec.get("cp_cost", 0))
 			]
-	_at_bar.tooltip_text = "AT 悬停预览 · 标签来源：全体潜在目标（悬停目标格可精确到指定 AoE）" if _hovered_cell.x < 0 else "AT 悬停预览 · 标签来源：目标格 (%d, %d) 的精确 AoE" % [_hovered_cell.x, _hovered_cell.y]
+			if int(unit_states.get(active_actor, {}).get("cp", 0)) < int(preview_spec.get("cp_cost", 0)):
+				_preview_label.text += " | CP 不足，无 AT 变化预览"
+	if _at_bar != null:
+		_at_bar.tooltip_text = _preview_at_tooltip()
 
 
 func _on_skill_unhover() -> void:
@@ -666,7 +699,7 @@ func _on_cell_hover(cell: Vector2i) -> void:
 	_apply_target_preview()
 	_refresh_at_bar()
 	if _at_bar != null:
-		_at_bar.tooltip_text = "AT 悬停预览 · 标签来源：目标格 (%d, %d) 的精确 AoE" % [cell.x, cell.y]
+		_at_bar.tooltip_text = _preview_at_tooltip()
 
 
 func _on_cell_unhover(cell: Vector2i) -> void:
@@ -754,6 +787,7 @@ func _apply_target_preview() -> void:
 
 func _clear_target_preview() -> void:
 	_hovered_cell = Vector2i(-1, -1)
+	_last_hovered_skill_index = HOVER_NONE
 	_preview_aoe_cells.clear()
 	_preview_arrow = ""
 	_preview_wall_damage = 0
@@ -1012,6 +1046,7 @@ func _on_visibility_changed() -> void:
 	# Leaving the battle screen drops stale hover state so returning never shows
 	# a mismatched AT preview or stale AoE ring from a previous screen.
 	_hovered_skill_index = HOVER_NONE
+	_last_hovered_skill_index = HOVER_NONE
 	_clear_target_preview()
 	_refresh_at_bar()
 
@@ -1047,6 +1082,7 @@ func _begin_turn() -> void:
 		return
 	selected_skill_index = SLOT_BASIC
 	_hovered_skill_index = HOVER_NONE
+	_last_hovered_skill_index = HOVER_NONE
 	_hover_at_tags.clear()
 	_sync_skills_for_actor()
 	if bool(unit_states[active_actor].get("is_player", false)):
@@ -1090,11 +1126,13 @@ func _on_skill_selected(index: int) -> void:
 		_refresh_ui()
 		return
 	selected_skill_index = index
+	_last_hovered_skill_index = HOVER_NONE
 	_refresh_ui()
 
 
 func _on_basic_attack_selected() -> void:
 	selected_skill_index = SLOT_BASIC
+	_last_hovered_skill_index = HOVER_NONE
 	_refresh_ui()
 
 
@@ -1327,6 +1365,21 @@ func _append_log(line: String) -> void:
 	_log_text = line + "\n" + _log_text
 	if _log_text.length() > 1400:
 		_log_text = _log_text.substr(0, 1400)
+
+
+## V3-02: non-destructive screen switch away from an ongoing battle. Keeps
+## `battle_session_active` true so MainController does not reset the board when
+## the player navigates back from DungeonMap / TownHub / CampView.
+func _on_suspend_battle() -> void:
+	if finished:
+		navigate.emit(&"dungeon")
+		return
+	session.battle_session_active = true
+	_hovered_skill_index = HOVER_NONE
+	_clear_target_preview()
+	_refresh_at_bar()
+	session.log_event("小队暂时撤出交战线观察局势（战斗现场保留）。")
+	navigate.emit(&"dungeon")
 
 
 func _on_retreat() -> void:

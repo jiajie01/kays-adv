@@ -267,6 +267,61 @@ func _run_tests() -> void:
 	# Core combat math files untouched check: resolver/atqueue still produce baseline order.
 	_assert_eq((battle.get("at_queue") as ATQueue).preview_order(4).size(), 4, "live AT queue preview_order intact")
 
+	# ---- V3-02 (O-02 real-machine findings): disabled-button HoverCatcher + sticky grid skill preview + suspend UI ----
+	battle.call("_on_visibility_changed")
+	main.call("show_screen", &"battle")
+	await process_frame
+	battle = screens[&"battle"]
+	var actor_id: StringName = battle.get("active_actor")
+	(battle.get("unit_states") as Dictionary)[actor_id]["cp"] = 0
+	battle.call("_refresh_ui")
+	await process_frame
+	var low_btn: Button = (battle.get("_skill_buttons") as Array)[0]
+	_assert_true(low_btn.disabled, "V3-02 skill button disabled when CP insufficient")
+	var catcher: Control = low_btn.get_node_or_null("HoverCatcher") as Control
+	_assert_true(catcher != null, "V3-02 disabled skill button has HoverCatcher child")
+	_assert_true(catcher != null and catcher.mouse_filter == Control.MOUSE_FILTER_PASS, "V3-02 HoverCatcher passes clicks to enabled button")
+	catcher.emit_signal("mouse_entered")
+	await process_frame
+	_assert_eq(int(battle.get("_hovered_skill_index")), 0, "V3-02 HoverCatcher mouse_entered drives skill hover on disabled button")
+	_assert_true(str(battle.get("_preview_label").text).contains("无 AT 变化预览"), "V3-02 CP-insufficient skill button hover explicitly shows no-AT-change hint")
+	# Move cursor from button onto target grid cell without clicking: preview must stay on skill 0.
+	low_btn.emit_signal("mouse_exited")
+	var tv2: Button = (battle.get("_cell_views") as Dictionary)[Vector2i(5, 1)]
+	tv2.emit_signal("mouse_entered")
+	await process_frame
+	_assert_eq(int(battle.call("_current_preview_skill_index")), 0, "V3-02 sticky skill preview survives moving from skill button to target cell")
+	_assert_true(str(battle.get("_preview_label").text).contains("CP 不足") and str(battle.get("_preview_label").text).contains("无 AT 变化预览"), "V3-02 target cell hover shows CP-shortfall no-AT-change message")
+	_assert_eq((battle.get("_hover_at_tags") as Dictionary).size(), 0, "V3-02 CP-insufficient target hover emits no AT tags")
+	tv2.emit_signal("mouse_exited")
+	(battle.get("unit_states") as Dictionary)[actor_id]["cp"] = 60
+	battle.call("_refresh_ui")
+
+	# Suspend/resume UI buttons preserve battle_session_active and board state.
+	var enemy_hp_snap := int((battle.get("unit_states") as Dictionary)[&"enemy_1"]["hp"])
+	battle.call("_on_suspend_battle")
+	await process_frame
+	_assert_true(bool(session.get("battle_session_active")), "V3-02 suspend keeps battle_session_active true")
+	_assert_eq(StringName(main.get("current_screen_id")), &"dungeon", "V3-02 suspend navigates to dungeon map")
+	var dmap: Control = (main.get("screens") as Dictionary)[&"dungeon"]
+	var cont_btn: Button = dmap.get("_continue_battle_button")
+	_assert_true(cont_btn != null and not cont_btn.disabled, "V3-02 DungeonMap ContinueBattleButton enabled during suspended battle")
+	var dmap_load: Button = dmap.get("_load_button")
+	_assert_true(dmap_load != null and dmap_load.name == "LoadButton", "V3-02 DungeonMap has LoadButton entry")
+	main.call("show_screen", &"town")
+	await process_frame
+	var town_view: Control = (main.get("screens") as Dictionary)[&"town"]
+	_assert_eq((town_view.get("_resume_button") as Button).text, "继续战斗", "V3-02 TownHub resume button reads 继续战斗 while battle active")
+	town_view.call("_on_resume_explore")
+	await process_frame
+	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "V3-02 TownHub resume returns to battle")
+	_assert_eq(int((battle.get("unit_states") as Dictionary)[&"enemy_1"]["hp"]), enemy_hp_snap, "V3-02 resumed battle preserves enemy HP")
+	battle.call("_on_retreat")
+	await process_frame
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	_assert_true(cont_btn.disabled, "V3-02 DungeonMap ContinueBattleButton disabled after retreat ends battle")
+
 	_clean_save_files()
 	print("=== P0 Wiring + Feedback Integration Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])

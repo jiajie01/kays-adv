@@ -20,7 +20,8 @@
 | P-07 | 中（设计项未落地，原 O-04） | 设计文档中的 5 项机制未接入玩法：延迟无单场 2 次上限、Haste 仅有负 `delay_at` 瞬移路径、`LightSystem` 修正未被战斗/地牢消耗、无朝向与背击、无设施升级 UI | 纯逻辑与表现层缺少对应字段/入口，或仅停留在数据结构（`building_levels`） | 1) `ATQueue.apply_delay()` 单目标单场上限 2 次，`CombatResolver` 第 3 次命中发 `delay_capped`，预览显示 `[延迟上限]`；2) `ATEntry` 增加 `haste_speed_bonus`/`haste_rounds_left`，`swift_reposition` 追加 +30% 速度 2 回合；3) `BattleScene` 将光照修正传入 `CombatResolver`（暴击率、敌方压力倍率），`DungeonMap` 按光照缩放遇敌率并在营火节点判定伏击；4) 单位增加 `facing`（我方右/敌方左），背击 ×1.25，预览提示「背击」，格子显示朝向箭头；5) 新增 `FacilitySystem` + `TownHub` 设施区（疗养院/委托板/锻造坊，Lv1→Lv3），效果接入营地、委托金币与队伍攻击 | `tools/test_o04_design_headless.gd` 172/172 通过（门禁 bit 1024）；主场景无头启动零报错 |
 | P-08 | 低（表现层打磨，原 O-01） | 画面为纯文本最小功能版，战斗画面下方留白约 297px，迷宫/营地/结算屏留白约 480~555px | 各屏仅堆叠裸 Label/Button，缺少统一视觉主题与信息可视化区域 | 新增 `scripts/ui/UiTheme.gd` 统一深蓝 RPG 配色、面板/标题/按钮/血条样式；`UiBuilder.make_root()` 加全屏背板与可扩展布局；战斗屏加标题横幅、地形着色格子与底部「小队态势/敌方情报 + 战斗记录」仪表区；迷宫加路线卡片与光照风险条；营地加小队状态条与分区对话；结算屏加 Meta/Cycle Local 分区；顺带修复格子悬停信号参数重复绑定导致的运行时报错 | 各屏在 1280×720 下底部填充至 670~700px 且无溢出；`tools/test_o01_visual_headless.gd` 45/45 通过（门禁 bit 2048） |
 | P-09 | 高（存档/场景接线未闭环） | SaveManager 只存 CycleStateData，队伍 HP/CP/压力、光照、补给、迷宫进度不落盘且 UI 无存读档入口；读坏文本时 `test_save.log` 出现 3 条引擎 `Parse Error`；战斗中切屏再切回被 `show_screen` 强制 `reset_battle()` 清空进度 | 存档只管 CycleState 不管 session 运行时；`SaveManager` 直接交给引擎解析坏文件；`MainController` 切入战斗无条件重置 | `SaveManager` 增坏文本首行 `[` 预检后隔离（77 断言不变且日志零 ERROR）；新增 `save_session_game`/`load_session_game` 把 session 快照写入侧车 `user://save_slot_1.session.json`（侧车损坏不影响主档且不打印引擎错误）；`MainController` 增 `save_progress`/`load_progress` 并接 `TownHub` 保存/读取按钮与 `DungeonMap` 保存按钮；`session.battle_session_active` 控制仅新遭遇/已结束战斗重置，战斗中切屏保留现场 | `test_save` 77/77 且 `logs/test_save.log` 无 `ERROR:`；新测试 `test_p0_wiring_feedback` 113/113 覆盖真实按钮存读档、侧车损坏回退、坏文本隔离、切屏保留战斗与撤退后新战斗 |
-| P-10 | 中（P1 反馈与预览联调错位） | 原 hitstop 仅延迟震屏而飘字立即上浮（先飘字后震动），震屏结束硬回 `Vector2.ZERO`；`_fx_layer` 入树前设 anchors 尺寸可能为 0，`INTERRUPT!` 横幅非居中；切屏残留悬停预览；AT 标签 AoE 未传朝向与网格预览不一致；CP 不足时网格画红圈但 AT 无提示 | 顿帧无实际冻结与批处理；位置与 anchors 计算偏差；AT 标签与网格预览参数不同步 | `_trigger_hitstop` 批处理：顿帧期间暂停飘字/横幅 tween 并以独立叠加层闪白目标格，顿帧结束统一恢复 tween 并触发震屏，震屏记录并回到原 `position`；`_fx_layer` 入树后 `set_anchors_and_offsets_preset` 铺满；横幅对称 offset 居中；`reset_battle` 清理残留 tween 与特效节点；切出战斗屏清空悬停；AT 预览 `get_aoe_cells` 传同一 `actor_facing` 并在 CP 不足时提示；补真实控件信号链联调测试 | `test_p0_wiring_feedback` 113/113（顿帧期间位置冻结→顿帧后释放、震屏复位、横幅居中、残留清理、按钮 `mouse_entered` → 格子 `mouse_entered` 信号链 AT+网格同步）；`test_p1_feedback` 27/27；门禁 13 步全绿 `combined_exit_code=0`（未改 `scripts/combat/` 核心公式） |
+| P-10 | 中（P1 反馈与预览联调错位） | 原 hitstop 仅延迟震屏而飘字立即上浮（先飘字后震动），震屏结束硬回 `Vector2.ZERO`；`_fx_layer` 入树前设 anchors 尺寸可能为 0，`INTERRUPT!` 横幅非居中；切屏残留悬停预览；AT 标签 AoE 未传朝向与网格预览不一致；CP 不足时网格画红圈但 AT 无提示 | 顿帧无实际冻结与批处理；位置与 anchors 计算偏差；AT 标签与网格预览参数不同步 | `_trigger_hitstop` 批处理：顿帧期间暂停飘字/横幅 tween 并以独立叠加层闪白目标格，顿帧结束统一恢复 tween 并触发震屏，震屏记录并回到原 `position`；`_fx_layer` 入树后 `set_anchors_and_offsets_preset` 铺满；横幅对称 offset 居中；`reset_battle` 清理残留 tween 与特效节点；切出战斗屏清空悬停；AT 预览 `get_aoe_cells` 传同一 `actor_facing` 并在 CP 不足时提示；补真实控件信号链联调测试 | `test_p0_wiring_feedback` 覆盖（顿帧期间位置冻结→顿帧后释放、震屏复位、横幅居中、残留清理、按钮 `mouse_entered` → 格子 `mouse_entered` 信号链 AT+网格同步）；`test_p1_feedback` 27/27；门禁 13 步全绿 `combined_exit_code=0`（未改 `scripts/combat/` 核心公式） |
+| P-11 | 中（O-02 真机抽查发现的 hover/交互通路缺陷） | V3-02 在 Godot 4.7.2 全屏实机以 OS 级真实鼠标移动抽查发现：1) CP 不足禁用按钮虽触发按钮悬停，但从按钮移向目标格时 `mouse_exited` 将预览重置回普攻，格子红圈/拉拽与 CP 提示退回 `普通攻击`；2) 暂离战斗、切据点后再继续战斗无纯 UI 入口，P-09 的 `battle_session_active` 只能由外部脚本触发；3) `DungeonMap` 只有保存按钮无读取按钮，与「TownHub / DungeonMap 的保存/读取按钮」要求不符 | 1) 仅依赖 `_hovered_skill_index` 表达预览技能，按钮 `mouse_exited` 后丢失上下文；2) 缺少非破坏性暂离/继续战斗按钮；3) `DungeonMap` 未接 `load_requested` 与 `LoadButton` | 1) `BattleScene` 增 `_last_hovered_skill_index`：悬停格子期间优先使用最近悬停技能预览，CP 不足时按钮与目标格提示均显式带「无 AT 变化预览」，AT tooltip 同步提示；禁用按钮加透明 `HoverCatcher`（`MOUSE_FILTER_PASS`）兜底 hover 且不改变 `Button.disabled` 语义；2) 新增「暂离现场」「继续战斗」（`DungeonMap` 与 `TownHub`）与「返回据点」非破坏性切换按钮；3) `DungeonMap` 增 `LoadButton` 与 `load_requested` 信号 | Godot 4.7.2 实机真鼠标复核：CP 不足按钮/格子均显示「CP 不足 (15/30)，无 AT 变化预览」；可释放技能悬停 AT `[延迟]` 与格子 AoE 红圈一致且移向格子不丢上下文；战斗→迷宫→据点→战斗后 HP/CP/位置/轮次完全一致；读档后金币 120→200、疗养院 Lv.2→Lv.1 恢复，引擎日志零报错；无头回归补入 `test_p0_wiring_feedback` |
 
 修复后门禁：`./run_headless_checks.sh` → `combined_exit_code=0`（13 步全绿，具体断言数见台账 `Current Gate Status`）。
 
@@ -33,9 +34,13 @@
 
 ## 三、观察项与遗留（未修复，登记备查）
 
-| 编号 | 类型 | 说明 | 后续去向 |
-|---|---|---|---|
-| O-02 | 自动化验证限制 | 桌面自动化合成鼠标移动无法稳定触发 Godot `Control` 的 `mouse_entered` / `mouse_exited`，T-16/T-17 的悬停预览以无头自检覆盖，真实鼠标操作可触发 | 保持无头回归；人工试玩抽查 |
+当前无遗留观察项。
+
+> **O-02 已于 2026-12-31（V3-02）真机复核通过并关闭**：使用 computer-use 在 Windows 独立桌面启动 Godot 4.7.2 全屏实机（1280×720），以 OS 级真实光标移动与左键点击完成核对，截屏证据保存在本地 `logs/qa_v3/`（不入库）：
+> - 技能悬停 → AT 条 `[延迟]` 标签高亮 → 移入目标格后网格红圈 AoE（含 `actor_facing`）与 AT 影响目标一致（如「炎线导力」AoE 2 格仅标中「哥布林矛兵 [延迟]」）。
+> - CP 不足时禁用技能按钮与目标格预览均显式提示「CP 不足 (15/30)，无 AT 变化预览」，AT 标签不产生延迟/打断变化（抽查中顺带修复了移开按钮后预览跳回普攻的缺陷，归档为 P-11）。
+> - 战斗中经「暂离现场」→ 迷宫「返回据点」→ 据点「继续战斗」切屏往返，战斗 HP/CP/位置/AT 顺序/轮次完整保留；撤退后再进新战斗正常重置。
+> - `TownHub` / `DungeonMap` 的「保存进度」「读取进度」按钮启停正确（无存档禁用、有存档启用；重启客户端后仍保持启用），读档后金币与设施等级正确回滚，引擎运行日志零 `ERROR`。
 
 > 原 O-01（表现层打磨）已修复并归档为 P-08；原 O-03（`start_round_reset()` 未被调用）已修复并归档为 P-06；原 O-04（5 项设计项未落地）已修复并归档为 P-07。
 
@@ -43,5 +48,5 @@
 
 ```bash
 ./run_headless_checks.sh
-# 期望输出 combined_exit_code=0（13 步）；重点看 logs/test_p0_wiring_feedback.log 为 113/113、logs/test_save.log 无 ERROR 行
+# 期望输出 combined_exit_code=0（13 步）；重点看 logs/test_p0_wiring_feedback.log 全通过、logs/test_save.log 无 ERROR 行
 ```
