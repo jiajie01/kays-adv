@@ -5,6 +5,7 @@ extends RefCounted
 ## Pure data + pure-logic holders; never mutates .tres templates.
 
 const STARTING_SUPPLIES: int = 6
+const STARTING_CP: int = 20
 ## V3-06 economy balance constants (anti-farming curve).
 const CHEST_GOLD: int = 80
 const BATTLE_WIN_LOOT_GOLD: int = 60
@@ -365,6 +366,17 @@ func set_supplies(value: int) -> void:
 
 
 ## ---------- V3-06: deterministic anti-farming economy helpers ----------
+
+
+## V4-09: HP/CP/stress are Cycle Local. A new cycle starts with a full party
+## (HP at max, CP back to the companion template's 20, stress 0). Previous code
+## only cleared weak/apology states, so cycle 2 opened at leftover boss-fight HP.
+func reset_roster_for_new_cycle() -> void:
+	for hero in roster:
+		var max_hp := int(hero.get("max_hp", 0))
+		hero["hp"] = maxi(0, max_hp)
+		hero["cp"] = STARTING_CP
+		hero["stress"] = 0
 
 
 func reset_economy_for_cycle(cycle_number: int) -> void:

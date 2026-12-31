@@ -29,6 +29,8 @@ func _ready() -> void:
 	var log_section := UiTheme.make_section(root, "轮回记录", UiTheme.PURPLE)
 	_log_label = UiBuilder.add_label(log_section, "", 13)
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# V4-09: header + 6 entries is the tail cap; keep the strip inside 720px.
+	_log_label.max_lines_visible = 7
 	refresh()
 
 
@@ -70,6 +72,8 @@ func _on_start_next_cycle() -> void:
 		TideResonanceSystem.ensure_meta(next_state)
 		TideResonanceSystem.reset_cycle_local(session.roster)
 		session.apply_job_talents(next_state, false)
+		# V4-09: Cycle Local party state (HP / CP / stress) resets on a new cycle.
+		session.reset_roster_for_new_cycle()
 		session.light_system = LightSystem.new(LightSystem.MAX_LIGHT, GameSession.STARTING_SUPPLIES)
 		session.log_event("遗产结算：声望转化为 +%d 遗产代币；进入第 %d 轮回，天数与委托已重置。" % [gain, next_state.cycle_number])
 	navigate.emit(&"town")

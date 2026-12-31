@@ -48,6 +48,8 @@ func _ready() -> void:
 	root.add_child(_facility_box)
 
 	_log_label = UiBuilder.add_label(root, "", 12, UiTheme.MUTED)
+	# V4-09: clamp the log strip so a full 6-entry tail cannot overflow 720px.
+	_log_label.max_lines_visible = 4
 	refresh()
 
 
@@ -108,7 +110,7 @@ func refresh() -> void:
 		up_btn.disabled = not FacilitySystem.can_upgrade(st, facility_id)
 		_facility_box.add_child(row)
 
-	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
+	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 3))
 	_log_label.text = "记录：\n" + "\n".join(tail)
 
 

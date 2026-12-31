@@ -45,6 +45,8 @@ func _ready() -> void:
 	var log_section := UiTheme.make_section(root, "营地记录", UiTheme.GOLD)
 	_log_label = UiBuilder.add_label(log_section, "", 13)
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# V4-09: header + 5 entries is the tail cap; keep the strip inside 720px.
+	_log_label.max_lines_visible = 6
 	refresh()
 
 

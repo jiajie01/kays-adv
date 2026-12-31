@@ -308,6 +308,10 @@ func _load_stream(id: StringName, loop: bool) -> AudioStream:
 		var wav := copy as AudioStreamWAV
 		if wav != null:
 			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			# V4-09: loop_end defaults to 0 (an empty loop) so the stream ended after
+			# one mix block in practice; pin the full length as the loop boundary.
+			wav.loop_begin = 0
+			wav.loop_end = int(round(wav.get_length() * float(wav.mix_rate)))
 		stream = copy as AudioStream
 	_streams[key] = stream
 	return stream

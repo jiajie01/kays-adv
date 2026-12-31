@@ -47,6 +47,63 @@
 ## 四、复验方式
 
 ```bash
-./run_headless_checks.sh
-# 期望输出 combined_exit_code=0（13 步）；重点看 logs/test_p0_wiring_feedback.log 全通过、logs/test_save.log 无 ERROR 行
+GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_headless_checks.sh
+# 期望输出 combined_exit_code=0（21 步，3028 项断言）；重点看 logs/test_p0_wiring_feedback.log 全通过、logs/test_save.log 无 ERROR 行、logs/test_v409_full_cycle.log = Passed: 147 | Failed: 0
 ```
+
+---
+
+## 五、V4-09 整轮回真机通关验收（2026-12-31）
+
+- **验收范围**：Godot 4.7.2 真实窗口（非 `--headless`）实例化 `scenes/main/Main.tscn`，经真实 UI 回调完整手打一轮：据点天赋 → 接悬赏 → 委托逾期演化危机 → 迷宫路线自动切换 → 节点推进（2 战 + 营地 + 密室 + 战前恢复点 + Boss + 出口）→ 轮回结算 → 二周目继承。
+- **验证手段**：工作区外实机驱动脚本 `capture_v409.gd`（`godot --path D:/code/kays-adv --script ...`），战斗策略与 `tools/balance_sim.gd` 同源贪心评分，固定种子（伏击 `20261231`，各战 `40961 + n`）；另以无头门禁脚本 `tools/test_v409_full_cycle_headless.gd`（147 断言）复刻同一整轮回。
+- **产物**：`downloads/v409_report.json` + 11 张截图 `v409_01_town_start.png` ~ `v409_11_cycle2_town.png`。
+- **关联台账**：`docs/V0_4_TASK_LEDGER.md`（V4-09 行与执行记录）
+
+### 5.1 节奏、金币、天赋点实测数据
+
+| 阶段 | 实测数据 |
+|---|---|
+| 开局（cycle 1 / day 1） | 金币 200、天赋点 2、路线 `standard_patrol`；凯 44 HP / 13 ATK、溟月 32 HP / 12 ATK |
+| 天赋投入 | `tal_root_hp` + `tal_root_atk` 消耗 2 点 → 凯 52 HP / 15 ATK（天赋点 2→0） |
+| 接取与逾期（day 4） | 接 `bounty_goblin_chief` 后推进 3 天 → 委托 `expired`、`goblin_chief_escaped`、危机 `crisis_village_siege`（5 天）active、路线自动切 `abyss_ascent`、横幅「危机演化 · 危机：村庄防御战」 |
+| 节点 0 · 前庭·咒术（`abyss_cult`） | 敌方 5 单位（哥布林 / 英雄系正式贴图），2 回合胜（普攻 4 / 技能 2），战后均血 61.9%，金币 +60 |
+| 节点 1 · 营火·休整（day 7） | 补给 3→2、均血 61.9%→86.9%；对话视角「双人互动」（「前排照旧交给我。」+ 溟月「收到，共鸣频道已经对齐啦～」）；火光形势「危机演化｜危机：村庄防御战 已接替失效的委托，压力比先前更重。」 |
+| 节点 2 · 哨所·守卫（`shield_outpost`） | 2 回合胜（普攻 2 / 技能 4），战后均血 51.2%；委托 `crisis_village_siege` 完成（金币 +60 + 100、天赋点 0→2），金币 260→420，横幅「委托完成 · 危机：村庄防御战」 |
+| 节点 3 · 密室·遗物 | 金币 +80（420→500），`abyss_amulet` 写入 Meta `carried_item_ids`，Cycle Local `inventory_ids` 仍为空 |
+| 节点 4 · 战前·恢复点 | 均血 51.2%→76.2%、压力 24→4；实际回复 40%（基础 30% + 遗物 10%），横幅「战前恢复点 · 全队回复 40% 最大 HP」；二次领取被拒（`already_claimed`） |
+| 节点 5 · 深处·守望者（`boss_abyss_warden`） | Boss 100 HP + 随从 14 HP ×2，共 5 单位（`boss_warden.png` 贴图），横幅「决战将至 · 终末守望者」；2 回合胜（普攻 4 / 技能 2），余血 41.7%，金币 +60（500→560）；Boss 触发 P3 强制插队与反制插队（音频 `s_craft` 计数 1） |
+| 节点 6 · 出口 | 返回据点，`expedition_active=false` |
+| 轮回结算 | day 12、金币 560（开局 200 + 两场普通战 120 + 委托完成 100 + 密室 80 + Boss 60）、声望 20、胜场 3、撤退 0、溟月羁绊 `hero_2` Lv.2、Meta 遗物 `abyss_amulet`、消耗品 0；**遗产代币 0**（20 声望 × 50% = 10，不足 20 兑换 1，见 O-05） |
+| 二周目继承（cycle 2 / day 1） | 金币 200、声望 0、委托与世界旗标清空；天赋点 4（结算 2 + 新轮回 2）、已学天赋 / 遗物 / 羁绊保留；路线回 `standard_patrol`、补给 6、光照 100；队伍满 HP、CP 20、stress 0（凯 `max_hp` 保持 52） |
+
+> 金币对账：200 →（`abyss_cult` +60）260 →（`shield_outpost` +60）320 →（危机委托完成 +100）420 →（密室 +80）500 →（Boss +60）560，全程无其他增减。
+
+### 5.2 本次实机暴露并修复的缺陷
+
+| 编号 | 严重度 | 现象 | 根因 | 修复 | 验证 |
+|---|---|---|---|---|---|
+| P-12 | 高（跨轮回状态） | 二周目开局队伍残血残压：凯 12/52 HP、溟月 23/32 HP、stress 20/8 | `CycleSummary._on_start_next_cycle()` 只清溟月弱态并重算天赋，未重置队伍 HP/CP/stress（属 Cycle Local 却在 Boss 战后原样带入新轮回） | `GameSession` 新增 `STARTING_CP = 20` 与 `reset_roster_for_new_cycle()`（HP→`max_hp`、CP→20、stress→0），`CycleSummary._on_start_next_cycle()` 在 `apply_job_talents` 之后调用 | 实机截图 `v409_11_cycle2_town.png` 双人满血；无头断言校验二周目双人满 HP、CP=20、stress=0 且 `max_hp` 保留 |
+| P-13 | 高（音频） | BGM 实际不循环：进入据点后约一帧 `AudioStreamPlayer.playing` 回落 `false`，非无头实机全程静音 | `AudioManager._load_stream()` 对 `duplicate()` 后的 `AudioStreamWAV` 只设 `loop_mode = LOOP_FORWARD`，`loop_end` 仍为 0（空循环） | 同时写 `loop_begin = 0` 与 `loop_end = int(round(wav.get_length() * wav.mix_rate))`（BGM 22050 Hz × 8 s = 176400） | 探针复现 `loop_end=0` 时 1 帧停播、修复后 +30 帧仍 `playing=true`；实机 `v409_11_cycle2_town.png` 阶段 `bgm_playing=true`、`bgm_actual_plays=9`；无头断言覆盖 4 首 BGM 循环点 |
+| P-14 | 中（布局） | 满 6 行日志时 720px 视口溢出：`TownHub` 日志 y=633..770、`DungeonMap` y=603..747 | `_log_label` 未限制可见行数，事件日志累积后超出底部 | `TownHub._log_label.max_lines_visible = 4` 且尾截断 6→3 行；`DungeonMap.max_lines_visible = 5` 且尾截断 6→4 行；`CampView` 6 行、`CycleSummary` 7 行作硬保护 | 实机全程各屏 `_layout_overflow` 为空；无头对 10 个屏幕状态逐项断言 |
+| P-15 | 低（表现层） | 迷宫道具栏空提示「无（密室可获得道具）」被压成 1 字宽竖列 | `UiBuilder.add_label` 默认 `AUTOWRAP_WORD_SMART` + `SIZE_SHRINK_BEGIN`，长串在窄容器内逐字折行 | `DungeonMap._refresh_item_box()` 对前缀与空提示设 `autowrap_mode = TextServer.AUTOWRAP_OFF` | 实机截图 `v409_04_dungeon_abyss.png` 单行显示；无头断言 `autowrap_mode == AUTOWRAP_OFF` 且 `size.y < 28` |
+
+### 5.3 实机确认无问题的项（V4-09 增量）
+
+- **正式敌方立绘**：`abyss_cult`、`shield_outpost`、Boss 战均按 `enemy_*`→`goblin.png`、`boss_*`→`boss_warden.png` 正确渲染，无绿边、无错格、阵亡倒地帧正常。
+- **音频**：实机 `actual_plays=107`、`bgm_actual_plays=9`、`current_bgm=bgm_town`、`bgm_playing=true`；事件触发计数 `hit_light 37 / hit_heavy 4 / crit 3 / downed 9 / status 26 / s_craft 1 / victory 3 / ui_click 23 / ui_confirm 1`；Boss 战正确切 `bgm_boss`。
+- **危机演化链路**：逾期自动上线危机 → 路线自动切 `abyss_ascent` → 危机委托完成 → 下一步委托解锁，全程无需外部改状态。
+- **Boss 阶段机制**：P3 强制插队与反制插队均通过真实战斗流程触发（`s_craft` 音效计数 1）。
+- **布局**：据点（开局 / 演化后 / 二周目）、转职天赋、迷宫（进入 / 取宝后）、战斗、Boss 战、营地、轮回结算共 10 个屏幕状态 `_layout_overflow` 全为空。
+- **存档与继承**：Meta（天赋 / 遗物 / 羁绊 / 天赋点）跨轮回保留，Cycle Local（金币 / 声望 / 委托 / 世界旗标 / 路线 / 补给 / 队伍状态）重置。
+
+### 5.4 观察项（未修复，登记备查）
+
+| 编号 | 说明 | 建议 |
+|---|---|---|
+| O-05 | 单轮回结算声望 20 × 50% = 10 遗产代币，不足 20 兑换 1 枚，结算界面显示「遗产代币 0」易被误读为继承失效 | 后续可调继承比例或兑换门槛，或在结算界面注明「本轮累计 10，满 20 兑换 1」 |
+| O-06 | 「决战将至 · 终末守望者」/「委托完成」横幅在切屏后仍停留右上角约 5 秒，进入轮回结算时与首行 Meta 文字短暂重叠（`v409_10_cycle_summary.png` 可见） | `MainController` 切入 `cycle` 屏时提前收束横幅，或将结算标题区下移 |
+| O-07 | 本轮回 3 场战斗均 2 回合结束（含 Boss），节奏偏快；双人满血 + 天赋 + 恢复点下 Boss 100 HP 压力有限 | 与 V4-03 满血矩阵 100% 的模拟结论一致；待兵种 AI 分化 / Boss 多阶段后再评估 |
+| O-08 | 长期遗留：敌方 AI 统一普攻、5 兵种共用 2 张贴图、音频为程序化芯片音 | 已登记于 `docs/V0_4_TASK_LEDGER.md` 现状盘点 |
+
+> **复验命令**：`GODOT_BIN="C:/Users/Z/AppData/Local/WorkBuddy-Apps/Godot4.7.2/godot.cmd" ./run_headless_checks.sh` → 期望 `combined_exit_code=0`（21 步 / 3028 断言），其中 `logs/test_v409_full_cycle.log` 应为 `Passed: 147 | Failed: 0`。

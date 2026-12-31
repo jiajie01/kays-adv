@@ -68,6 +68,8 @@ func _ready() -> void:
 	var log_section := UiTheme.make_section(root, "探索记录", UiTheme.GOLD)
 	_log_label = UiBuilder.add_label(log_section, "", 13)
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# V4-09: keep the log strip inside the 720px viewport when every line is filled.
+	_log_label.max_lines_visible = 5
 	refresh()
 
 
@@ -117,7 +119,7 @@ func refresh() -> void:
 	if _load_button != null:
 		_load_button.disabled = not SaveManager.has_save()
 
-	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
+	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 4))
 	_log_label.text = "记录：\n" + "\n".join(tail)
 
 
@@ -152,10 +154,13 @@ func _refresh_item_box() -> void:
 	var counts := session.inventory_counts()
 	var item_prefix := UiBuilder.add_label(_item_box, "道具：", 12, UiTheme.MUTED)
 	item_prefix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	item_prefix.autowrap_mode = TextServer.AUTOWRAP_OFF
 	item_prefix.custom_minimum_size = Vector2(46, 0)
 	if counts.is_empty():
 		var empty_hint := UiBuilder.add_label(_item_box, "无（密室可获得道具）", 12, UiTheme.MUTED)
 		empty_hint.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		# V4-09: autowrap + shrink-begin collapsed this hint into a 1-char column.
+		empty_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
 		return
 	for item_id in ItemCatalog.ITEM_ORDER:
 		var count := int(counts.get(item_id, 0))
