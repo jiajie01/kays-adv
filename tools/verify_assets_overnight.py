@@ -373,11 +373,12 @@ def run_verification(root: Path) -> dict[str, Any]:
         "(PixelUnitSprite.sheet_path_for). Portrait is assets/dungeon/portraits/mingyue.png. "
         "Alias PNG intentionally not duplicated.",
     ))
-    items.append(check_missing_placeholder(
+    items.append(check_simple_png(
         root,
         "assets/battle/heroes/hero_2_apology.png",
-        "reserved weapon.apology_sheet in data/skills/companions/hero_2.tres (doc: not yet created); "
-        "no runtime .gd loads apology_sheet yet.",
+        "apology_sheet",
+        (256, 320),
+        require_alpha=True,
     ))
     items.append(check_missing_placeholder(
         root,
@@ -414,7 +415,7 @@ def run_verification(root: Path) -> dict[str, Any]:
             "mingyue_battle_alias_used": False,
             "mingyue_portrait": "res://assets/dungeon/portraits/mingyue.png",
             "apology_sheet_metadata": "res://assets/battle/heroes/hero_2_apology.png",
-            "apology_sheet_loaded_by_gd": False,
+            "apology_sheet_loaded_by_gd": True,
             "nearest_note": ".import stores compress/mode and mipmaps/generate; Nearest filter is "
                             "set by project.godot default_texture_filter=0 and Sprite2D.texture_filter.",
         },

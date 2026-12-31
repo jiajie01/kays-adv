@@ -72,6 +72,7 @@ func _run_tests() -> void:
 		_test_sheet_contract(String(pair[0]), String(pair[1]))
 	_test_import_and_sprite_contract()
 	await _test_live_battle_sheets()
+	await _test_v414_apology_sheet()
 
 	print("=== V4-04 Enemy Art Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -297,5 +298,111 @@ func _test_live_battle_sheets() -> void:
 			and bstage.get_sprite_node().texture.resource_path == BOSS_PATH,
 			"V4-04 live battle %s renders the formal boss_warden.png sheet" % str(bid))
 
+	main.queue_free()
+	await process_frame
+
+
+func _test_v414_apology_sheet() -> void:
+	var path := PixelUnitSprite.HERO_2_APOLOGY_SHEET_PATH
+	_assert_true(FileAccess.file_exists(path), "V4-14 hero_2_apology.png file exists")
+	_assert_true(ResourceLoader.exists(path), "V4-14 hero_2_apology.png is a loadable resource")
+	var img := _sheet_image(path)
+	if img != null:
+		_assert_eq(img.get_width(), 256, "V4-14 apology sheet width 256")
+		_assert_eq(img.get_height(), 320, "V4-14 apology sheet height 320")
+		_assert_true(img.detect_alpha() != Image.ALPHA_NONE, "V4-14 apology sheet carries alpha")
+		for ci in range(COLS):
+			var s := _frame_stats(img, 0, ci)
+			_assert_true(int(s["count"]) >= 30, "V4-14 apology row0 frame %d non-empty" % ci)
+			_assert_true(absi(int(s["max_y"]) - FOOT_Y) <= 1, "V4-14 apology row0 frame %d feet on y=54" % ci)
+		var dead := _frame_stats(img, ROWS - 1, COLS - 1)
+		_assert_true(int(dead["w"]) > int(dead["h"]), "V4-14 apology death frame lies horizontally")
+		_assert_true(int(dead["h"]) <= 30 and int(dead["min_y"]) >= 30, "V4-14 apology death frame is flat on ground")
+	else:
+		_assert_true(false, "V4-14 hero_2_apology.png loads as an image")
+
+	var import_text := FileAccess.get_file_as_string(path + ".import")
+	_assert_true(import_text.contains("compress/mode=0"), "V4-14 apology import uses lossless compress/mode=0")
+	_assert_true(import_text.contains("mipmaps/generate=false"), "V4-14 apology import disables mipmaps")
+
+	_assert_eq(PixelUnitSprite.sheet_path_for(&"hero_2"), "res://assets/battle/heroes/hero_2.png",
+		"V4-14 sheet_path_for(hero_2) still maps to main hero_2.png")
+	_assert_eq(PixelUnitSprite.apology_sheet_for_unit(&"hero_2"), path,
+		"V4-14 apology_sheet_for_unit(hero_2) returns apology sheet")
+	_assert_eq(PixelUnitSprite.apology_sheet_for_unit(&"hero_1"), "", "V4-14 apology_sheet_for_unit(hero_1) is empty")
+
+	var probe := PixelUnitSprite.new()
+	root.add_child(probe)
+	probe.set_unit(&"hero_2")
+	_assert_true(not probe.apology_mode, "V4-14 default set_unit leaves apology_mode false")
+	_assert_true(probe.get_sprite_node().texture != null and probe.get_sprite_node().texture.resource_path == PixelUnitSprite.sheet_path_for(&"hero_2"),
+		"V4-14 default set_unit loads main hero_2.png")
+	probe.play_state(&"attack", true)
+	probe.set_unit(&"hero_2", true, &"", &"", true)
+	_assert_true(probe.apology_mode, "V4-14 p_apology=true switches hero_2 into apology_mode")
+	_assert_true(probe.get_sprite_node().texture != null and probe.get_sprite_node().texture.resource_path == path,
+		"V4-14 apology_mode texture is hero_2_apology.png")
+	probe.set_unit(&"hero_2", true, &"", &"", false)
+	_assert_true(not probe.apology_mode and probe.get_sprite_node().texture.resource_path == PixelUnitSprite.sheet_path_for(&"hero_2"),
+		"V4-14 switching p_apology back to false restores main hero_2.png")
+	probe.set_unit(&"hero_1", true, &"", &"", true)
+	_assert_true(not probe.apology_mode and probe.get_sprite_node().texture.resource_path == PixelUnitSprite.sheet_path_for(&"hero_1"),
+		"V4-14 non-hero_2 ignores p_apology=true")
+	probe.queue_free()
+
+	var uview: Button = load("res://scripts/ui/UnitView.gd").new()
+	root.add_child(uview)
+	uview.setup(Vector2i(0, 0), "溟月", false, true, 1.0, GridBoard.TerrainType.NORMAL, &"hero_2", Vector2i.RIGHT, &"", &"", true)
+	var ustage: PixelUnitSprite = uview.get("pixel_stage")
+	_assert_true(ustage.apology_mode and ustage.get_sprite_node().texture.resource_path == path,
+		"V4-14 UnitView.setup(apology=true) activates apology_mode")
+	ustage.play_state(&"defense", true)
+	uview.call("sync_unit_sprite", &"hero_2", Vector2i.RIGHT, true, &"", &"", false)
+	_assert_true(not ustage.apology_mode and ustage.get_sprite_node().texture.resource_path == PixelUnitSprite.sheet_path_for(&"hero_2"),
+		"V4-14 UnitView.sync_unit_sprite(false) restores main sheet")
+	_assert_eq(ustage.anim_state, &"idle", "V4-14 UnitView resets animation to idle on variant switch")
+	uview.queue_free()
+
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var session: GameSession = main.get("session")
+	var battle: Control = main.get("screens")[&"battle"]
+	if session != null and battle != null:
+		session.pending_boss_id = &""
+		session.pending_encounter_id = &""
+		battle.call("reset_battle")
+		await process_frame
+		var states: Dictionary = battle.get("unit_states")
+		var board: GridBoard = battle.get("board")
+		var views: Dictionary = battle.get("_cell_views")
+		states["hero_2"]["tide_apology_state"] = true
+		battle.call("_refresh_ui")
+		await process_frame
+		var hcell: Vector2i = board.get_unit_cell(&"hero_2")
+		var hview: Control = views.get(hcell) as Control
+		var hstage := hview.get("pixel_stage") as PixelUnitSprite if hview != null else null
+		_assert_true(hstage != null and hstage.apology_mode and hstage.get_sprite_node().texture.resource_path == path,
+			"V4-14 live BattleScene._refresh_ui renders hero_2 apology sheet when tide_apology_state=true")
+		states["hero_2"]["tide_apology_state"] = false
+		states["hero_2"]["tide_weak_rounds"] = 2
+		battle.call("_refresh_ui")
+		_assert_true(hstage != null and hstage.apology_mode,
+			"V4-14 live BattleScene apology state also triggers on tide_weak_rounds > 0")
+		states["hero_2"]["tide_weak_rounds"] = 0
+		battle.call("_refresh_ui")
+		_assert_true(hstage != null and not hstage.apology_mode and hstage.get_sprite_node().texture.resource_path == PixelUnitSprite.sheet_path_for(&"hero_2"),
+			"V4-14 live BattleScene restores hero_2 main sheet after apology ends")
+		var lock_btn := battle.get("_scraft_button") as Button
+		UiTheme.apply_lock_badge(lock_btn, &"cp")
+		lock_btn.size = Vector2(240, 30)
+		var badge := lock_btn.get_node_or_null("LockBadge") as Label
+		_assert_true(badge != null and badge.visible, "V4-14 LockBadge child exists and is visible")
+		if badge != null:
+			var brect := badge.get_rect()
+			var parent_rect := Rect2(Vector2.ZERO, lock_btn.size)
+			_assert_true(parent_rect.encloses(brect), "V4-14 LockBadge rect %s stays inside button rect %s" % [str(brect), str(parent_rect)])
+	else:
+		_assert_true(false, "V4-14 fresh session/battle available for apology check")
 	main.queue_free()
 	await process_frame

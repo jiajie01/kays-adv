@@ -541,12 +541,14 @@ func _refresh_ui() -> void:
 				job_id = StringName(str(u.get("job_id", "")))
 				archetype = StringName(str(u.get("archetype", "")))
 				var facing_glyph := _dir_glyph(facing)
-				label = "%s%s\nHP%d CP%d" % [str(u.get("name", uid)), facing_glyph, int(u.get("hp", 0)), int(u.get("cp", 0))]
+				var apology_state := uid == &"hero_2" and (bool(unit_states.get(uid, {}).get("tide_apology_state", false)) or int(unit_states.get(uid, {}).get("tide_weak_rounds", 0)) > 0)
+				var tag := "·认错" if apology_state else ""
+				label = "%s%s%s\nHP%d CP%d" % [str(u.get("name", uid)), tag, facing_glyph, int(u.get("hp", 0)), int(u.get("cp", 0))]
 				var max_hp := maxi(1, int(u.get("max_hp", 1)))
 				hp_ratio = float(int(u.get("hp", 0))) / float(max_hp)
 				is_player = bool(u.get("is_player", false))
 			view.z_index = cell.y
-			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing, job_id, archetype)
+			view.setup(cell, label, uid == active_actor, is_player, hp_ratio, terrain, uid, facing, job_id, archetype, uid == &"hero_2" and (bool(unit_states.get(uid, {}).get("tide_apology_state", false)) or int(unit_states.get(uid, {}).get("tide_weak_rounds", 0)) > 0))
 	_apply_target_preview()
 	_refresh_dashboard()
 

@@ -20,6 +20,7 @@ func _run_tests() -> void:
 	_test_resolver_rest_dialogue()
 	await _test_narrative_signals()
 	await _test_live_ui()
+	await _test_v415_extensions()
 	print("=== V4-06 Camp Dialogue Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for msg in _failures:
@@ -323,6 +324,8 @@ func _test_live_ui() -> void:
 			main.call("show_screen", &"battle")
 			_assert_true(banner.text.contains("决战将至") and banner.text.contains("终末守望者"),
 				"V4-06 final boss entry shows pre-battle banner")
+			_assert_false(banner_panel.visible,
+				"V4-15 final boss banner panel stays hidden on battle screen")
 			_assert_true(str(session.event_log.back()).contains("战前提示：终末守望者"),
 				"V4-06 final boss entry logs pre-battle cue")
 			var log_size := session.event_log.size()
@@ -332,6 +335,179 @@ func _test_live_ui() -> void:
 			main.call("show_screen", &"camp")
 			_assert_true(hint_label.text.contains("战前提示"),
 				"V4-06 CampView hint reflects pending boss battle")
+
+	main.queue_free()
+	await process_frame
+
+
+func _test_v415_extensions() -> void:
+	var mingyue := _hero(&"hero_2", "tide_sorceress")
+	var duo: Array = [_hero(), mingyue]
+	# 1. Legacy 2-arg role_lines contract untouched.
+	_assert_eq(CampResolver.role_lines([_hero()], 3),
+		["凯：「补给还稳，今晚可以多看一页地图。」"], "V4-15 role_lines solo Lv3 unchanged")
+	_assert_eq(CampResolver.role_lines(duo, 3),
+		["溟月：「收到，共鸣频道已经对齐啦～」"], "V4-15 role_lines duo supplies 3 unchanged")
+	_assert_eq(CampResolver.role_lines(duo, 0),
+		["溟月：「对不起，白饭不够，潮汐要散掉啦……」"], "V4-15 role_lines duo supplies 0 unchanged")
+	_assert_eq(CampResolver.role_lines(duo, 2),
+		["溟月：「白饭还够撑一阵，我把潮汐调稳些。」"], "V4-15 role_lines duo supplies 2 unchanged")
+	_assert_eq(CampResolver.SOLO_DIALOGUES.size(), 3, "V4-15 SOLO_DIALOGUES size unchanged")
+	_assert_eq(CampResolver.DUO_DIALOGUES.size(), 3, "V4-15 DUO_DIALOGUES size unchanged")
+	_assert_eq(CampResolver.SQUAD_DIALOGUES.size(), 3, "V4-15 SQUAD_DIALOGUES size unchanged")
+
+	# 2. bond_lines gating, tiers, and rng determinism.
+	_assert_eq(CampResolver.bond_lines([_hero()], 4), [] as Array[String],
+		"V4-15 bond_lines empty without Mingyue")
+	_assert_eq(CampResolver.bond_lines(duo, 0), [] as Array[String],
+		"V4-15 bond_lines empty at bond_level 0")
+	var lv1 := CampResolver.bond_lines(duo, 1)
+	var lv4 := CampResolver.bond_lines(duo, 4)
+	var lv5 := CampResolver.bond_lines(duo, 5)
+	_assert_true(lv1.size() == 1 and lv4.size() == 1 and lv5.size() == 1,
+		"V4-15 bond_lines returns one line for active bond tiers")
+	_assert_true(lv1 != lv4 and lv4 != lv5 and lv1 != lv5,
+		"V4-15 bond_lines tiers return distinct content")
+	var pool_1: Array = CampResolver.BOND_LINES[&"initial"]
+	var pool_4: Array = CampResolver.BOND_LINES[&"resonance"]
+	_assert_true(pool_1.has(lv1[0]) and pool_4.has(lv4[0]),
+		"V4-15 bond_lines picks from matching tier pools")
+	var r1 := _make_rng(42)
+	var r2 := _make_rng(42)
+	_assert_eq(CampResolver.bond_lines(duo, 4, r1), CampResolver.bond_lines(duo, 4, r2),
+		"V4-15 bond_lines deterministic with same rng seed")
+	var seen_bond: Dictionary = {}
+	var roll_rng := _make_rng(99)
+	for _i in range(20):
+		seen_bond[CampResolver.bond_lines(duo, 3, roll_rng)[0]] = true
+	_assert_true(seen_bond.size() >= 2, "V4-15 injected rng covers multiple bond variants")
+
+	# 3. story_lines branches.
+	_assert_eq(CampResolver.story_lines({}), [] as Array[String],
+		"V4-15 story_lines empty context returns empty")
+	var boss_line := CampResolver.story_lines({"boss_cleared": true})
+	_assert_true(boss_line.size() == 1 and (CampResolver.STORY_LINES[&"victory_boss"] as Array).has(boss_line[0]),
+		"V4-15 story_lines boss_cleared hits victory_boss branch")
+	var crisis_line := CampResolver.story_lines({"evolved_title": "危机：村庄防御战"})
+	_assert_true(crisis_line.size() == 1 and (CampResolver.STORY_LINES[&"crisis"] as Array).has(crisis_line[0]),
+		"V4-15 story_lines evolved_title hits crisis branch")
+	var legacy_line := CampResolver.story_lines({"in_cycle": 2})
+	_assert_true(legacy_line.size() == 1 and (CampResolver.STORY_LINES[&"legacy"] as Array).has(legacy_line[0]),
+		"V4-15 story_lines in_cycle=2 hits legacy branch")
+	var token_line := CampResolver.story_lines({"legacy_tokens": 3})
+	_assert_true(token_line.size() == 1 and (CampResolver.STORY_LINES[&"legacy"] as Array).has(token_line[0]),
+		"V4-15 story_lines legacy_tokens>0 hits legacy branch")
+
+	# 4. resolve_rest bonuses opt-in merge and default preservation.
+	var resolver := CampResolver.new()
+	var base_duo_a: Array[Dictionary] = [_hero(), mingyue.duplicate()]
+	var base_duo_b: Array[Dictionary] = [_hero(), mingyue.duplicate()]
+	var rest_base := resolver.resolve_rest(base_duo_a, 4, _make_rng(77))
+	_assert_eq(rest_base["role_lines"], CampResolver.role_lines(duo, 3),
+		"V4-15 resolve_rest without new bonuses keeps exact role_lines")
+	_assert_eq(rest_base["bond_lines"], [] as Array[String],
+		"V4-15 resolve_rest without bond_level has empty bond_lines")
+	_assert_eq(rest_base["story_lines"], [] as Array[String],
+		"V4-15 resolve_rest without story_context has empty story_lines")
+
+	var ext_duo_a: Array[Dictionary] = [_hero(), mingyue.duplicate()]
+	var ext_duo_b: Array[Dictionary] = [_hero(), mingyue.duplicate()]
+	var rest_ext := resolver.resolve_rest(ext_duo_a, 4, _make_rng(77),
+		{"bond_level": 4, "story_context": {"boss_cleared": true}})
+	var rest_ext_b := resolver.resolve_rest(ext_duo_b, 4, _make_rng(77),
+		{"bond_level": 4, "story_context": {"boss_cleared": true}})
+	_assert_eq(rest_ext["role_lines"], rest_ext_b["role_lines"],
+		"V4-15 resolve_rest extended role_lines deterministic under same seed")
+	_assert_true((rest_ext["role_lines"] as Array).size() > (rest_base["role_lines"] as Array).size(),
+		"V4-15 resolve_rest extended role_lines longer than base")
+	var base_prefix := rest_base["role_lines"] as Array
+	var ext_merged := rest_ext["role_lines"] as Array
+	_assert_eq(ext_merged.slice(0, base_prefix.size()), base_prefix,
+		"V4-15 resolve_rest base role_lines stay first in order")
+	for b_line in rest_ext["bond_lines"]:
+		_assert_true(ext_merged.has(b_line), "V4-15 merged role_lines contains bond_lines item")
+	for s_line in rest_ext["story_lines"]:
+		_assert_true(ext_merged.has(s_line), "V4-15 merged role_lines contains story_lines item")
+	_assert_true(CampResolver.DUO_DIALOGUES.has(str(rest_ext["dialogue"])),
+		"V4-15 extended resolve_rest main dialogue still from DUO_DIALOGUES")
+
+	# 5. Live Main boss banner suppression + non-boss banner recovery + CampView integration.
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var session: GameSession = main.get("session")
+	var banner_panel := main.get_node_or_null("EventBannerPanel") as PanelContainer
+	var banner := main.get_node_or_null("EventBannerPanel/EventBanner") as Label
+	_assert_true(banner_panel != null and banner != null, "V4-15 live Main EventBanner exists")
+
+	if banner_panel != null and banner != null:
+		main.call("show_event_banner", "残留提示 · 入战前应清除", 6.0)
+		_assert_true(banner_panel.visible, "V4-15 pre-battle non-boss banner visible before battle")
+		session.pending_boss_id = &"boss_abyss_warden"
+		main.call("show_screen", &"battle")
+		await process_frame
+		_assert_false(banner_panel.visible,
+			"V4-15 Boss battle top-right banner panel not visible")
+		_assert_true(banner.text.contains("决战将至") and banner.text.contains("终末守望者"),
+			"V4-15 Boss banner text still contains boss cue for compatibility")
+		_assert_eq(str(banner.text), "决战将至 · 终末守望者",
+			"V4-15 Boss banner exact text preserved")
+		_assert_true(str(session.event_log.back()).contains("战前提示：终末守望者"),
+			"V4-15 Boss pre-battle log written")
+		_assert_eq(str(main.get("_last_suppressed_boss_banner")), "决战将至 · 终末守望者",
+			"V4-15 _last_suppressed_boss_banner recorded")
+		_assert_true(bool(main.get_script().call("boss_banner_suppressed_on_battle")),
+			"V4-15 boss_banner_suppressed_on_battle() returns true")
+		var boss_log_size := session.event_log.size()
+		main.call("show_screen", &"battle")
+		_assert_eq(session.event_log.size(), boss_log_size,
+			"V4-15 repeated Boss screen switch does not duplicate log")
+		_assert_false(banner_panel.visible,
+			"V4-15 repeated Boss screen switch keeps banner panel hidden")
+
+		# Switch to non-boss screen: quest_completed banner works normally again.
+		main.call("show_screen", &"town")
+		main.call("_on_quest_completed", &"v415_check_quest", "共鸣试炼")
+		await process_frame
+		_assert_true(banner_panel.visible and banner.text == "委托完成 · 共鸣试炼",
+			"V4-15 quest_completed EventBanner still shows on non-battle screen")
+
+		# CampView live rest with high bond + story context.
+		var gs: Node = root.get_node_or_null("GameState")
+		var st: CycleStateData = gs.call("get_cycle_state")
+		var saved_bonds: Dictionary = st.hero_bond_levels.duplicate(true)
+		var saved_flags: Array[StringName] = st.world_flags.duplicate()
+		session.pending_boss_id = &""
+		st.hero_bond_levels["hero_2"] = 4
+		if not st.world_flags.has(&"abyss_warden_slain"):
+			st.world_flags.append(&"abyss_warden_slain")
+		session.roster = [_hero(), mingyue.duplicate()]
+		session.set_supplies(6)
+		main.call("show_screen", &"camp")
+		await process_frame
+		var camp: Control = main.get("screens")[&"camp"]
+		camp.call("_on_rest")
+		var dialogue_label: Label = camp.get("_dialogue_label")
+		_assert_true(CampResolver.DUO_DIALOGUES.has(dialogue_label.text.split("\n")[0]),
+			"V4-15 CampView first dialogue line is still main DUO_DIALOGUES entry")
+		var has_bond_fragment := false
+		for line in CampResolver.BOND_LINES[&"resonance"]:
+			if dialogue_label.text.contains(str(line)):
+				has_bond_fragment = true
+		_assert_true(has_bond_fragment,
+			"V4-15 CampView rest dialogue includes bond Lv4 line")
+		var has_story_fragment := false
+		for line in CampResolver.STORY_LINES[&"victory_boss"]:
+			if dialogue_label.text.contains(str(line)):
+				has_story_fragment = true
+		_assert_true(has_story_fragment,
+			"V4-15 CampView rest dialogue includes boss_cleared story line")
+		var lines_shown := dialogue_label.text.split("\n").size()
+		_assert_true(lines_shown <= 5,
+			"V4-15 CampView dialogue stays compact (<= 5 lines)")
+
+		st.hero_bond_levels = saved_bonds
+		st.world_flags = saved_flags
 
 	main.queue_free()
 	await process_frame

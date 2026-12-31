@@ -47,7 +47,7 @@
 | `name` | string | 当 `weapon` 非空时必填 | 非空 | 显示名，如 `潮汐汤勺杖` |
 | `category` | string | 可选 | 字符串（约定 `staff` / `sword` / `bow`） | 武器类别，默认 `staff` |
 | `glow_min_supplies` | int | 可选 | 非负整数 | 补给达到该值时武器泛潮汐微光（溟月 = `3`，与「补给充足」阈值一致） |
-| `apology_sheet` | string | 可选 | 必须以 `res://` 开头 | 示弱认错态（抱空勺）变体帧表的预留路径，溟月为 `res://assets/battle/heroes/hero_2_apology.png`（当前尚未入库，仅在状态反馈接入时按同名补齐） |
+| `apology_sheet` | string | 可选 | 必须以 `res://` 开头 | 示弱认错态（抱空勺）变体帧表的预留路径，溟月为 `res://assets/battle/heroes/hero_2_apology.png`（V4-14 已入库，由 `PixelUnitSprite` 在 `tide_apology_state` 或 `tide_weak_rounds > 0` 时切换加载，格子文本同步显示「·认错」） |
 
 **校验与导出**
 - `tools/import_skills.gd`：`weapon` 必须是对象；仅允许上表 5 个键（未知键报错）；非空时必须含非空 `id`、`name`；`glow_min_supplies` 必须为非负整数；`apology_sheet` 必须以 `res://` 开头。

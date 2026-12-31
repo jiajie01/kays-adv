@@ -109,3 +109,11 @@ f6400f3 docs(ledger): 记录V4-12战斗交互重构批次并回填哈希
 013d8d5 docs(ledger): 记录V4-11溟月档案与字段契约批次并回填哈希
 557fa47 feat(mingyue): 补溟月武器与supplies_cost字段契约并加强导表校验(V4-11)
 ```
+
+---
+
+## 六、后续台账收口（V4-14 ~ V4-17，交接之后追加）
+
+- 溟月认错立绘 `assets/battle/heroes/hero_2_apology.png` 已正式入库并在 `tide_apology_state` / `tide_weak_rounds > 0` 时由战斗格子切换（带「·认错」标签），上文 O-02 中「认错变体尚未入库」的描述已过时。
+- 城邦 A/B 市集差异、城邦背景缩略图与侧车 `market_purchases` 账本已实装；营火羁绊/剧情扩展台词与 Boss 横幅收束已实装；`balance_sim` 矩阵 `avgHp` 百分比列已修正。
+- 门禁已由 23 步升至 **24 步**（新增 `test_v416_town_market`），最新一次全量门禁 24 步全绿、0 `SCRIPT ERROR`、测试断言合计 **4356**；资产校验更新为 `PASS=25 WARN=8 FAIL=0`。

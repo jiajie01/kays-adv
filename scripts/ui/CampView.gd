@@ -38,6 +38,7 @@ func _ready() -> void:
 	var dialogue_section := UiTheme.make_section(root, "营火对话", UiTheme.PURPLE)
 	_mode_label = UiBuilder.add_label(dialogue_section, "", 12, UiTheme.CYAN)
 	_dialogue_label = UiBuilder.add_label(dialogue_section, "", 15, UiTheme.GOLD)
+	_dialogue_label.max_lines_visible = 5
 
 	var hint_section := UiTheme.make_section(root, "火光形势", UiTheme.RED)
 	_hint_label = UiBuilder.add_label(hint_section, "", 13, UiTheme.CYAN)
@@ -153,10 +154,29 @@ func _camp_context() -> Dictionary:
 	return ctx
 
 
+## V4-15: optional bond/story context passed into CampResolver.resolve_rest bonuses.
+func _rest_narrative_bonuses() -> Dictionary:
+	var bonuses := _camp_bonuses()
+	var st: CycleStateData = GameState.get_cycle_state()
+	var bond_level := 1
+	if st != null:
+		bond_level = int(st.hero_bond_levels.get("hero_2", 1))
+	bonuses["bond_level"] = bond_level
+	var story_ctx := _camp_context()
+	if st != null:
+		story_ctx["cycle_number"] = st.cycle_number
+		story_ctx["in_cycle"] = st.cycle_number
+		story_ctx["legacy_tokens"] = st.legacy_tokens
+		story_ctx["boss_cleared"] = st.world_flags.has(&"abyss_warden_slain")
+	story_ctx["supplies_left"] = maxi(0, session.get_supplies() - CampResolver.SUPPLY_COST)
+	bonuses["story_context"] = story_ctx
+	return bonuses
+
+
 func _on_rest() -> void:
 	var rng := RandomNumberGenerator.new()
 	var result := session.camp_resolver.resolve_rest(
-		session.roster, session.get_supplies(), rng, _camp_bonuses()
+		session.roster, session.get_supplies(), rng, _rest_narrative_bonuses()
 	)
 	if not bool(result["ok"]):
 		_dialogue_label.text = "补给不足，无法生火休整。"

@@ -45,6 +45,45 @@ const HINT_COMPLETED: String = "委托达成｜%s 已结案，趁火光还在把
 const HINT_URGENT: String = "时限告急｜%s 仅剩 %d 日，休整前先想清路线。"
 const HINT_CALM: String = "形势平稳｜火光尚暖，暂无迫近的危机。"
 
+## V4-15: bond-tier campfire lines for Mingyue (keyed by bond tier).
+const BOND_LINES: Dictionary = {
+	&"initial": [
+		"溟月：「凯，你的地图画得真工整……借我画一页潮汐的波纹可以吗？」",
+		"溟月：「第一回一起守火还有点紧张，不过把后背交给你，好像没那么怕了。」",
+		"溟月：「凯你老是把干粮让给我，下次换我帮你盯着锅，不许偷偷饿着。」",
+	],
+	&"resonance": [
+		"溟月：「听，柴火噼啪的间隔和我们的共鸣残响对上了……凯，你也听见了对吧？」",
+		"溟月：「以前潮汐一乱我就慌，现在只要回头看到你在前排，节拍就自己稳住了。」",
+		"溟月：「默契就是——我不用喊停，你就知道我下一秒要拉共鸣了。今晚再练一遍拍子吧。」",
+	],
+	&"confidant": [
+		"溟月：「等轮回彻底停下来那天，我想在据点窗边晒着太阳，把没唱完的歌唱给你听。」",
+		"溟月：「凯，我的潮汐记得每一次轮回里你挡在我前面的样子。这一次，换我护住你。」",
+		"溟月：「白饭分你一半，秘密也分你一半——那些忘掉的记忆，我们一起把它们找回来。」",
+	],
+}
+
+## V4-15: narrative branch campfire lines keyed by story branch.
+const STORY_LINES: Dictionary = {
+	&"crisis": [
+		"溟月：「委托变成危机之后，镇上的灯都亮得不安稳……但我们已经知道该往哪里去了，不是吗？」",
+		"凯：「危机演化夺走了原来的计划，夺不走今晚这堆火。溟月，把潮汐收拢好，明天去把它压回去。」",
+	],
+	&"victory_boss": [
+		"溟月：「终末守望者的声音真的停下来了……凯，你听，连火光都比平时跳得轻快。」",
+		"凯：「守望者倒下不等于潮汐终结，但至少今晚，我们可以不为明早的警报睁着眼睛睡觉。」",
+	],
+	&"legacy": [
+		"溟月：「这条走廊我好像走过一次……可这次你身边还在，那些留下来的东西也不是没有意义的。」",
+		"凯：「第二次、第三次重来又怎样？上一轮攒下的羁绊和遗产都还在，这次我们走得更稳。」",
+	],
+	&"rich_supplies": [
+		"溟月：「锅里煮着满满的炖菜，背包里还有富余的白饭……今晚可以把防潮布也烘得暖洋洋的！」",
+		"凯：「补给充裕就多吃一口，明天才有力气走快些。溟月，再添一勺，别只喝菜汤。」",
+	],
+}
+
 
 func can_camp(node_kind: StringName) -> bool:
 	return node_kind == &"camp"
@@ -155,6 +194,67 @@ static func role_lines(roster: Array, supplies_left: int) -> Array[String]:
 	return lines
 
 
+## V4-15: bond tier for Mingyue's campfire lines (1-2 initial, 3-4 resonance, 5+ confidant).
+static func bond_tier(bond_level: int) -> StringName:
+	if bond_level >= 5:
+		return &"confidant"
+	if bond_level >= 3:
+		return &"resonance"
+	return &"initial"
+
+
+## V4-15: bond-aware Mingyue line. Returns empty when bond_level <= 0 or no Mingyue in party.
+static func bond_lines(roster: Array, bond_level: int = 0, rng: RandomNumberGenerator = null) -> Array[String]:
+	var out: Array[String] = []
+	if bond_level <= 0:
+		return out
+	var has_tide := false
+	for item in roster:
+		if item is Dictionary and _is_tide_sorceress(item as Dictionary):
+			has_tide = true
+			break
+	if not has_tide:
+		return out
+	var pool: Array = BOND_LINES.get(bond_tier(bond_level), [])
+	if pool.is_empty():
+		return out
+	var idx := rng.randi_range(0, pool.size() - 1) if rng != null else 0
+	out.append(str(pool[idx]))
+	return out
+
+
+## V4-15: story-branch campfire line from narrative/meta context (deterministic, 0 or 1 line).
+static func story_lines(context: Dictionary = {}) -> Array[String]:
+	var out: Array[String] = []
+	if context.is_empty():
+		return out
+	var branch := StringName(str(context.get("branch", "")))
+	if branch == &"" or not STORY_LINES.has(branch):
+		branch = &""
+		if bool(context.get("boss_cleared", false)) or bool(context.get("boss_victory", false)):
+			branch = &"victory_boss"
+		elif not str(context.get("evolved_title", "")).is_empty() or bool(context.get("crisis", false)):
+			branch = &"crisis"
+		else:
+			var cycle_num := int(context.get("cycle_number", 1))
+			var in_cycle_val = context.get("in_cycle", 1)
+			if in_cycle_val is int or in_cycle_val is float:
+				cycle_num = maxi(cycle_num, int(in_cycle_val))
+			elif bool(in_cycle_val):
+				cycle_num = maxi(cycle_num, 2)
+			if cycle_num >= 2 or int(context.get("legacy_tokens", 0)) > 0 or bool(context.get("legacy", false)):
+				branch = &"legacy"
+			elif int(context.get("supplies_left", context.get("supplies", 0))) >= 5 or bool(context.get("rich_supplies", false)):
+				branch = &"rich_supplies"
+	if branch == &"" or not STORY_LINES.has(branch):
+		return out
+	var pool: Array = STORY_LINES[branch]
+	if pool.is_empty():
+		return out
+	out.append(str(pool[0]))
+	return out
+
+
 ## V4-06: short situational camp hint from structured state collected by the UI layer.
 static func context_hint(context: Dictionary) -> String:
 	if bool(context.get("boss_pending", false)):
@@ -187,6 +287,8 @@ func resolve_rest(
 			"dialogue": "",
 			"dialogue_mode": &"none",
 			"role_lines": [],
+			"bond_lines": [],
+			"story_lines": [],
 		}
 	if rng == null:
 		rng = RandomNumberGenerator.new()
@@ -226,6 +328,16 @@ func resolve_rest(
 
 	var pool := dialogue_pool(roster)
 	var dialogue := pool[rng.randi_range(0, pool.size() - 1)]
+	var base_role_lines := role_lines(roster, supplies - SUPPLY_COST)
+	var extra_bond_lines: Array[String] = []
+	var extra_story_lines: Array[String] = []
+	if bonuses.has("bond_level"):
+		extra_bond_lines = bond_lines(roster, int(bonuses.get("bond_level", 0)), rng)
+	if bonuses.get("story_context", null) is Dictionary:
+		extra_story_lines = story_lines(bonuses.get("story_context", {}))
+	var merged_role_lines: Array[String] = base_role_lines.duplicate()
+	merged_role_lines.append_array(extra_bond_lines)
+	merged_role_lines.append_array(extra_story_lines)
 	return {
 		"ok": true,
 		"reason": &"",
@@ -234,5 +346,7 @@ func resolve_rest(
 		"results": results,
 		"dialogue": dialogue,
 		"dialogue_mode": dialogue_mode(roster),
-		"role_lines": role_lines(roster, supplies - SUPPLY_COST),
+		"role_lines": merged_role_lines,
+		"bond_lines": extra_bond_lines,
+		"story_lines": extra_story_lines,
 	}

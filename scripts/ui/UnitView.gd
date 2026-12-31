@@ -21,6 +21,7 @@ var hp_bar: ProgressBar
 var pixel_stage: PixelUnitSprite
 var _bound_unit_id: StringName = &""
 var _bound_archetype: StringName = &""
+var _bound_apology: bool = false
 var _run_return_tween: Tween
 # V4-12: preview state exposed for hover-range tests (presentation only).
 var _preview_range_hi: bool = false
@@ -69,7 +70,8 @@ func setup(
 	unit_id: StringName = &"",
 	facing: Vector2i = Vector2i.ZERO,
 	job_id: StringName = &"",
-	archetype: StringName = &""
+	archetype: StringName = &"",
+	apology: bool = false
 ) -> void:
 	cell = p_cell
 	_base_text = text
@@ -84,12 +86,12 @@ func setup(
 		if _hp_ratio < 0.3:
 			fill = UiTheme.GOLD
 		UiTheme.style_progress(hp_bar, fill)
-	sync_unit_sprite(unit_id, facing, is_player, job_id, archetype)
+	sync_unit_sprite(unit_id, facing, is_player, job_id, archetype, apology)
 	clear_preview()
 
 
 ## Updates unit identity / facing without interrupting an in-flight animation.
-func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_job_id: StringName = &"", p_archetype: StringName = &"") -> void:
+func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_job_id: StringName = &"", p_archetype: StringName = &"", p_apology: bool = false) -> void:
 	if pixel_stage == null:
 		return
 	if unit_id == &"":
@@ -100,18 +102,21 @@ func sync_unit_sprite(unit_id: StringName, facing: Vector2i, is_player: bool, p_
 			return
 		_bound_unit_id = &""
 		_bound_archetype = &""
+		_bound_apology = false
 		pixel_stage.set_unit(&"", is_player, &"")
 		return
 	var eff_job := p_job_id if unit_id == &"hero_1" else &""
 	var eff_arch := p_archetype if String(unit_id).begins_with("enemy_") else &""
-	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != eff_job or pixel_stage.archetype != eff_arch
-	pixel_stage.set_unit(unit_id, is_player, p_job_id, p_archetype)
+	var eff_apology := unit_id == &"hero_2" and p_apology
+	var changed := unit_id != _bound_unit_id or pixel_stage.job_id != eff_job or pixel_stage.archetype != eff_arch or pixel_stage.apology_mode != eff_apology or _bound_apology != eff_apology
+	pixel_stage.set_unit(unit_id, is_player, p_job_id, p_archetype, eff_apology)
 	pixel_stage.set_flip(facing.x < 0 if facing != Vector2i.ZERO else not is_player)
 	pixel_stage.sync_shadow_to_ground()
 	if changed and pixel_stage.anim_state != &"idle":
 		pixel_stage.play_state(&"idle", true)
 	_bound_unit_id = unit_id
 	_bound_archetype = eff_arch
+	_bound_apology = eff_apology
 
 
 func reset_unit_visual() -> void:
@@ -120,6 +125,7 @@ func reset_unit_visual() -> void:
 	_run_return_tween = null
 	_bound_unit_id = &""
 	_bound_archetype = &""
+	_bound_apology = false
 	if pixel_stage != null:
 		pixel_stage.set_unit(&"")
 

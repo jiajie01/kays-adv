@@ -206,7 +206,8 @@ const LOCK_BADGE_SUPPLY := Color(0.50, 0.86, 1.0)
 
 static func lock_badge_style(lock_kind: StringName = &"cp") -> StyleBoxFlat:
 	var accent := LOCK_BADGE_CP if lock_kind == &"cp" else (LOCK_BADGE_SUPPLY if lock_kind == &"supply" else RED)
-	return make_style(Color(0.09, 0.06, 0.08, 0.95), accent, 1, 4, 1)
+	var sb := make_style(Color(0.09, 0.06, 0.08, 0.96), accent, 1, 3, 0)
+	return sb
 
 
 static func apply_lock_badge(button: Button, lock_kind: StringName = &"") -> void:
@@ -226,17 +227,17 @@ static func apply_lock_badge(button: Button, lock_kind: StringName = &"") -> voi
 		badge.anchor_right = 1.0
 		badge.anchor_top = 0.0
 		badge.anchor_bottom = 0.0
-		badge.offset_left = -58.0
-		badge.offset_right = -5.0
-		badge.offset_top = -7.0
-		badge.offset_bottom = 11.0
+		badge.offset_left = -42.0
+		badge.offset_right = -3.0
+		badge.offset_top = 1.0
+		badge.offset_bottom = 12.0
 		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		button.add_child(badge)
 	badge.visible = true
 	badge.text = "缺CP" if lock_kind == &"cp" else ("缺补给" if lock_kind == &"supply" else "不可用")
 	badge.add_theme_stylebox_override("normal", lock_badge_style(lock_kind))
-	badge.add_theme_font_size_override("font_size", 10)
+	badge.add_theme_font_size_override("font_size", 9)
 	badge.add_theme_color_override("font_color", LOCK_BADGE_CP if lock_kind == &"cp" else (LOCK_BADGE_SUPPLY if lock_kind == &"supply" else TEXT))
 	badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	badge.add_theme_constant_override("outline_size", 2)

@@ -24,6 +24,8 @@ var inventory_ids: Array[StringName] = []
 ## V4-08: once-per-cycle pre-boss shrine claims (keyed by route:node, cycle guarded).
 var claimed_shrines: Dictionary = {}
 var shrine_cycle_number: int = 1
+## V4-16: Cycle Local town market ledger, keyed by str(offer_id) -> non-negative count.
+var market_purchases: Dictionary = {}
 var current_node: int = -1
 var battles_won: int = 0
 var retreats: int = 0
@@ -359,6 +361,15 @@ func current_node_info() -> Dictionary:
 	return dungeon_nodes[current_node]
 
 
+func market_bought_count(offer_id: StringName) -> int:
+	var key := str(offer_id)
+	if market_purchases.has(key):
+		return maxi(0, int(market_purchases[key]))
+	if market_purchases.has(offer_id):
+		return maxi(0, int(market_purchases[offer_id]))
+	return 0
+
+
 func get_supplies() -> int:
 	return light_system.supplies
 
@@ -385,6 +396,7 @@ func reset_economy_for_cycle(cycle_number: int) -> void:
 	claimed_treasures.clear()
 	cleared_battle_loot.clear()
 	claimed_shrines.clear()
+	market_purchases.clear()
 	shrine_cycle_number = maxi(1, cycle_number)
 	run_gold_earned = 0
 	economy_cycle_number = maxi(1, cycle_number)

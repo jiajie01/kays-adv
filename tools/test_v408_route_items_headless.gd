@@ -19,6 +19,7 @@ func _run_tests() -> void:
 	_test_shrine_resolver()
 	_test_session_logic()
 	_test_save_sync()
+	_test_v416_market_compat()
 	await _test_live_ui()
 	print("=== V4-08 Route & Pre-Boss Recovery Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -397,3 +398,18 @@ func _test_live_ui() -> void:
 	bus.disconnect("shrine_restored", Callable(self, "_on_shrine"))
 	bus.disconnect("item_used", Callable(self, "_on_item"))
 	main.queue_free()
+
+
+func _test_v416_market_compat() -> void:
+	_assert_eq(ItemCatalog.ITEMS.size(), 3, "V4-16 town market does not expand legacy ITEMS catalog")
+	_assert_eq(ItemCatalog.ITEM_ORDER.size(), 3, "V4-16 town market does not expand ITEM_ORDER")
+	_assert_false(ItemCatalog.is_valid_item(&"pack_rations"), "V4-16 market offer ids stay out of legacy is_valid_item")
+	_assert_false(ItemCatalog.is_valid_item(&"banquet_service"), "V4-16 city_b banquet is not a legacy relic/consumable")
+	var stock_a := ItemCatalog.market_stock_for(&"city_a")
+	var stock_b := ItemCatalog.market_stock_for(&"city_b")
+	_assert_true(stock_a.size() > 0 and stock_b.size() > 0, "V4-16 both towns expose market stock")
+	stock_a[0]["price"] = -1
+	_assert_true(int(ItemCatalog.market_stock_for(&"city_a")[0]["price"]) > 0,
+		"V4-16 market_stock_for deep-copy isolation")
+	_assert_eq(ItemCatalog.market_stock_for(&"unknown_town"), [] as Array[Dictionary],
+		"V4-16 unknown town market stock is empty Array[Dictionary]")

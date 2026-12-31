@@ -192,7 +192,7 @@ func _run() -> void:
 				str(setup["label"]), enc, 100.0 * float(wins) / maxi(1, total),
 				sum_rounds / total, sum_actions / total,
 				100.0 * sum_hp / total, sum_sup / total, sum_apol / total,
-				(sum_surv_hp / float(wins)) if wins > 0 else 0.0,
+				(100.0 * sum_surv_hp / float(wins)) if wins > 0 else 0.0,
 			])
 	quit(0)
 

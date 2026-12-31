@@ -23,6 +23,7 @@ const SHADOW_GROUND_OFFSET: Vector2 = Vector2(0.0, -2.0)
 
 const SHADOW_TEX_PATH: String = "res://assets/battle/shadow.png"
 const HERO_SHEET_PATH: String = "res://assets/battle/heroes/%s.png"
+const HERO_2_APOLOGY_SHEET_PATH: String = "res://assets/battle/heroes/hero_2_apology.png"
 const HERO_JOB_SHEET_PATH: String = "res://assets/battle/heroes/%s_%s.png"
 const GOBLIN_SHEET_PATH: String = "res://assets/battle/enemies/goblin.png"
 const BOSS_SHEET_PATH: String = "res://assets/battle/enemies/boss_warden.png"
@@ -74,6 +75,7 @@ var frame_index: int = 0
 var foot_anchor: Vector2 = Vector2(32.0, 54.0)
 var pixel_scale: float = 1.0
 var flip_h: bool = false
+var apology_mode: bool = false
 
 var _sprite: Sprite2D
 var _shadow: Sprite2D
@@ -152,16 +154,26 @@ static func sheet_path_for_unit(p_unit_id: StringName, p_job_id: StringName, p_a
 
 ## Configure which unit occupies this sprite stage. Clears sprite if unknown.
 ## `p_archetype` (enemy only) selects the per-archetype enemy sheet (O-08b).
-func set_unit(p_unit_id: StringName, p_is_player: bool = true, p_job_id: StringName = &"", p_archetype: StringName = &"") -> void:
+static func apology_sheet_for_unit(unit_id: StringName) -> String:
+	if unit_id == &"hero_2":
+		return HERO_2_APOLOGY_SHEET_PATH
+	return ""
+
+
+func set_unit(p_unit_id: StringName, p_is_player: bool = true, p_job_id: StringName = &"", p_archetype: StringName = &"", p_apology: bool = false) -> void:
 	_ensure_nodes()
 	var eff_job := p_job_id if p_unit_id == &"hero_1" else &""
 	var eff_arch := p_archetype if String(p_unit_id).begins_with("enemy_") else &""
-	if _has_unit and unit_id == p_unit_id and job_id == eff_job and archetype == eff_arch and _sprite.texture != null:
+	var eff_apology := p_unit_id == &"hero_2" and p_apology
+	if _has_unit and unit_id == p_unit_id and job_id == eff_job and archetype == eff_arch and apology_mode == eff_apology and _sprite.texture != null:
 		return
 	unit_id = p_unit_id
 	job_id = eff_job
 	archetype = eff_arch
+	apology_mode = eff_apology
 	var path := sheet_path_for_unit(p_unit_id, eff_job, eff_arch)
+	if eff_apology and ResourceLoader.exists(HERO_2_APOLOGY_SHEET_PATH):
+		path = HERO_2_APOLOGY_SHEET_PATH
 	var tex: Texture2D = null
 	if path != "" and ResourceLoader.exists(path):
 		tex = load(path) as Texture2D
@@ -173,6 +185,7 @@ func set_unit(p_unit_id: StringName, p_is_player: bool = true, p_job_id: StringN
 		_shadow.visible = _has_unit
 	_hide_on_idle_return = false
 	_apply_transform()
+	_apply_frame()
 
 
 func has_unit_sprite() -> bool:
@@ -327,6 +340,7 @@ func _clear_unit() -> void:
 	unit_id = &""
 	job_id = &""
 	archetype = &""
+	apology_mode = false
 	if _sprite != null:
 		_sprite.visible = false
 	if _shadow != null:

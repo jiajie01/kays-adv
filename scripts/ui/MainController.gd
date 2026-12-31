@@ -21,6 +21,8 @@ var _event_banner: Label
 var _event_banner_panel: PanelContainer
 var _banner_timer: float = 0.0
 var _announced_boss_id: StringName = &""
+## V4-15: boss pre-battle cue text retained in label without occupying the top-right panel.
+var _last_suppressed_boss_banner: String = ""
 
 
 func _ready() -> void:
@@ -101,6 +103,11 @@ func clear_event_banner() -> void:
 		_event_banner_panel.visible = false
 
 
+## V4-15: boss pre-battle banners never pop over the battle top-right HUD.
+static func boss_banner_suppressed_on_battle() -> bool:
+	return true
+
+
 func _process(delta: float) -> void:
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
@@ -165,7 +172,7 @@ func show_screen(id: StringName) -> void:
 		return
 	# V4-10 (O-06): the cycle summary is a full-screen settlement view; clear any
 	# lingering boss/quest banner so it cannot overlap the first Meta line.
-	if id == &"cycle":
+	if id == &"cycle" or id == &"battle":
 		clear_event_banner()
 	var is_boss := id == &"battle" and session != null and session.pending_boss_id != &""
 	# V4-05: UI click + screen-specific BGM (boss theme for pending boss battles).
@@ -288,12 +295,17 @@ func _on_quest_evolved(from_id: StringName, _to_quest_id: StringName, title: Str
 
 
 ## V4-06: final boss pre-battle cue.
+## V4-15: keeps the log and label text for compatibility, but never shows the
+## top-right banner panel over the battle screen (44px overlay removed).
 func _on_boss_announced(boss_id: StringName) -> void:
 	if session == null:
 		return
 	var label := "终末守望者" if boss_id == &"boss_abyss_warden" else str(boss_id)
 	session.log_event("战前提示：%s 已在深处苏醒。" % label)
-	show_event_banner("决战将至 · %s" % label, 6.0)
+	_last_suppressed_boss_banner = "决战将至 · %s" % label
+	if _event_banner != null:
+		_event_banner.text = _last_suppressed_boss_banner
+	clear_event_banner()
 
 
 ## V4-08: pre-boss shrine and consumable cues (logs are written by DungeonMap).

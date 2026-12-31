@@ -13,6 +13,9 @@ var _load_button: Button
 var _resume_button: Button
 var _log_label: Label
 var _party_strip: PartySpriteStrip
+var _market_box: HBoxContainer
+var _market_title_label: Label
+var _town_bg_preview: TextureRect
 
 
 func _ready() -> void:
@@ -21,6 +24,29 @@ func _ready() -> void:
 	var header := UiTheme.make_header(root, "据点 · 委托板与设施", UiTheme.GOLD, 19)
 	_summary_label = header.get_child(0)
 	_party_strip = PartySpriteStrip.attach_to_header(self, header)
+	# V4-16: embed a compact town backdrop thumbnail inside the header row so the
+	# banner shows the town bg without adding vertical rows or blocking the strip.
+	var header_row := HBoxContainer.new()
+	header_row.name = "TownHeaderRow"
+	header_row.add_theme_constant_override("separation", 8)
+	header_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.remove_child(_summary_label)
+	header.add_child(header_row)
+	_summary_label.size_flags_horizontal = Control.SIZE_FILL
+	_summary_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	header_row.add_child(_summary_label)
+	_town_bg_preview = TextureRect.new()
+	_town_bg_preview.name = "TownBgPreview"
+	_town_bg_preview.custom_minimum_size = Vector2(104, 22)
+	_town_bg_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_town_bg_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_town_bg_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header_row.add_child(_town_bg_preview)
+	var header_spacer := Control.new()
+	header_spacer.name = "TownHeaderSpacer"
+	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header_row.add_child(header_spacer)
 	UiBuilder.add_label(root, "委托板（接取后按天数倒计时演化）", 15, UiTheme.CYAN)
 
 	_quest_box = VBoxContainer.new()
@@ -47,9 +73,18 @@ func _ready() -> void:
 	_facility_box.add_theme_constant_override("separation", 2)
 	root.add_child(_facility_box)
 
-	_log_label = UiBuilder.add_label(root, "", 12, UiTheme.MUTED)
+	# V4-16: independent single-row market strip (never inside _quest_box / _facility_box).
+	_market_box = HBoxContainer.new()
+	_market_box.name = "MarketBox"
+	_market_box.add_theme_constant_override("separation", 6)
+	root.add_child(_market_box)
+
+	_log_label = UiBuilder.add_label(root, "", 11, UiTheme.MUTED)
 	# V4-09: clamp the log strip so a full 6-entry tail cannot overflow 720px.
+	# V4-16: no line wrap so a long tail entry never wraps into extra height.
 	_log_label.max_lines_visible = 4
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_log_label.clip_text = true
 	refresh()
 
 
@@ -127,8 +162,103 @@ func refresh() -> void:
 		up_btn.disabled = not FacilitySystem.can_upgrade(st, facility_id)
 		_facility_box.add_child(row)
 
+	_refresh_town_bg()
+	_refresh_market(st)
+
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 3))
-	_log_label.text = "记录：\n" + "\n".join(tail)
+	# V4-16: inline the prefix on the first entry so the tail occupies 3 lines, not 4.
+	_log_label.text = "记录：" + ("\n".join(tail) if not tail.is_empty() else "")
+
+
+func _refresh_town_bg() -> void:
+	if _town_bg_preview == null or session == null:
+		return
+	var info := RouteTemplates.town_info(session.current_town_id)
+	var bg_key := str(info.get("bg", ""))
+	var path := "res://assets/dungeon/backgrounds/%s.png" % bg_key
+	var tex: Texture2D = null
+	if bg_key != "" and ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	_town_bg_preview.texture = tex
+	_town_bg_preview.tooltip_text = "城邦风貌：%s" % bg_key if tex != null else ""
+
+
+func _refresh_market(st: CycleStateData) -> void:
+	if _market_box == null:
+		return
+	for child in _market_box.get_children():
+		_market_box.remove_child(child)
+		child.queue_free()
+	_market_title_label = null
+	if session == null:
+		return
+	var town_id: StringName = session.current_town_id
+	var offers := ItemCatalog.market_stock_for(town_id)
+	var title_text := str(RouteTemplates.town_info(town_id).get("market_title", ""))
+	if title_text.is_empty():
+		title_text = "城邦市集"
+
+	_market_title_label = Label.new()
+	_market_title_label.name = "MarketTitle"
+	_market_title_label.text = title_text
+	_market_title_label.custom_minimum_size = Vector2(128, 0)
+	_market_title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_market_title_label.clip_text = true
+	UiTheme.style_label(_market_title_label, 13, UiTheme.GOLD)
+	_market_box.add_child(_market_title_label)
+
+	if offers.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "当前城邦暂无专属市集（仅注册城邦开放整备）"
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		empty_lbl.clip_text = true
+		empty_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UiTheme.style_label(empty_lbl, 12, UiTheme.MUTED)
+		_market_box.add_child(empty_lbl)
+		return
+
+	for offer in offers:
+		var offer_id := StringName(str(offer.get("id", "")))
+		var price := int(offer.get("price", 0))
+		var limit := maxi(0, int(offer.get("limit_per_cycle", 0)))
+		var remaining := ItemCatalog.market_remaining(offer_id, session)
+		var text := "购买·%s %d金 %s 余%d" % [
+			str(offer.get("short_name", offer.get("name", offer_id))),
+			price,
+			str(offer.get("short_effect", "")),
+			remaining,
+		]
+		var kind := "ally" if town_id == &"city_a" else "primary"
+		var btn := UiBuilder.add_button(_market_box, text, Callable(self, "_on_buy_market_offer").bind(offer_id), kind)
+		btn.name = "Buy_" + str(offer_id)
+		UiTheme.style_button(btn, kind, 12)
+		for sb_name in [&"normal", &"hover", &"pressed", &"disabled"]:
+			var sb := btn.get_theme_stylebox(sb_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_top = 3
+				sb.content_margin_bottom = 3
+		btn.clip_text = true
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.set_meta("offer_id", offer_id)
+		btn.tooltip_text = "%s（%d 金）\n%s\n本轮回限购 %d 次，已购 %d，剩余 %d" % [
+			str(offer.get("name", offer_id)), price, str(offer.get("description", "")),
+			limit, session.market_bought_count(offer_id), remaining,
+		]
+		btn.disabled = st == null or int(st.gold) < price or remaining <= 0 or session.current_town_id != town_id
+
+
+func _on_buy_market_offer(offer_id: StringName) -> Dictionary:
+	if session == null:
+		return {"ok": false, "reason": &"null_session"}
+	var st: CycleStateData = GameState.get_cycle_state()
+	var res := ItemCatalog.buy_market_offer(offer_id, session.current_town_id, session, st)
+	var offer_name := str(ItemCatalog.market_item_def(offer_id).get("name", offer_id))
+	if bool(res.get("ok", false)):
+		session.log_event("市集购买：%s（-%d 金）。" % [offer_name, int(res.get("price", 0))])
+	else:
+		session.log_event("市集购买失败：%s（%s）。" % [offer_name, str(res.get("reason", "unknown"))])
+	refresh()
+	return res
 
 
 func _status_color(status: String) -> Color:

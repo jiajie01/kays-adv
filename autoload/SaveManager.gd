@@ -203,6 +203,8 @@ func capture_session_snapshot(session) -> Dictionary:
 		"inventory_ids": inventory_rows,
 		"claimed_shrines": session.claimed_shrines.duplicate(true),
 		"shrine_cycle_number": int(session.shrine_cycle_number),
+		# V4-16: Cycle Local town market purchase counts (keyed by str(offer_id)).
+		"market_purchases": session.market_purchases.duplicate(true),
 	}
 
 
@@ -267,6 +269,17 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 		for k3 in (snap["claimed_shrines"] as Dictionary).keys():
 			session.claimed_shrines[str(k3)] = bool(snap["claimed_shrines"][k3])
 	session.shrine_cycle_number = maxi(1, int(snap.get("shrine_cycle_number", 1)))
+	# V4-16: restore market ledger; legacy / malformed fields safely fall back to {}.
+	session.market_purchases.clear()
+	if snap.get("market_purchases") is Dictionary:
+		var raw_market: Dictionary = snap["market_purchases"]
+		for mk in raw_market.keys():
+			var mkey := str(mk)
+			if mkey.is_empty():
+				continue
+			var mval = raw_market[mk]
+			if mval is int or mval is float:
+				session.market_purchases[mkey] = maxi(0, int(mval))
 	var restored_node := int(snap.get("current_node", session.current_node))
 	var snap_node_id := str(snap.get("current_node_id", ""))
 	if not snap_node_id.is_empty():
