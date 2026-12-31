@@ -153,6 +153,7 @@
 **溟月（`hero_2` · 海嗣术士）角色设定**
 - **定位**：后排共鸣控场 / 读条施法 / 补给联动（推荐站位 `x = 0~2`）。核心资源绑定**队伍补给（白饭）**，复用 `GameSession.light_system.supplies`、`CampResolver` 与 `session.json` 侧车，不新造独立资源。
 - **性格与状态反馈**：补给充足时主动辅助、动作轻快；补给不足（`<= 1`）或 CP 见底 / 强开透支时缩尾示弱认错，战斗日志与飘字「认错…」、状态栏/营地行显示「示弱认错」。
+- **武器「潮汐汤勺杖」**：与身高相仿的修长银制法杖——**远看**像嵌着深海蓝宝石的精致长法杖，**近看**杖头是一把带鲸鱼浮雕与微光水珠的**大号银制饭勺 / 长柄汤勺**（深圆银勺碗 + 深海蓝宝石颈饰 + 藏青缠带握把 + 细白丝带），呼应「白饭 = 队伍补给」与女仆围裙。补给充足时勺碗里泛饱满的蓝色潮汐微光；补给见底 / 示弱认错时双手死死抱住空勺子缩成一团。战斗动作（表现层，纯视觉设定，不影响数值与核心公式）：施法 `cast` 为向前一舀甩出水波（溯流牵引）→ 高举汤勺搅出漩涡（渊沫滞留读条），受击 / 防御 `hurt`/`defense` 把汤勺横挡胸前发抖，倒地时汤勺杖平躺身侧（见 `docs` 外工作区 `MINGYUE_NANOBANANA_PROMPTS.md`）。
 - **天赋「潮汐共鸣池」**（`scripts/town/TideResonanceSystem.gd`，纯逻辑 `RefCounted`，不改 `scripts/combat/` 任何核心数学）：
   - 补给充足（`>= 3`）时，溟月施法 / 调律行动后行动条微幅加速：`+6 AT`；羁绊 Lv.3 解锁「共鸣残响」后为 `+8 AT`。
   - 溟月在队且补给充足时，营地扎营降压收益 `+4`（`camp_bonuses_for` 叠加到 `CampResolver.resolve_rest` 的 `bonuses`）。
@@ -169,7 +170,7 @@
 | 归墟合流·S `mingyue_abyss_confluence_scraft` | S 技 | 100 | 2 | `overdraft` | 菱形 r2 大范围共鸣（2.2 倍）、延迟 35 AT、插队释放、过载 12；`ally_stress_relief: 8` 全队稳压；缺粮仍可强开（耗尽余粮并进入示弱认错态） |
 
 - **补给字段语义**：`supplies_cost` 为施放消耗的队伍补给数；`supply_style` 为 `strict`（不足禁止）/ `optional`（不足时按 `supply_fallback` 内的标量覆盖项降格，`supplies_cost` 归 0）/ `overdraft`（不足时仍可强开，扣除余粮并标记透支）；`ally_stress_relief` 为结算后对全体存活友方的固定降压。技能校验 / 降格 / 透支 / 认错飘字全部位于 `TideResonanceSystem` 与 `BattleScene` / `CampView` 表现调律层，`SkillData.to_spec()` 与 `tools/import_skills.gd` 负责导出与 schema 校验。
-- **美术接入**：`assets/battle/heroes/hero_2.png` 为 `256×320` RGBA 帧表（`64×64` 单格、`4 列×5 行`、脚底锚点 `(32,54)`），当前为基于立绘的占位动作帧（idle / run / cast / defense / hurt），正式 5 行动作帧后续可同名覆盖；`PixelUnitSprite.sheet_path_for(&"hero_2")` 自动选择该表，并预留「撒娇待机 / 慌张认错」状态反馈扩展位。
+- **美术接入**：`assets/battle/heroes/hero_2.png` 为 `256×320` RGBA 帧表（`64×64` 单格、`4 列×5 行`、脚底锚点 `(32,54)`），当前为基于立绘的占位动作帧（idle / run / cast / defense / hurt，**尚未绘制潮汐汤勺杖**），正式 5 行动作帧（待机立持汤勺杖、施法舀水甩波/高举搅涡、汤勺挡胸护膜、抱勺受击→倒地）后续可同名覆盖；`PixelUnitSprite.sheet_path_for(&"hero_2")` 自动选择该表，并预留「撒娇待机 / 慌张认错（抱空勺）」状态反馈扩展位。
 - **战斗动态编队**：`BattleScene` 不再写死 `hero_1~hero_4` 上场，而是按 `session.roster` 实际成员动态摆位并注册 AT 队列（1 人单人队与凯 + 溟月双人队均可正常探索、扎营、战斗、转职与存读档；未来追加任意数量新同伴也会自动上场）。`GameSession._init_roster()` 直接加载 `data/skills/companions/` 下所有同伴 `.tres`（始终将 `hero_1` 排在首位），不再校验固定 4 人数量。
 - **以后逐个加回新角色的步骤**：① 为新角色起一个不冲突的同伴 ID（如 `hero_3`，主角始终占 `hero_1`），在 `skills` 中配 3 个新战技 + 1 个专属 S 技（不同同伴间战技/S 技不重复，S 技需 `cp_cost=100`、`allow_interrupt_queue=true`、`overload_stress>0`）；② 在 `companions` 追加一项（含 `skill_ids`/`s_craft_id`/`max_hp`/`atk`/`speed` 等）；③ 将新角色的 256×320 透明立绘放到 `assets/battle/heroes/<同伴id>.png`（如 `hero_3.png`，运行时自动按 ID 选表）；④ 运行 `tools/import_skills.gd` 重新导出 `.tres`。无需改动 `BattleScene` 等战斗代码。
 - **自动清理孤儿 `.tres`**：`import_skills.gd` 在全部 schema 校验通过后，会对比本次导出的技能 ID 与同伴 ID 列表，自动删除 `data/skills/` 与 `data/skills/companions/` 下已不再出现在 JSON 中的残留 `.tres`（校验失败时不会删除任何文件），因此从 JSON 删除角色后重跑导表即可彻底清干净资源。
