@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "mode": "read_only",
+  "description": "凯（主角）三系天赋只读修正器骨架：执律 / 守夜 / 溯梦。仅作数据层只读配置与校验，骨架未接入运行时，仅只读配置与校验，不参与运行时天赋结算。",
+  "branches": [
+    {
+      "id": "discipline",
+      "name": "执律",
+      "theme": "秩序/防守与纪律",
+      "modifiers": [
+        {
+          "id": "discipline_atk_add",
+          "target_stat": "atk",
+          "op": "add",
+          "value": 2,
+          "note": "纪律训练带来的稳定基础攻击加成（占位）"
+        },
+        {
+          "id": "discipline_max_hp_add",
+          "target_stat": "max_hp",
+          "op": "add",
+          "value": 5,
+          "note": "严整阵型提升生命上限（占位）"
+        },
+        {
+          "id": "discipline_stress_resist_add",
+          "target_stat": "stress_resist",
+          "op": "add",
+          "value": 2,
+          "note": "纪律自检抑制压力累积（占位）"
+        },
+        {
+          "id": "discipline_max_hp_mul",
+          "target_stat": "max_hp",
+          "op": "mul",
+          "value": 1.03,
+          "note": "守律姿态的轻微体魄倍率（占位）"
+        }
+      ],
+      "notes": "设计定位：执律 = 秩序/防守与纪律，偏向稳定属性与压力克制；骨架未接入运行时，仅只读配置与校验。"
+    },
+    {
+      "id": "nightwatch",
+      "name": "守夜",
+      "theme": "警戒/生存与压力韧性",
+      "modifiers": [
+        {
+          "id": "nightwatch_max_hp_add",
+          "target_stat": "max_hp",
+          "op": "add",
+          "value": 6,
+          "note": "守夜值守磨练生存体魄（占位）"
+        },
+        {
+          "id": "nightwatch_stress_resist_add",
+          "target_stat": "stress_resist",
+          "op": "add",
+          "value": 3,
+          "note": "长夜警戒带来更高压力韧性（占位）"
+        },
+        {
+          "id": "nightwatch_supplies_efficiency_add",
+          "target_stat": "supplies_efficiency",
+          "op": "add",
+          "value": 1,
+          "note": "精打细算分配守夜口粮补给（占位）"
+        },
+        {
+          "id": "nightwatch_speed_add",
+          "target_stat": "speed",
+          "op": "add",
+          "value": 0.5,
+          "note": "夜间巡视保持轻微先手速度（占位）"
+        }
+      ],
+      "notes": "设计定位：守夜 = 警戒/生存与压力韧性，偏向生命、补给效率与抗压；骨架未接入运行时，仅只读配置与校验。"
+    },
+    {
+      "id": "dreamtrace",
+      "name": "溯梦",
+      "theme": "梦境/速度与循环回响",
+      "modifiers": [
+        {
+          "id": "dreamtrace_speed_add",
+          "target_stat": "speed",
+          "op": "add",
+          "value": 1.0,
+          "note": "循梦而行提升行动速度（占位）"
+        },
+        {
+          "id": "dreamtrace_crit_bonus_add",
+          "target_stat": "crit_bonus",
+          "op": "add",
+          "value": 1,
+          "note": "梦境回响带来微弱暴击倾向（占位）"
+        },
+        {
+          "id": "dreamtrace_atk_add",
+          "target_stat": "atk",
+          "op": "add",
+          "value": 1,
+          "note": "溯梦灵视轻幅强化攻势（占位）"
+        },
+        {
+          "id": "dreamtrace_speed_mul",
+          "target_stat": "speed",
+          "op": "mul",
+          "value": 1.03,
+          "note": "循环回响的轻微速度倍率（占位）"
+        }
+      ],
+      "notes": "设计定位：溯梦 = 梦境/速度与循环回响，偏向速度、暴击与轻快进攻；骨架未接入运行时，仅只读配置与校验。"
+    }
+  ]
+}

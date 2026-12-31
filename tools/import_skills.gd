@@ -10,6 +10,10 @@ const SUPPLY_MAX_COST := 2
 const SUPPLY_STYLES := ["strict", "optional", "overdraft"]
 const SUPPLY_FALLBACK_KEYS := ["cp_cost", "stress_delta", "delay_at", "haste_speed_pct", "haste_rounds", "supplies_cost"]
 const WEAPON_KEYS := ["id", "name", "category", "glow_min_supplies", "apology_sheet"]
+const PROTAGONIST_TALENTS_PATH := "res://data/talents/protagonist_talents.json"
+const TALENT_BRANCH_IDS := ["discipline", "nightwatch", "dreamtrace"]
+const TALENT_TARGET_STATS := ["max_hp", "atk", "speed", "crit_bonus", "stress_resist", "supplies_efficiency"]
+const TALENT_OPS := ["add", "mul"]
 
 func _initialize() -> void:
 	var exit_code := _run_import()
@@ -321,6 +325,11 @@ func _run_import() -> int:
 			push_error(tt_err)
 			return 1
 
+	var my_err := validate_mingyue_doc_contract(parsed)
+	if my_err != "":
+		push_error(my_err)
+		return 1
+
 	for sid in skill_entries:
 		var entry: Dictionary = skill_entries[sid]
 		if StringName(str(entry.get("kind", "skill"))) == &"s_craft" and not used_s_crafts.has(sid):
@@ -331,6 +340,19 @@ func _run_import() -> int:
 	var removed_stale := _cleanup_stale_tres(OUT_DIR, written_skill_files) + _cleanup_stale_tres(COMPANIONS_DIR, written_companion_files)
 
 	print("Imported %d skills and %d companions into %s (removed %d stale .tres)" % [imported, companion_count, OUT_DIR, removed_stale])
+
+	var talents_file := FileAccess.open(PROTAGONIST_TALENTS_PATH, FileAccess.READ)
+	if talents_file == null:
+		push_error("Missing or unreadable protagonist talents JSON: %s" % PROTAGONIST_TALENTS_PATH)
+		return 1
+	var talents_text := talents_file.get_as_text()
+	talents_file.close()
+	var talents_parsed: Variant = JSON.parse_string(talents_text)
+	var pt_err := validate_protagonist_talents(talents_parsed)
+	if pt_err != "":
+		push_error("Invalid protagonist talents JSON: %s" % pt_err)
+		return 1
+	print("Protagonist talents blueprint OK (read-only): 3 branches")
 	return 0
 
 
@@ -465,3 +487,168 @@ static func _talent_req_has_cycle(curr: String, node_reqs: Dictionary, visiting:
 	visiting.erase(curr)
 	done[curr] = true
 	return false
+
+
+static func validate_protagonist_talents(variant: Variant) -> String:
+	if not (variant is Dictionary):
+		return "protagonist_talents root must be an object"
+	var data: Dictionary = variant
+	var ver_var: Variant = data.get("version", null)
+	if not (ver_var is int or ver_var is float) or float(ver_var) != 1.0:
+		return "protagonist_talents.version must be 1"
+	if not (data.get("mode", null) is String) or str(data["mode"]) != "read_only":
+		return "protagonist_talents.mode must be \"read_only\""
+
+	var branches_var: Variant = data.get("branches", null)
+	if not (branches_var is Array):
+		return "protagonist_talents.branches must be an array"
+	var branches: Array = branches_var
+	if branches.size() != TALENT_BRANCH_IDS.size():
+		return "protagonist_talents.branches must contain exactly %d branches (got %d)" % [TALENT_BRANCH_IDS.size(), branches.size()]
+
+	var seen_branches: Dictionary = {}
+	var seen_modifiers: Dictionary = {}
+	for b_var in branches:
+		if not (b_var is Dictionary):
+			return "protagonist_talents.branches entries must be objects"
+		var b: Dictionary = b_var
+		var bid_var: Variant = b.get("id", null)
+		if not (bid_var is String):
+			return "branch id must be a string"
+		var bid := str(bid_var)
+		if not (bid in TALENT_BRANCH_IDS):
+			return "unknown protagonist talent branch id '%s'" % bid
+		if seen_branches.has(bid):
+			return "duplicate protagonist talent branch id '%s'" % bid
+		seen_branches[bid] = true
+
+		var name_var: Variant = b.get("name", null)
+		if not (name_var is String) or str(name_var).strip_edges().is_empty():
+			return "branch '%s' must have a non-empty name" % bid
+
+		var mods_var: Variant = b.get("modifiers", null)
+		if not (mods_var is Array) or (mods_var as Array).is_empty():
+			return "branch '%s' modifiers must be a non-empty array" % bid
+		for m_var in (mods_var as Array):
+			if not (m_var is Dictionary):
+				return "branch '%s' modifiers entries must be objects" % bid
+			var m: Dictionary = m_var
+			var mid_var: Variant = m.get("id", null)
+			if not (mid_var is String) or str(mid_var).strip_edges().is_empty():
+				return "branch '%s' modifier id must be a non-empty string" % bid
+			var mid := str(mid_var)
+			if seen_modifiers.has(mid):
+				return "duplicate modifier id '%s' (must be globally unique)" % mid
+			seen_modifiers[mid] = true
+
+			var stat_var: Variant = m.get("target_stat", null)
+			if not (stat_var is String) or not (str(stat_var) in TALENT_TARGET_STATS):
+				return "modifier '%s' has unknown target_stat '%s'" % [mid, str(stat_var)]
+			var op_var: Variant = m.get("op", null)
+			if not (op_var is String) or not (str(op_var) in TALENT_OPS):
+				return "modifier '%s' has invalid op '%s' (expected add or mul)" % [mid, str(op_var)]
+			var val_var: Variant = m.get("value", null)
+			if not (val_var is int or val_var is float):
+				return "modifier '%s' value must be numeric" % mid
+			var fval := float(val_var)
+			if is_nan(fval) or is_inf(fval):
+				return "modifier '%s' value must be finite" % mid
+			var op := str(op_var)
+			if op == "add" and (fval < -20.0 or fval > 50.0):
+				return "modifier '%s' add value %s out of range [-20, 50]" % [mid, str(val_var)]
+			if op == "mul" and (fval < 0.5 or fval > 1.5):
+				return "modifier '%s' mul value %s out of range [0.5, 1.5]" % [mid, str(val_var)]
+			if not (m.get("note", null) is String):
+				return "modifier '%s' note must be a string" % mid
+
+	for expected_id in TALENT_BRANCH_IDS:
+		if not seen_branches.has(expected_id):
+			return "missing required protagonist talent branch '%s'" % expected_id
+	return ""
+
+
+static func protagonist_talent_modifier_snapshot() -> Dictionary:
+	if not FileAccess.file_exists(PROTAGONIST_TALENTS_PATH):
+		return {}
+	var file := FileAccess.open(PROTAGONIST_TALENTS_PATH, FileAccess.READ)
+	if file == null:
+		return {}
+	var text := file.get_as_text()
+	file.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if validate_protagonist_talents(parsed) != "":
+		return {}
+	return (parsed as Dictionary).duplicate(true)
+
+
+static func _deep_scalar_dict_equal(actual_var: Variant, expected: Dictionary) -> bool:
+	if not (actual_var is Dictionary):
+		return false
+	var actual: Dictionary = actual_var
+	if actual.size() != expected.size():
+		return false
+	for k in expected.keys():
+		if not actual.has(k):
+			return false
+		var av: Variant = actual[k]
+		var ev: Variant = expected[k]
+		if ev is int or ev is float:
+			if not (av is int or av is float) or not is_equal_approx(float(av), float(ev)):
+				return false
+		elif av != ev:
+			return false
+	return true
+
+
+static func validate_mingyue_doc_contract(parsed: Dictionary) -> String:
+	var weapon_expected := {
+		"id": "tidal_soup_ladle",
+		"name": "潮汐汤勺杖",
+		"category": "staff",
+		"glow_min_supplies": 3,
+		"apology_sheet": "res://assets/battle/heroes/hero_2_apology.png",
+	}
+	var hero2_found := false
+	for c_var in parsed.get("companions", []):
+		if c_var is Dictionary and str((c_var as Dictionary).get("id", "")) == "hero_2":
+			hero2_found = true
+			if not _deep_scalar_dict_equal((c_var as Dictionary).get("weapon", {}), weapon_expected):
+				return "Mingyue contract mismatch: hero_2.weapon differs from docs/CHARACTER_MINGYUE.md"
+	if not hero2_found:
+		return "Mingyue contract mismatch: companion hero_2 missing"
+
+	var skill_expect: Dictionary = {
+		"mingyue_tide_pull": {"cp_cost": 20, "supplies_cost": 0, "supply_style": "strict", "supply_fallback": {}, "ally_stress_relief": 0},
+		"mingyue_tide_infusion": {
+			"cp_cost": 25, "supplies_cost": 1, "supply_style": "optional",
+			"supply_fallback": {"cp_cost": 15, "stress_delta": -6, "delay_at": -8.0, "haste_speed_pct": 0.0, "haste_rounds": 0, "supplies_cost": 0},
+			"ally_stress_relief": 0,
+		},
+		"mingyue_tide_stasis": {"cp_cost": 30, "supplies_cost": 1, "supply_style": "strict", "supply_fallback": {}, "ally_stress_relief": 0},
+		"mingyue_abyss_confluence_scraft": {"cp_cost": 100, "supplies_cost": 2, "supply_style": "overdraft", "supply_fallback": {}, "ally_stress_relief": 8},
+	}
+	var seen_skills: Dictionary = {}
+	for s_var in parsed.get("skills", []):
+		if not (s_var is Dictionary):
+			continue
+		var s: Dictionary = s_var
+		var sid := str(s.get("id", ""))
+		if not skill_expect.has(sid):
+			continue
+		seen_skills[sid] = true
+		var exp: Dictionary = skill_expect[sid]
+		for key in exp.keys():
+			var actual: Variant = s.get(key, exp[key] if key != "cp_cost" and key != "supplies_cost" and key != "supply_style" else null)
+			var expected_val: Variant = exp[key]
+			if key == "cp_cost" or key == "supplies_cost" or key == "ally_stress_relief":
+				if not (actual is int or actual is float) or int(actual) != int(expected_val):
+					return "Mingyue contract mismatch: %s.%s = %s (expected %s)" % [sid, key, str(actual), str(expected_val)]
+			elif expected_val is Dictionary:
+				if not _deep_scalar_dict_equal(actual, expected_val):
+					return "Mingyue contract mismatch: %s.%s differs from docs/CHARACTER_MINGYUE.md" % [sid, key]
+			elif actual != expected_val:
+				return "Mingyue contract mismatch: %s.%s differs from docs/CHARACTER_MINGYUE.md" % [sid, key]
+	for sid_check in skill_expect.keys():
+		if not seen_skills.has(sid_check):
+			return "Mingyue contract mismatch: missing skill %s" % sid_check
+	return ""
