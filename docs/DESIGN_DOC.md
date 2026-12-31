@@ -355,7 +355,7 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 ### 2.18 第二批美术接线（batch2，进行中）
 
 - **天赋图标（V4-18，已完成）**：`JobTalentView` 按 `TALENT_ICON_DIR = "res://assets/ui/talent_icons/"` 约定目录软加载`<talent_id>.png`（11 张，`btn.icon` + `expand_icon` + `icon_max_width=24`）；文件缺失时保持纯文本按钮，不阻断任何测试。
-- **战斗半身像（待接线）**：`assets/battle/halfbody/`（凯三职业 + 溟月常态/认错态）拟接入 `BattleScene` 按当前行动者/职业显示。
+- **战斗半身像（V4-19，已完成）**：`BattleScene` 仪表盘左端 `HalfbodyPanel`（92×114，`TEXTURE_FILTER_NEAREST`、`STRETCH_KEEP_ASPECT_CENTERED`）按当前行动者软加载 `assets/battle/halfbody/`：凯按当前职业三态（warrior/mage/archer），溟月按认错契约（`tide_apology_state` 或 `tide_weak_rounds > 0` → 认错态），敌方回合回落第一名存活玩家，敌人/未知 ID 回落 null（文件缺失仅隐藏面板，不阻断测试）。
 - **光照遮罩（待接线）**：`assets/dungeon/lighting/` 暗角按光照档位调 `modulate.a`，节点需 `TEXTURE_FILTER_LINEAR`。
 ### 2.17 过夜编排收口与 V4-14 ~ V4-17 台账遗留收口
 
