@@ -31,6 +31,7 @@ P2_COMPANIONS_TEST="res://tools/test_p2_companions_headless.gd"
 T20_CONTENT_TEST="res://tools/test_t20_content_headless.gd"
 O04_DESIGN_TEST="res://tools/test_o04_design_headless.gd"
 O01_VISUAL_TEST="res://tools/test_o01_visual_headless.gd"
+P0_WIRING_TEST="res://tools/test_p0_wiring_feedback_headless.gd"
 
 IMPORT_LOG="$LOG_DIR/import_skills.log"
 COMBAT_LOG="$LOG_DIR/test_combat.log"
@@ -44,6 +45,7 @@ P2_COMPANIONS_LOG="$LOG_DIR/test_p2_companions.log"
 T20_CONTENT_LOG="$LOG_DIR/test_t20_content.log"
 O04_DESIGN_LOG="$LOG_DIR/test_o04_design.log"
 O01_VISUAL_LOG="$LOG_DIR/test_o01_visual.log"
+P0_WIRING_LOG="$LOG_DIR/test_p0_wiring_feedback.log"
 
 run_step() {
   local name="$1"
@@ -80,6 +82,7 @@ p2_companions_code=0
 t20_content_code=0
 o04_design_code=0
 o01_visual_code=0
+p0_wiring_code=0
 
 run_step "import_skills" "$IMPORT_SCRIPT" "$IMPORT_LOG" || import_code=$?
 run_step "test_combat" "$COMBAT_TEST" "$COMBAT_LOG" || combat_code=$?
@@ -93,6 +96,7 @@ run_step "test_p2_companions" "$P2_COMPANIONS_TEST" "$P2_COMPANIONS_LOG" || p2_c
 run_step "test_t20_content" "$T20_CONTENT_TEST" "$T20_CONTENT_LOG" || t20_content_code=$?
 run_step "test_o04_design" "$O04_DESIGN_TEST" "$O04_DESIGN_LOG" || o04_design_code=$?
 run_step "test_o01_visual" "$O01_VISUAL_TEST" "$O01_VISUAL_LOG" || o01_visual_code=$?
+run_step "test_p0_wiring_feedback" "$P0_WIRING_TEST" "$P0_WIRING_LOG" || p0_wiring_code=$?
 
 summary_code=0
 if [ "$import_code" -ne 0 ]; then summary_code=$((summary_code | 1)); fi
@@ -107,6 +111,7 @@ if [ "$p2_companions_code" -ne 0 ]; then summary_code=$((summary_code | 256)); f
 if [ "$t20_content_code" -ne 0 ]; then summary_code=$((summary_code | 512)); fi
 if [ "$o04_design_code" -ne 0 ]; then summary_code=$((summary_code | 1024)); fi
 if [ "$o01_visual_code" -ne 0 ]; then summary_code=$((summary_code | 2048)); fi
+if [ "$p0_wiring_code" -ne 0 ]; then summary_code=$((summary_code | 4096)); fi
 
 echo ""
 echo "=== Headless Checks Summary ==="
@@ -122,6 +127,7 @@ printf "  %-18s exit=%d  log=%s\n" "test_p2_companions" "$p2_companions_code" "$
 printf "  %-18s exit=%d  log=%s\n" "test_t20_content" "$t20_content_code" "$T20_CONTENT_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_o04_design" "$o04_design_code" "$O04_DESIGN_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_o01_visual" "$o01_visual_code" "$O01_VISUAL_LOG"
-echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual)"
+printf "  %-18s exit=%d  log=%s\n" "test_p0_wiring" "$p0_wiring_code" "$P0_WIRING_LOG"
+echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring)"
 
 exit "$summary_code"

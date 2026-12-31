@@ -5,6 +5,8 @@ extends Node
 
 const SAVE_PATH: String = "user://save_slot_1.tres"
 const CORRUPT_BACKUP_NAME: String = "save_slot_1.corrupt.bak"
+const SESSION_SIDECAR_SUFFIX: String = ".session.json"
+const SESSION_SNAPSHOT_VERSION: int = 1
 
 signal save_finished(ok: bool, path: String, reason: StringName)
 signal load_finished(ok: bool, reason: StringName)
@@ -33,6 +35,13 @@ func load_game(path: String = SAVE_PATH) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		load_finished.emit(false, &"missing_file")
 		return {"ok": false, "state": fallback, "reason": &"missing_file"}
+
+	# Pre-check plain-text header before ResourceLoader.load() so corrupt non-.tres
+	# payloads are quarantined without emitting engine-level Parse Error noise.
+	if not _looks_like_text_resource(path):
+		_quarantine_corrupt(path)
+		load_finished.emit(false, &"unreadable_resource")
+		return {"ok": false, "state": fallback, "reason": &"unreadable_resource"}
 
 	var res: Resource = ResourceLoader.load(path, "CycleStateData", ResourceLoader.CACHE_MODE_IGNORE)
 	if not (res is CycleStateData):
@@ -110,3 +119,132 @@ func _quarantine_corrupt(path: String) -> void:
 		var err: int = dir.rename(file_name, CORRUPT_BACKUP_NAME)
 		if err != OK:
 			dir.remove(file_name)
+
+
+func _looks_like_text_resource(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var first_line := f.get_line()
+	f.close()
+	return first_line.strip_edges().begins_with("[")
+
+
+## ---------- Session runtime snapshot (roster HP/CP/stress, light, supplies, node) ----------
+
+
+func session_snapshot_path(state_path: String = SAVE_PATH) -> String:
+	var base := state_path.get_basename()
+	return base + SESSION_SIDECAR_SUFFIX
+
+
+func capture_session_snapshot(session) -> Dictionary:
+	if session == null:
+		return {}
+	var roster_rows: Array = []
+	for hero in session.roster:
+		roster_rows.append({
+			"id": str(hero.get("id", "")),
+			"hp": int(hero.get("hp", 0)),
+			"cp": int(hero.get("cp", 0)),
+			"stress": int(hero.get("stress", 0)),
+		})
+	return {
+		"version": SESSION_SNAPSHOT_VERSION,
+		"roster": roster_rows,
+		"light": int(session.light_system.light),
+		"supplies": int(session.light_system.supplies),
+		"steps": int(session.light_system.steps),
+		"torch_lit": bool(session.light_system.torch_lit),
+		"current_node": int(session.current_node),
+		"battles_won": int(session.battles_won),
+		"retreats": int(session.retreats),
+		"pending_boss_id": str(session.pending_boss_id),
+	}
+
+
+func apply_session_snapshot(session, snap: Dictionary) -> bool:
+	if session == null or snap.is_empty():
+		return false
+	if int(snap.get("version", 0)) != SESSION_SNAPSHOT_VERSION:
+		return false
+	if not (snap.get("roster") is Array):
+		return false
+	if snap.get("light") == null or snap.get("supplies") == null or snap.get("current_node") == null:
+		return false
+
+	# Update existing roster dictionaries in place so references held by views stay valid.
+	for saved_hero in snap["roster"]:
+		if not (saved_hero is Dictionary) or not saved_hero.has("id"):
+			continue
+		var hid := StringName(str(saved_hero["id"]))
+		for hero in session.roster:
+			if StringName(str(hero.get("id", ""))) == hid:
+				var max_hp := maxi(1, int(hero.get("max_hp", 1)))
+				hero["hp"] = clampi(int(saved_hero.get("hp", hero.get("hp", max_hp))), 0, max_hp)
+				hero["cp"] = clampi(int(saved_hero.get("cp", hero.get("cp", 0))), 0, 100)
+				hero["stress"] = clampi(int(saved_hero.get("stress", hero.get("stress", 0))), 0, 100)
+				break
+
+	var ls = session.light_system
+	ls.light = clampi(int(snap["light"]), 0, LightSystem.MAX_LIGHT)
+	ls.supplies = maxi(0, int(snap["supplies"]))
+	ls.steps = maxi(0, int(snap.get("steps", 0)))
+	ls.torch_lit = bool(snap.get("torch_lit", false))
+	session.current_node = clampi(int(snap["current_node"]), -1, maxi(-1, session.dungeon_nodes.size() - 1))
+	session.battles_won = maxi(0, int(snap.get("battles_won", 0)))
+	session.retreats = maxi(0, int(snap.get("retreats", 0)))
+	session.pending_boss_id = StringName(str(snap.get("pending_boss_id", "")))
+	return true
+
+
+## Saves both CycleStateData (.tres) and session runtime snapshot (.session.json).
+func save_session_game(session, state: CycleStateData = null, path: String = SAVE_PATH) -> Dictionary:
+	var ok := save_game(state, path)
+	if not ok:
+		return {"ok": false, "reason": &"state_save_failed", "path": path}
+	var snap := capture_session_snapshot(session)
+	if snap.is_empty():
+		return {"ok": false, "reason": &"invalid_session", "path": path}
+	var sp := session_snapshot_path(path)
+	var f := FileAccess.open(sp, FileAccess.WRITE)
+	if f == null:
+		return {"ok": false, "reason": &"sidecar_write_failed", "path": sp}
+	f.store_string(JSON.stringify(snap, "  "))
+	f.close()
+	return {"ok": true, "reason": &"", "path": path}
+
+
+## Loads CycleStateData (validated/quarantined as before) and then applies the
+## session runtime sidecar when present. A damaged/missing sidecar never fails a
+## valid state load; it reports session_restored=false instead.
+func load_session_game(session, path: String = SAVE_PATH) -> Dictionary:
+	var result := load_game(path)
+	result["session_restored"] = false
+	result["warning"] = &""
+	if not bool(result.get("ok", false)):
+		return result
+	if session == null:
+		result["warning"] = &"null_session"
+		return result
+	var sp := session_snapshot_path(path)
+	if not FileAccess.file_exists(sp):
+		result["warning"] = &"missing_sidecar"
+		return result
+	var f := FileAccess.open(sp, FileAccess.READ)
+	if f == null:
+		result["warning"] = &"sidecar_unreadable"
+		return result
+	var text := f.get_as_text()
+	f.close()
+	# Use JSON.parse() (non-throwing / silent on error) so damaged sidecar files do
+	# not emit engine-level ERROR messages into gate logs.
+	var parser := JSON.new()
+	var parsed = null
+	if parser.parse(text) == OK:
+		parsed = parser.data
+	if not (parsed is Dictionary) or not apply_session_snapshot(session, parsed):
+		result["warning"] = &"invalid_sidecar"
+		return result
+	result["session_restored"] = true
+	return result

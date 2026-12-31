@@ -18,10 +18,11 @@
 | P-05 | 高（门禁失真） | 首次修补后 `test_combat` 显示「3/3 通过」，但实际存在断言未执行、真假不分的隐患 | 新增 `class_name` 脚本后未重建 `.godot/global_script_class_cache.cfg`，旧缓存导致脚本加载不完整；同时暴露 `GridBoard.apply_displacement()` 对 `&"pull"` 未反转方向（拉拽被当成推击） | 用 `--headless --editor --quit` 重建类缓存；修正 `pull` 方向反转 | `test_combat` 由假通过变为 23/23 真通过；击退打断读条用例恢复有效 |
 | P-06 | 中（机制未闭环，原 O-03） | AT 条「轮次」恒为 1，战斗结算 `rounds` 不增长；「每回合全队最多 1 次 S 技插队」实际按整场计算，用过一次后整场无法再插队 | `ATQueue.start_round_reset()` 只有定义和单元测试，`BattleScene` 从未调用 | `BattleScene` 跟踪本轮已行动的存活单位（`_round_acted`）：当所有存活单位都完成一次计入的 AT 回合后调用 `at_queue.start_round_reset()`；S 技插队产生的追加行动不计入回合，`_setup_combat()` / `reset_battle()` 清空跟踪 | `test_ui_playthrough` 新增 13 项断言：回合 1→2 正常推进、同回合第二次 S 技被拒且不扣 CP、新回合 S 技恢复可用 |
 | P-07 | 中（设计项未落地，原 O-04） | 设计文档中的 5 项机制未接入玩法：延迟无单场 2 次上限、Haste 仅有负 `delay_at` 瞬移路径、`LightSystem` 修正未被战斗/地牢消耗、无朝向与背击、无设施升级 UI | 纯逻辑与表现层缺少对应字段/入口，或仅停留在数据结构（`building_levels`） | 1) `ATQueue.apply_delay()` 单目标单场上限 2 次，`CombatResolver` 第 3 次命中发 `delay_capped`，预览显示 `[延迟上限]`；2) `ATEntry` 增加 `haste_speed_bonus`/`haste_rounds_left`，`swift_reposition` 追加 +30% 速度 2 回合；3) `BattleScene` 将光照修正传入 `CombatResolver`（暴击率、敌方压力倍率），`DungeonMap` 按光照缩放遇敌率并在营火节点判定伏击；4) 单位增加 `facing`（我方右/敌方左），背击 ×1.25，预览提示「背击」，格子显示朝向箭头；5) 新增 `FacilitySystem` + `TownHub` 设施区（疗养院/委托板/锻造坊，Lv1→Lv3），效果接入营地、委托金币与队伍攻击 | `tools/test_o04_design_headless.gd` 172/172 通过（门禁 bit 1024）；主场景无头启动零报错 |
-
 | P-08 | 低（表现层打磨，原 O-01） | 画面为纯文本最小功能版，战斗画面下方留白约 297px，迷宫/营地/结算屏留白约 480~555px | 各屏仅堆叠裸 Label/Button，缺少统一视觉主题与信息可视化区域 | 新增 `scripts/ui/UiTheme.gd` 统一深蓝 RPG 配色、面板/标题/按钮/血条样式；`UiBuilder.make_root()` 加全屏背板与可扩展布局；战斗屏加标题横幅、地形着色格子与底部「小队态势/敌方情报 + 战斗记录」仪表区；迷宫加路线卡片与光照风险条；营地加小队状态条与分区对话；结算屏加 Meta/Cycle Local 分区；顺带修复格子悬停信号参数重复绑定导致的运行时报错 | 各屏在 1280×720 下底部填充至 670~700px 且无溢出；`tools/test_o01_visual_headless.gd` 45/45 通过（门禁 bit 2048） |
+| P-09 | 高（存档/场景接线未闭环） | SaveManager 只存 CycleStateData，队伍 HP/CP/压力、光照、补给、迷宫进度不落盘且 UI 无存读档入口；读坏文本时 `test_save.log` 出现 3 条引擎 `Parse Error`；战斗中切屏再切回被 `show_screen` 强制 `reset_battle()` 清空进度 | 存档只管 CycleState 不管 session 运行时；`SaveManager` 直接交给引擎解析坏文件；`MainController` 切入战斗无条件重置 | `SaveManager` 增坏文本首行 `[` 预检后隔离（77 断言不变且日志零 ERROR）；新增 `save_session_game`/`load_session_game` 把 session 快照写入侧车 `user://save_slot_1.session.json`（侧车损坏不影响主档且不打印引擎错误）；`MainController` 增 `save_progress`/`load_progress` 并接 `TownHub` 保存/读取按钮与 `DungeonMap` 保存按钮；`session.battle_session_active` 控制仅新遭遇/已结束战斗重置，战斗中切屏保留现场 | `test_save` 77/77 且 `logs/test_save.log` 无 `ERROR:`；新测试 `test_p0_wiring_feedback` 113/113 覆盖真实按钮存读档、侧车损坏回退、坏文本隔离、切屏保留战斗与撤退后新战斗 |
+| P-10 | 中（P1 反馈与预览联调错位） | 原 hitstop 仅延迟震屏而飘字立即上浮（先飘字后震动），震屏结束硬回 `Vector2.ZERO`；`_fx_layer` 入树前设 anchors 尺寸可能为 0，`INTERRUPT!` 横幅非居中；切屏残留悬停预览；AT 标签 AoE 未传朝向与网格预览不一致；CP 不足时网格画红圈但 AT 无提示 | 顿帧无实际冻结与批处理；位置与 anchors 计算偏差；AT 标签与网格预览参数不同步 | `_trigger_hitstop` 批处理：顿帧期间暂停飘字/横幅 tween 并以独立叠加层闪白目标格，顿帧结束统一恢复 tween 并触发震屏，震屏记录并回到原 `position`；`_fx_layer` 入树后 `set_anchors_and_offsets_preset` 铺满；横幅对称 offset 居中；`reset_battle` 清理残留 tween 与特效节点；切出战斗屏清空悬停；AT 预览 `get_aoe_cells` 传同一 `actor_facing` 并在 CP 不足时提示；补真实控件信号链联调测试 | `test_p0_wiring_feedback` 113/113（顿帧期间位置冻结→顿帧后释放、震屏复位、横幅居中、残留清理、按钮 `mouse_entered` → 格子 `mouse_entered` 信号链 AT+网格同步）；`test_p1_feedback` 27/27；门禁 13 步全绿 `combined_exit_code=0`（未改 `scripts/combat/` 核心公式） |
 
-修复后门禁：`./run_headless_checks.sh` → `combined_exit_code=0`（12 步全绿，具体断言数见台账 `Current Gate Status`）。
+修复后门禁：`./run_headless_checks.sh` → `combined_exit_code=0`（13 步全绿，具体断言数见台账 `Current Gate Status`）。
 
 ## 二、实机确认无问题的项
 
@@ -42,5 +43,5 @@
 
 ```bash
 ./run_headless_checks.sh
-# 期望输出 combined_exit_code=0；重点看 logs/test_o01_visual.log 为 45/45、logs/test_o04_design.log 为 172/172、logs/test_ui_playthrough.log 为 41/41
+# 期望输出 combined_exit_code=0（13 步）；重点看 logs/test_p0_wiring_feedback.log 为 113/113、logs/test_save.log 无 ERROR 行
 ```

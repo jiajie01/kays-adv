@@ -1,11 +1,15 @@
 extends Control
 
 signal navigate(screen_id: StringName)
+signal save_requested
+signal load_requested
 
 var session: GameSession
 var _summary_label: Label
 var _quest_box: VBoxContainer
 var _facility_box: VBoxContainer
+var _save_button: Button
+var _load_button: Button
 var _log_label: Label
 
 
@@ -25,6 +29,10 @@ func _ready() -> void:
 	UiBuilder.add_button(actions, "推进一天", Callable(self, "_on_advance_day"), "ally")
 	UiBuilder.add_button(actions, "进入迷宫", Callable(self, "_on_enter_dungeon"), "primary")
 	UiBuilder.add_button(actions, "轮回结算", Callable(self, "_on_cycle_summary"), "danger")
+	_save_button = UiBuilder.add_button(actions, "保存进度", Callable(self, "_on_save_game"), "ally")
+	_save_button.name = "SaveButton"
+	_load_button = UiBuilder.add_button(actions, "读取进度", Callable(self, "_on_load_game"), "normal")
+	_load_button.name = "LoadButton"
 	root.add_child(actions)
 
 	UiBuilder.add_label(root, "据点设施（升级消耗金币，等级跨轮回永久继承）", 14, UiTheme.PURPLE)
@@ -43,6 +51,8 @@ func refresh() -> void:
 	_summary_label.text = "据点 · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 补给 %d" % [
 		st.cycle_number, st.current_day, st.gold, st.reputation, session.get_supplies()
 	]
+	if _load_button != null:
+		_load_button.disabled = not SaveManager.has_save()
 
 	UiBuilder.clear_children(_quest_box)
 	for tpl in session.quest_templates:
@@ -135,3 +145,11 @@ func _on_enter_dungeon() -> void:
 
 func _on_cycle_summary() -> void:
 	navigate.emit(&"cycle")
+
+
+func _on_save_game() -> void:
+	save_requested.emit()
+
+
+func _on_load_game() -> void:
+	load_requested.emit()

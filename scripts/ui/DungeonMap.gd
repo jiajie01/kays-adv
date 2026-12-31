@@ -1,6 +1,7 @@
 extends Control
 
 signal navigate(screen_id: StringName)
+signal save_requested
 
 const AMBUSH_BASE_CHANCE: float = 0.3
 
@@ -37,6 +38,8 @@ func _ready() -> void:
 	UiBuilder.add_button(actions, "点火把（-1 补给 / +25 光照）", Callable(self, "_on_torch"), "ally")
 	_camp_button = UiBuilder.add_button(actions, "营地休整", Callable(self, "_on_camp"), "craft")
 	UiBuilder.add_button(actions, "撤退（保留 80% 金币）", Callable(self, "_on_retreat"), "danger")
+	var save_btn := UiBuilder.add_button(actions, "保存进度", Callable(self, "_on_save_game"), "normal")
+	save_btn.name = "SaveButton"
 	root.add_child(actions)
 
 	var log_section := UiTheme.make_section(root, "探索记录", UiTheme.GOLD)
@@ -119,10 +122,12 @@ func _on_advance() -> void:
 	match session.current_node_info()["kind"]:
 		&"battle":
 			session.pending_boss_id = &""
+			session.battle_session_active = false
 			session.log_event("遭遇敌军，进入战斗。")
 			navigate.emit(&"battle")
 		&"boss":
 			session.pending_boss_id = &"boss_abyss_warden"
+			session.battle_session_active = false
 			session.log_event("抵达迷宫深处，终末守望者苏醒！")
 			navigate.emit(&"battle")
 		&"camp":
@@ -130,6 +135,7 @@ func _on_advance() -> void:
 			# can trigger an ambush battle before the party gets to rest.
 			if _roll_ambush(AMBUSH_BASE_CHANCE):
 				session.pending_boss_id = &""
+				session.battle_session_active = false
 				session.log_event("昏暗光线下在营地附近遭遇伏击（遇敌 ×%.2f）！" % float(session.light_system.get_modifiers()["encounter_rate_mult"]))
 				navigate.emit(&"battle")
 				return
@@ -157,6 +163,10 @@ func set_ambush_seed(seed_value: int) -> void:
 	if _rng == null:
 		_rng = RandomNumberGenerator.new()
 	_rng.seed = seed_value
+
+
+func _on_save_game() -> void:
+	save_requested.emit()
 
 
 func _on_torch() -> void:

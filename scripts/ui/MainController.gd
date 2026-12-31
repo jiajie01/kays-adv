@@ -41,6 +41,10 @@ func _build_screens() -> void:
 		inst.set("session", session)
 		if inst.has_signal("navigate"):
 			inst.connect("navigate", Callable(self, "_on_navigate"))
+		if inst.has_signal("save_requested"):
+			inst.connect("save_requested", Callable(self, "save_progress"))
+		if inst.has_signal("load_requested"):
+			inst.connect("load_requested", Callable(self, "load_progress"))
 		add_child(inst)
 		inst.visible = false
 		screens[id] = inst
@@ -54,9 +58,65 @@ func show_screen(id: StringName) -> void:
 	current_screen_id = id
 	var active: Control = screens[id]
 	if id == &"battle" and active.has_method("reset_battle"):
-		active.call("reset_battle")
+		# Start a fresh board only for a new/ended encounter; if a battle is still
+		# in progress and the player merely switched screens, keep its state intact.
+		if not session.battle_session_active or bool(active.get("finished")):
+			active.call("reset_battle")
+			session.battle_session_active = true
+		elif active.has_method("refresh"):
+			active.call("refresh")
 	elif active.has_method("refresh"):
 		active.call("refresh")
+
+
+func save_progress() -> bool:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm == null or not sm.has_method("save_session_game"):
+		return false
+	var result: Dictionary = sm.call("save_session_game", session)
+	var ok := bool(result.get("ok", false))
+	if ok:
+		session.log_event("进度已保存（第 %d 天，金币 %d）。" % [
+			int(GameState.get_cycle_state().current_day), int(GameState.get_cycle_state().gold)
+		])
+	else:
+		session.log_event("保存失败：%s" % str(result.get("reason", &"unknown")))
+	_refresh_visible_screen()
+	return ok
+
+
+func load_progress() -> bool:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm == null or not sm.has_method("load_session_game"):
+		return false
+	if not sm.has_method("has_save") or not bool(sm.call("has_save")):
+		session.log_event("没有可读取的存档。")
+		_refresh_visible_screen()
+		return false
+	var result: Dictionary = sm.call("load_session_game", session)
+	if not bool(result.get("ok", false)):
+		session.log_event("读档失败（已隔离异常存档）：%s" % str(result.get("reason", &"unknown")))
+		_refresh_visible_screen()
+		return false
+
+	# Restored run resumes from town overview; never re-enter a half-loaded battle.
+	session.battle_session_active = false
+	QuestManager.register_quest_templates(session.quest_templates)
+	for key in screens:
+		if screens[key].has_method("refresh"):
+			screens[key].call("refresh")
+	if String(result.get("warning", "")) == "invalid_sidecar":
+		session.log_event("读档成功，但运行时快照损坏，队伍状态使用当前值。")
+	session.log_event("读档成功：第 %d 轮回 / 第 %d 天。" % [
+		int(GameState.get_cycle_state().cycle_number), int(GameState.get_cycle_state().current_day)
+	])
+	show_screen(&"town")
+	return true
+
+
+func _refresh_visible_screen() -> void:
+	if screens.has(current_screen_id) and screens[current_screen_id].has_method("refresh"):
+		screens[current_screen_id].call("refresh")
 
 
 func _on_navigate(id: StringName) -> void:

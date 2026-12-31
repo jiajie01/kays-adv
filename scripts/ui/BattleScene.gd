@@ -67,6 +67,18 @@ var _interrupt_fx_count: int = 0
 var _hitstop_count: int = 0
 var _shake_count: int = 0
 var _last_fx_event: Dictionary = {}
+# Hitstop / shake / float-text orchestration state (presentation only)
+var _hitstop_batch_running: bool = false
+var _hitstop_active: bool = false
+var _hitstop_pending_duration: float = 0.0
+var _hitstop_pending_amplitude: float = 0.0
+var _last_hitstop_duration: float = 0.0
+var _paused_fx_tweens: Array[Tween] = []
+var _flash_overlays: Dictionary = {}
+var _shake_origin: Vector2 = Vector2.ZERO
+var _shake_running: bool = false
+var _float_text_spawn_count: int = 0
+var _last_float_text_cell: Vector2i = Vector2i(-1, -1)
 
 # O-03: round tracking. A round ends once every alive unit has completed one
 # counted AT turn; S-Craft follow-up turns popped from the interrupt queue are
@@ -94,9 +106,12 @@ func _ready() -> void:
 	_build_ui()
 	_begin_turn()
 	_clear_target_preview()
+	if not visibility_changed.is_connected(Callable(self, "_on_visibility_changed")):
+		visibility_changed.connect(Callable(self, "_on_visibility_changed"))
 
 
 func reset_battle() -> void:
+	_cancel_feedback_transients()
 	selected_skill_index = SLOT_BASIC
 	_hovered_skill_index = HOVER_NONE
 	_hover_at_tags.clear()
@@ -107,7 +122,28 @@ func reset_battle() -> void:
 	_setup_combat()
 	_begin_turn()
 	_clear_target_preview()
-	_refresh_at_bar()
+	_refresh_ui()
+
+
+func _cancel_feedback_transients() -> void:
+	if _shake_tween != null and _shake_tween.is_valid():
+		_shake_tween.kill()
+	_shake_tween = null
+	if _shake_running:
+		position = _shake_origin
+		_shake_running = false
+	for tw in _paused_fx_tweens:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_paused_fx_tweens.clear()
+	_hitstop_batch_running = false
+	_hitstop_active = false
+	_hitstop_pending_duration = 0.0
+	_hitstop_pending_amplitude = 0.0
+	_restore_flash_cells()
+	if _fx_layer != null and is_instance_valid(_fx_layer):
+		for child in _fx_layer.get_children():
+			child.queue_free()
 
 
 func _setup_combat() -> void:
@@ -316,9 +352,9 @@ func _build_ui() -> void:
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	_fx_layer = Control.new()
-	_fx_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_fx_layer)
+	_fx_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_refresh_ui()
 
 
@@ -502,6 +538,7 @@ func _compute_hover_at_tags(order: Array[Dictionary]) -> Dictionary:
 	var allows_ally := bool(spec.get("friendly_fire", false))
 
 	var origin := board.get_unit_cell(active_actor)
+	var actor_facing := CombatResolver.get_facing(actor)
 	var candidate_cells: Array[Vector2i] = []
 	if _hovered_cell.x >= 0 and board.is_in_bounds(_hovered_cell):
 		candidate_cells.append(_hovered_cell)
@@ -523,7 +560,7 @@ func _compute_hover_at_tags(order: Array[Dictionary]) -> Dictionary:
 	var shape: StringName = spec.get("shape", &"single")
 	var radius := int(spec.get("radius", 1))
 	for c in candidate_cells:
-		for entry in board.get_aoe_cells(origin, c, shape, radius):
+		for entry in board.get_aoe_cells(origin, c, shape, radius, actor_facing):
 			var uid := board.get_unit_at(entry["cell"])
 			if uid == &"" or not unit_states.has(uid) or int(unit_states[uid].get("hp", 0)) <= 0:
 				continue
@@ -607,6 +644,15 @@ func _on_skill_hover(index: int) -> void:
 	_hovered_skill_index = index
 	_refresh_at_bar()
 	_apply_target_preview()
+	# Coordinate skill-hover feedback with target preview: when no cell is hovered
+	# yet, explain which skill is driving the AT tags and invite cell hover.
+	if _hovered_cell.x < 0 and _preview_label != null:
+		var preview_spec := _spec_for_slot(_current_preview_skill_index())
+		if not preview_spec.is_empty():
+			_preview_label.text = "技能预览：%s（CP %d）· 悬停目标格查看精确范围/推拉与 AT 影响" % [
+				str(preview_spec.get("name", "普通攻击")), int(preview_spec.get("cp_cost", 0))
+			]
+	_at_bar.tooltip_text = "AT 悬停预览 · 标签来源：全体潜在目标（悬停目标格可精确到指定 AoE）" if _hovered_cell.x < 0 else "AT 悬停预览 · 标签来源：目标格 (%d, %d) 的精确 AoE" % [_hovered_cell.x, _hovered_cell.y]
 
 
 func _on_skill_unhover() -> void:
@@ -619,6 +665,8 @@ func _on_cell_hover(cell: Vector2i) -> void:
 	_hovered_cell = cell
 	_apply_target_preview()
 	_refresh_at_bar()
+	if _at_bar != null:
+		_at_bar.tooltip_text = "AT 悬停预览 · 标签来源：目标格 (%d, %d) 的精确 AoE" % [cell.x, cell.y]
 
 
 func _on_cell_unhover(cell: Vector2i) -> void:
@@ -666,6 +714,10 @@ func _apply_target_preview() -> void:
 	var desc := "◎ 范围预览：%s | AoE %d 格" % [
 		str(spec.get("name", "普通攻击")), _preview_aoe_cells.size()
 	]
+	var skill_cost := int(spec.get("cp_cost", 0))
+	var actor_cp := int(actor.get("cp", 0))
+	if actor_cp < skill_cost:
+		desc += " | CP 不足 (%d/%d)，无 AT 变化预览" % [actor_cp, skill_cost]
 	# O-04: facing-based back attack hint (hostile target only).
 	if target_uid != &"" and unit_states.has(target_uid) and target_uid != active_actor:
 		var target_is_player := bool(unit_states[target_uid].get("is_player", false))
@@ -781,19 +833,23 @@ func _on_combat_event(ev: Dictionary) -> void:
 	match ev_type:
 		&"damage":
 			_damage_fx_count += 1
-			_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "-%d" % int(ev.get("amount", 0)), Color(1.0, 0.35, 0.3), 17)
+			var dmg_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
+			_trigger_hitstop(0.06, 3.0)
+			_flash_target_cell(dmg_cell)
+			_spawn_float_text(dmg_cell, "-%d" % int(ev.get("amount", 0)), Color(1.0, 0.35, 0.3), 17)
 			if bool(ev.get("back_attack", false)):
 				_back_attack_fx_count += 1
-				_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "背击!", Color(1.0, 0.62, 0.3), 15)
+				_spawn_float_text(dmg_cell, "背击!", Color(1.0, 0.62, 0.3), 15)
 			if bool(ev.get("crit", false)):
 				_crit_fx_count += 1
-				_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "CRIT!", Color(1.0, 0.88, 0.35), 16)
-			_trigger_hitstop(0.06, 3.0)
+				_spawn_float_text(dmg_cell, "CRIT!", Color(1.0, 0.88, 0.35), 16)
 		&"cast_interrupted":
 			_interrupt_fx_count += 1
-			_spawn_float_text(ev.get("fx_cell", Vector2i(-1, -1)), "INTERRUPT!", Color(1.0, 0.78, 0.25), 18)
-			_spawn_banner("INTERRUPT!")
+			var int_cell: Vector2i = ev.get("fx_cell", Vector2i(-1, -1))
 			_trigger_hitstop(0.1, 6.0)
+			_flash_target_cell(int_cell)
+			_spawn_float_text(int_cell, "INTERRUPT!", Color(1.0, 0.78, 0.25), 18)
+			_spawn_banner("INTERRUPT!")
 
 
 func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: int) -> void:
@@ -810,13 +866,27 @@ func _spawn_float_text(cell: Vector2i, text: String, color: Color, font_size: in
 	label.add_theme_constant_override("outline_size", 3)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.add_child(label)
-	var start := view.get_global_rect().get_center() - Vector2(24.0, 10.0)
+	# Convert global rect center into _fx_layer-local coordinates so float text
+	# always lands on the struck tile regardless of panel margins.
+	var local_center := view.get_global_rect().get_center() - _fx_layer.get_global_rect().position
+	var start := local_center - Vector2(24.0, 10.0)
 	label.position = start
+	_float_text_spawn_count += 1
+	_last_float_text_cell = cell
 	var tween := create_tween()
 	tween.set_parallel(true)
 	tween.tween_property(label, "position", start - Vector2(0.0, 36.0), 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tween.tween_property(label, "modulate:a", 0.0, 0.65).set_delay(0.2)
-	tween.chain().tween_callback(label.queue_free)
+	var label_ref: WeakRef = weakref(label)
+	tween.chain().tween_callback(func() -> void:
+		var target: Node = label_ref.get_ref() as Node
+		if target != null and is_instance_valid(target):
+			target.queue_free()
+	)
+	if _hitstop_batch_running:
+		# Freeze float animation during hitstop so it bursts together with shake.
+		tween.pause()
+		_paused_fx_tweens.append(tween)
 
 
 func _spawn_banner(text: String) -> void:
@@ -829,34 +899,121 @@ func _spawn_banner(text: String) -> void:
 	banner.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
 	banner.add_theme_constant_override("outline_size", 4)
 	banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	banner.offset_top = 70.0
+	banner.offset_left = -150.0
+	banner.offset_right = 150.0
+	banner.offset_top = 64.0
+	banner.offset_bottom = 100.0
+	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fx_layer.add_child(banner)
 	var tween := create_tween()
 	tween.tween_property(banner, "modulate:a", 0.0, 0.85).set_delay(0.25)
-	tween.chain().tween_callback(banner.queue_free)
+	var banner_ref: WeakRef = weakref(banner)
+	tween.chain().tween_callback(func() -> void:
+		var target: Node = banner_ref.get_ref() as Node
+		if target != null and is_instance_valid(target):
+			target.queue_free()
+	)
+	if _hitstop_batch_running:
+		tween.pause()
+		_paused_fx_tweens.append(tween)
 
 
+func _flash_target_cell(cell: Vector2i) -> void:
+	if cell.x < 0 or not _cell_views.has(cell):
+		return
+	var view: Button = _cell_views[cell]
+	if not is_instance_valid(view):
+		return
+	if _flash_overlays.has(cell) and is_instance_valid(_flash_overlays[cell]):
+		return
+	# Overlay rect avoids fighting UnitView.modulate (owned by _refresh_ui / apply_preview).
+	var overlay := ColorRect.new()
+	overlay.color = Color(1.0, 1.0, 1.0, 0.42)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view.add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_flash_overlays[cell] = overlay
+
+
+func _restore_flash_cells() -> void:
+	for cell in _flash_overlays.keys():
+		var overlay: ColorRect = _flash_overlays[cell]
+		if overlay != null and is_instance_valid(overlay):
+			overlay.queue_free()
+	_flash_overlays.clear()
+
+
+## Hitstop: hold visual FX (float tweens paused + target flash held) for `duration`,
+## then release queued tweens and micro-shake together in one batch.
 func _trigger_hitstop(duration: float, amplitude: float) -> void:
 	_hitstop_count += 1
 	_shake_count += 1
-	if is_inside_tree():
-		call_deferred("_run_hitstop_shake", duration, amplitude)
-
-
-func _run_hitstop_shake(duration: float, amplitude: float) -> void:
+	_last_hitstop_duration = duration
 	if not is_inside_tree():
 		return
-	await get_tree().create_timer(duration).timeout
+	_hitstop_pending_duration = maxf(_hitstop_pending_duration, duration)
+	_hitstop_pending_amplitude = maxf(_hitstop_pending_amplitude, amplitude)
+	if _hitstop_batch_running:
+		return
+	_hitstop_batch_running = true
+	_hitstop_active = true
+	_run_hitstop_batch()
+
+
+func _run_hitstop_batch() -> void:
+	var wait_sec := maxf(0.01, _hitstop_pending_duration)
+	_hitstop_pending_duration = 0.0
+	await get_tree().create_timer(wait_sec).timeout
 	if not is_inside_tree():
 		return
-	if _shake_tween != null:
+	_hitstop_active = false
+	_hitstop_batch_running = false
+	var amp := maxf(_hitstop_pending_amplitude, 0.0)
+	_hitstop_pending_amplitude = 0.0
+	for tw in _paused_fx_tweens:
+		if tw != null and tw.is_valid():
+			tw.play()
+	_paused_fx_tweens.clear()
+	_restore_flash_cells()
+	_start_shake(amp if amp > 0.0 else 3.0)
+
+
+func _start_shake(amplitude: float) -> void:
+	if not is_inside_tree():
+		return
+	if _shake_running and _shake_tween != null and _shake_tween.is_valid():
 		_shake_tween.kill()
-	var origin := Vector2.ZERO
+		position = _shake_origin
+	if not _shake_running:
+		_shake_origin = position
+	_shake_running = true
+	var origin := _shake_origin
 	_shake_tween = create_tween()
 	_shake_tween.tween_property(self, "position", origin + Vector2(amplitude, -amplitude * 0.4), 0.05)
 	_shake_tween.tween_property(self, "position", origin + Vector2(-amplitude * 0.8, amplitude * 0.3), 0.05)
 	_shake_tween.tween_property(self, "position", origin, 0.06)
+	_shake_tween.tween_callback(Callable(self, "_on_shake_finished"))
+
+
+func _on_shake_finished() -> void:
+	position = _shake_origin
+	_shake_running = false
+
+
+func _run_hitstop_shake(duration: float, amplitude: float) -> void:
+	# Kept for compatibility: delegates to the batch hitstop scheduler.
+	_trigger_hitstop(duration, amplitude)
+
+
+func _on_visibility_changed() -> void:
+	if visible or board == null or at_queue == null:
+		return
+	# Leaving the battle screen drops stale hover state so returning never shows
+	# a mismatched AT preview or stale AoE ring from a previous screen.
+	_hovered_skill_index = HOVER_NONE
+	_clear_target_preview()
+	_refresh_at_bar()
 
 
 func _terrain_glyph(t: int) -> String:
@@ -1149,6 +1306,7 @@ func _end_battle(victory: bool) -> void:
 	GameState.get_cycle_state().gold += gold
 	_sync_roster_from_battle()
 	session.pending_boss_id = &""
+	session.battle_session_active = false
 	session.log_event("战斗%s，获得 %d 金币。" % ["胜利" if victory else "失利", gold])
 	_append_log("战斗%s！返回迷宫走廊。" % ["胜利" if victory else "失利"])
 	EventBus.battle_ended.emit(battle_result)
@@ -1179,6 +1337,7 @@ func _on_retreat() -> void:
 	battle_result["light_tier"] = str(_light_modifiers.get("tier", "bright"))
 	_sync_roster_from_battle()
 	session.pending_boss_id = &""
+	session.battle_session_active = false
 	session.log_event("从战斗中撤退。")
 	EventBus.battle_ended.emit(battle_result)
 	navigate.emit(&"dungeon")

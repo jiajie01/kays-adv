@@ -17,6 +17,8 @@ var retreats: int = 0
 var last_battle_result: Dictionary = {}
 ## T-20: set by DungeonMap when stepping onto the boss node; consumed by BattleScene.
 var pending_boss_id: StringName = &""
+## True while an unfinished battle instance should be preserved across screen switches.
+var battle_session_active: bool = false
 var event_log: Array[String] = []
 
 
