@@ -9,6 +9,7 @@ func _initialize() -> void:
 	_test_torch_consumes_supply()
 	_test_hidden_event_determinism()
 	_test_camp_rest_and_supply_guard()
+	_test_v306_facility_and_inheritance_curve()
 
 	print("=== Dungeon Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -107,3 +108,42 @@ func _test_camp_rest_and_supply_guard() -> void:
 	_assert_eq(int(roster[1]["hp"]), 40, "hp clamped to max_hp")
 	_assert_eq(int(roster[1]["stress"]), 0, "stress clamped to zero")
 	_assert_false(str(ok["dialogue"]).is_empty(), "companion dialogue provided")
+
+## V3-06: sanitarium deep therapy curve (Lv3 only) and reputation legacy inheritance rate.
+func _test_v306_facility_and_inheritance_curve() -> void:
+	var st := CycleStateData.new()
+	st.building_levels = {"sanitarium": 1, "guild_board": 1, "forge": 1}
+	var eff1: Dictionary = FacilitySystem.get_effects(st)
+	_assert_eq(float(eff1["camp_deep_stress_relief_pct"]), 0.0, "V3-06 Lv1 deep stress relief is 0")
+	_assert_true(is_equal_approx(float(eff1["legacy_inherit_rate"]), 0.5), "V3-06 Lv1 guild legacy inherit rate is 50%")
+
+	st.building_levels["sanitarium"] = 3
+	st.building_levels["guild_board"] = 3
+	var eff3: Dictionary = FacilitySystem.get_effects(st)
+	_assert_true(is_equal_approx(float(eff3["camp_deep_stress_relief_pct"]), 0.10), "V3-06 Lv3 sanitarium grants 10% deep stress relief")
+	_assert_true(is_equal_approx(float(eff3["quest_gold_mult"]), 1.2), "V3-06 guild Lv3 quest gold mult remains locked at 1.2")
+	_assert_true(is_equal_approx(float(eff3["legacy_inherit_rate"]), 0.6), "V3-06 guild Lv3 raises legacy inherit rate to 60%")
+
+	# CampResolver: Lv2 behavior unchanged, Lv3 applies extra deep relief.
+	st.building_levels["sanitarium"] = 2
+	var r2: Array[Dictionary] = [{"id": &"h1", "hp": 10, "max_hp": 40, "stress": 70}]
+	CampResolver.new().resolve_rest(r2, 3, null, FacilitySystem.get_effects(st))
+	_assert_eq(int(r2[0]["stress"]), 45, "V3-06 sanitarium Lv2 camp stress relief still exact (70 -> 45)")
+	st.building_levels["sanitarium"] = 3
+	var r3: Array[Dictionary] = [{"id": &"h1", "hp": 10, "max_hp": 40, "stress": 70}]
+	CampResolver.new().resolve_rest(r3, 3, null, FacilitySystem.get_effects(st))
+	# After flat 30 relief -> 40 remaining, 10% deep relief -> -4 -> 36 stress.
+	_assert_eq(int(r3[0]["stress"]), 36, "V3-06 sanitarium Lv3 deep therapy reduces stress 70 -> 36")
+
+	# Reputation -> legacy tokens settlement curve (50% base vs 60% guild Lv3).
+	st.reputation = 200
+	st.legacy_tokens = 7
+	var plan1: Dictionary = FacilitySystem.compute_reputation_inheritance(st)
+	_assert_eq(int(plan1["legacy_gain"]), 6, "V3-06 guild Lv3 converts 200 rep at 60% into 6 legacy tokens (120/20)")
+	st.building_levels["guild_board"] = 1
+	var plan_base: Dictionary = FacilitySystem.compute_reputation_inheritance(st)
+	_assert_eq(int(plan_base["legacy_gain"]), 5, "V3-06 baseline guild converts 200 rep at 50% into 5 legacy tokens (100/20)")
+	var gain := FacilitySystem.settle_reputation_inheritance(st)
+	_assert_eq(gain, 5, "V3-06 settlement returns realized legacy gain")
+	_assert_eq(st.legacy_tokens, 12, "V3-06 legacy tokens accumulated into permanent meta field")
+	_assert_eq(st.reputation, 0, "V3-06 reputation consumed at cycle legacy settlement")

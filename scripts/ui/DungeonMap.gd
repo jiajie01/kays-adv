@@ -42,7 +42,7 @@ func _ready() -> void:
 	UiBuilder.add_button(actions, "前进（消耗光照与 1 天）", Callable(self, "_on_advance"), "primary")
 	UiBuilder.add_button(actions, "点火把（-1 补给 / +25 光照）", Callable(self, "_on_torch"), "ally")
 	_camp_button = UiBuilder.add_button(actions, "营地休整", Callable(self, "_on_camp"), "craft")
-	UiBuilder.add_button(actions, "撤退（保留 80% 金币）", Callable(self, "_on_retreat"), "danger")
+	UiBuilder.add_button(actions, "撤退（损失 20% 本趟收益）", Callable(self, "_on_retreat"), "danger")
 	_continue_battle_button = UiBuilder.add_button(actions, "继续战斗", Callable(self, "_on_continue_battle"), "craft")
 	_continue_battle_button.name = "ContinueBattleButton"
 	UiBuilder.add_button(actions, "返回据点", Callable(self, "_on_back_town"), "normal")
@@ -122,6 +122,7 @@ func _refresh_route_cards() -> void:
 
 
 func _on_advance() -> void:
+	session.expedition_active = true
 	var step := session.light_system.advance_step(true)
 	session.set_supplies(int(step["supplies"]))
 	GameState.advance_days(1)
@@ -131,6 +132,7 @@ func _on_advance() -> void:
 	])
 
 	if session.current_node >= session.dungeon_nodes.size():
+		session.expedition_active = false
 		session.log_event("走出迷宫，返回据点。")
 		navigate.emit(&"town")
 		return
@@ -157,10 +159,14 @@ func _on_advance() -> void:
 				return
 			session.log_event("抵达营火节点，可生火休整。")
 		&"treasure":
-			var gold := 80
+			var gold := session.claim_treasure_gold(session.current_node, int(GameState.get_cycle_state().cycle_number))
 			GameState.get_cycle_state().gold += gold
-			session.log_event("在密室获得 %d 金币。" % gold)
+			if gold > 0:
+				session.log_event("在密室获得 %d 金币（本趟收益累计 %d）。" % [gold, session.run_gold_earned])
+			else:
+				session.log_event("密室已被搜刮过，没有额外金币。")
 		&"exit":
+			session.expedition_active = false
 			session.log_event("抵达出口，返回据点。")
 			navigate.emit(&"town")
 	refresh()
@@ -214,9 +220,9 @@ func _on_camp() -> void:
 
 func _on_retreat() -> void:
 	var st: CycleStateData = GameState.get_cycle_state()
-	st.gold = int(round(st.gold * 0.8))
+	var res := session.apply_retreat_settlement(st)
 	session.retreats += 1
-	session.pending_boss_id = &""
-	session.log_event("主动撤退，保留 80%% 金币（当前 %d）。" % st.gold)
-	session.current_node = 0
+	session.log_event("主动撤退：扣除本趟收益 20%% 税款 %d 金币（据点存款不受影响，当前 %d）。" % [
+		int(res["tax"]), int(res["gold_after"])
+	])
 	navigate.emit(&"town")

@@ -9,11 +9,11 @@ id = &"gale_hook_break"
 skill_name = "破阵钩锁"
 role_tag = &"displacement_interrupt"
 cp_cost = 30
-cp_gain_on_hit = 10
+cp_gain_on_hit = 14
 delay_at = 20.0
 damage_ratio = 0.9
-stress_delta = 4
+stress_delta = 5
 shape = &"line"
 radius = 2
 push_distance = -2
-notes = "希尔战技 1：负值表示拉拽（Pull）；拉动 >=2 格可打断敌方读条并触发撞墙/陷阱联动。"
+notes = "希尔战技 1：负值表示拉拽（Pull）；拉动 >=2 格或拉撞墙/障碍冲击均可打断读条，命中回 14 CP 支持拉扯循环。"

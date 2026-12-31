@@ -16,6 +16,9 @@ const ATK_MULTIPLIER_P1: float = 1.0
 const ATK_MULTIPLIER_P2: float = 1.1
 const ATK_MULTIPLIER_P3: float = 1.25
 const COUNTER_DAMAGE_RATIO: float = 1.3
+## V3-05: counter-attack AT delay tuning (damage multipliers above stay locked).
+const COUNTER_DELAY_AT_P2: float = 12.0
+const COUNTER_DELAY_AT_P3: float = 18.0
 
 const BOSS_ABYSS_WARDEN: Dictionary = {
 	"id": &"boss_abyss_warden",
@@ -144,3 +147,27 @@ func boss_attack_spec(base: Dictionary, is_counter: bool) -> Dictionary:
 		ratio *= COUNTER_DAMAGE_RATIO
 	spec["damage_ratio"] = float(base.get("damage_ratio", 1.0)) * ratio
 	return spec
+
+
+## V3-05: tactical counter-action spec used on the battlefield. Damage ratio is
+## delegated to boss_attack_spec (so multiplier math is unchanged); counters also
+## carry phase-appropriate AT pressure and P3 radial shockwave geometry, telegraphed
+## via describe_counter_rule() in BattleScene logs.
+func boss_action_spec(base: Dictionary, is_counter: bool) -> Dictionary:
+	var spec := boss_attack_spec(base, is_counter)
+	if is_counter:
+		spec["delay_at"] = COUNTER_DELAY_AT_P2 if phase < 3 else COUNTER_DELAY_AT_P3
+		if phase >= 3:
+			spec["shape"] = &"cross"
+			spec["radius"] = 1
+	return spec
+
+
+func describe_counter_rule() -> String:
+	match phase:
+		2:
+			return "反制：每轮 1 次 S 技插队还击（单体攻击，附加 AT-12 延迟）"
+		3:
+			return "终末反制：不限次 S 技反制 + 十字震荡（AT-18），请保留打断/拉扯应对"
+		_:
+			return "未进入反制阶段（HP<=60% 后解锁反制）"

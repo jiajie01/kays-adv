@@ -160,6 +160,12 @@ func capture_session_snapshot(session) -> Dictionary:
 		"battles_won": int(session.battles_won),
 		"retreats": int(session.retreats),
 		"pending_boss_id": str(session.pending_boss_id),
+		# V3-06 anti-farming / expedition economy state persisted alongside .tres
+		"expedition_active": bool(session.expedition_active),
+		"claimed_treasures": session.claimed_treasures.duplicate(true),
+		"cleared_battle_loot": session.cleared_battle_loot.duplicate(true),
+		"run_gold_earned": int(session.run_gold_earned),
+		"economy_cycle_number": int(session.economy_cycle_number),
 	}
 
 
@@ -195,6 +201,18 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	session.battles_won = maxi(0, int(snap.get("battles_won", 0)))
 	session.retreats = maxi(0, int(snap.get("retreats", 0)))
 	session.pending_boss_id = StringName(str(snap.get("pending_boss_id", "")))
+	# V3-06: restore anti-farming / expedition economy fields (optional for legacy saves).
+	session.expedition_active = bool(snap.get("expedition_active", false))
+	if snap.get("claimed_treasures") is Dictionary:
+		session.claimed_treasures.clear()
+		for k in (snap["claimed_treasures"] as Dictionary).keys():
+			session.claimed_treasures[str(k)] = bool(snap["claimed_treasures"][k])
+	if snap.get("cleared_battle_loot") is Dictionary:
+		session.cleared_battle_loot.clear()
+		for k2 in (snap["cleared_battle_loot"] as Dictionary).keys():
+			session.cleared_battle_loot[str(k2)] = bool(snap["cleared_battle_loot"][k2])
+	session.run_gold_earned = maxi(0, int(snap.get("run_gold_earned", 0)))
+	session.economy_cycle_number = maxi(1, int(snap.get("economy_cycle_number", session.economy_cycle_number)))
 	return true
 
 

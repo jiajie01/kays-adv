@@ -56,6 +56,9 @@ func refresh() -> void:
 	var heal_pct := int(round((CampResolver.HEAL_RATIO + float(eff.get("camp_heal_bonus", 0.0))) * 100.0))
 	var relief := CampResolver.STRESS_RELIEF + int(eff.get("camp_stress_bonus", 0))
 	_rule_label.text = "营地生火（消耗 1 补给与 1 天，全队回复 %d%% 最大 HP、降低 %d 压力）" % [heal_pct, relief]
+	var deep_pct := float(eff.get("camp_deep_stress_relief_pct", 0.0))
+	if deep_pct > 0.0:
+		_rule_label.text += "，深度疗养额外清除剩余压力 %d%%" % int(round(deep_pct * 100.0))
 	_refresh_party_rows()
 	if _party_strip != null:
 		_party_strip.refresh_from_roster(session.roster)

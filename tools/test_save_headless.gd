@@ -32,7 +32,7 @@ func _clean_user_save() -> void:
 	var dir: DirAccess = DirAccess.open("user://")
 	if dir == null:
 		return
-	for file_name in ["save_slot_1.tres", CORRUPT_BACKUP_NAME]:
+	for file_name in ["save_slot_1.tres", CORRUPT_BACKUP_NAME, "save_slot_1.session.json"]:
 		if dir.file_exists(file_name):
 			dir.remove(file_name)
 
@@ -162,6 +162,8 @@ func _run_tests() -> void:
 	_assert_eq((cycle_loaded["state"] as CycleStateData).current_day, 1, "cycle local day reset in save")
 	_assert_eq((cycle_loaded["state"] as CycleStateData).quest_states.size(), 0, "cycle local quests cleared in save")
 
+	_test_v306_antifarming_and_dual_save_consistency()
+
 	_clean_user_save()
 
 	print("=== SaveManager Headless Self-Test Summary ===")
@@ -169,3 +171,96 @@ func _run_tests() -> void:
 	for msg in _failures:
 		push_error("FAIL: %s" % msg)
 	quit(1 if not _failures.is_empty() else 0)
+
+
+## V3-06: anti-farming rules + save_slot_1.tres / save_slot_1.session.json consistency.
+func _test_v306_antifarming_and_dual_save_consistency() -> void:
+	_clean_user_save()
+	var gs: Node = root.get_node_or_null("GameState")
+	var prev_state: CycleStateData = gs.call("get_cycle_state") if gs != null else null
+
+	var st := CycleStateData.new()
+	st.cycle_number = 1
+	st.current_day = 3
+	st.gold = 500
+	st.reputation = 80
+	st.building_levels = {"sanitarium": 3, "guild_board": 2, "forge": 1}
+	if gs != null:
+		gs.call("set_cycle_state", st)
+
+	var session := GameSession.new()
+	session.current_node = 3
+	session.expedition_active = true
+	session.set_supplies(4)
+	session.light_system.light = 65
+	session.roster[0]["hp"] = 31
+	session.roster[0]["cp"] = 42
+	session.roster[0]["stress"] = 28
+
+	# Anti-farming: treasure once per cycle, repeat battle loot 0, defeat loot 0.
+	_assert_eq(session.claim_treasure_gold(3, 1), 80, "V3-06 first treasure claim grants 80 gold")
+	_assert_eq(session.claim_treasure_gold(3, 1), 0, "V3-06 second treasure claim grants 0 (no chest loop)")
+	st.gold += 80
+	_assert_eq(int(session.claim_battle_loot(true, &"", 3, 1)["gold"]), 60, "V3-06 first node win grants 60 loot")
+	var repeat_loot: Dictionary = session.claim_battle_loot(true, &"", 3, 1)
+	_assert_eq(int(repeat_loot["gold"]), 0, "V3-06 repeat win on same node grants 0 gold")
+	_assert_true(bool(repeat_loot["repeat"]), "V3-06 repeat win flagged as repeat")
+	_assert_eq(int(session.claim_battle_loot(false, &"", 2, 1)["gold"]), 0, "V3-06 battle defeat grants 0 gold")
+	st.gold += 60
+	_assert_eq(int(st.gold), 640, "V3-06 gold before save is 500+80+60=640")
+	_assert_eq(int(session.run_gold_earned), 140, "V3-06 unbanked expedition loot tracked at 140")
+
+	# Save both .tres and .session.json, then mutate and load back.
+	var save_res: Dictionary = sm.call("save_session_game", session, st)
+	_assert_true(bool(save_res["ok"]), "V3-06 save_session_game writes default slot")
+	_assert_true(FileAccess.file_exists("user://save_slot_1.tres"), "V3-06 save_slot_1.tres exists")
+	_assert_true(FileAccess.file_exists("user://save_slot_1.session.json"), "V3-06 session.json sidecar exists")
+
+	st.gold = 15
+	st.reputation = 0
+	session.claimed_treasures.clear()
+	session.cleared_battle_loot.clear()
+	session.run_gold_earned = 0
+	session.current_node = -1
+	session.roster[0]["hp"] = 1
+
+	var load_res: Dictionary = sm.call("load_session_game", session)
+	_assert_true(bool(load_res["ok"]) and bool(load_res["session_restored"]), "V3-06 load_session_game restores .tres and sidecar")
+	var loaded_res: Dictionary = sm.call("load_game")
+	var loaded_state := loaded_res["state"] as CycleStateData
+	var live_state: CycleStateData = gs.call("get_cycle_state") if gs != null else loaded_state
+	_assert_eq(int(loaded_state.gold), 640, "V3-06 direct .tres load restores exact saved gold 640")
+	_assert_eq(int(live_state.gold), 640, "V3-06 GameState gold matches .tres after session load")
+	_assert_eq(int(live_state.reputation), 80, "V3-06 GameState reputation restored from .tres")
+	_assert_eq(int(live_state.building_levels.get("sanitarium", 0)), 3, "V3-06 building levels restored from .tres")
+	_assert_eq(int(session.current_node), 3, "V3-06 sidecar current_node restored to 3")
+	_assert_eq(int(session.light_system.supplies), 4, "V3-06 sidecar supplies restored to 4")
+	_assert_eq(int(session.light_system.light), 65, "V3-06 sidecar light restored to 65")
+	_assert_eq(int(session.roster[0]["hp"]), 31, "V3-06 sidecar roster HP restored to 31")
+	_assert_eq(int(session.roster[0]["cp"]), 42, "V3-06 sidecar roster CP restored to 42")
+	_assert_eq(int(session.roster[0]["stress"]), 28, "V3-06 sidecar roster stress restored to 28")
+	_assert_eq(int(session.run_gold_earned), 140, "V3-06 sidecar run_gold_earned restored to 140")
+	_assert_true(bool(session.claimed_treasures.get("3", false)) and bool(session.cleared_battle_loot.get("node_3", false)),
+		"V3-06 anti-farming claim flags survive save/load")
+	_assert_eq(session.claim_treasure_gold(3, 1), 0, "V3-06 treasure remains unclaimable after reload (no reload exploit)")
+
+	# Town entry mid-expedition does not reset node (no free rewind).
+	session.current_node = 2
+	session.expedition_active = true
+	var town: Control = load("res://scenes/town/TownHub.tscn").instantiate()
+	town.set("session", session)
+	town.call("_on_enter_dungeon")
+	_assert_eq(int(session.current_node), 2, "V3-06 town enter dungeon mid-expedition keeps node (no free rewind)")
+	town.free()
+
+	# Unified retreat tax only deducts 20% of unbanked run loot (town savings safe).
+	session.run_gold_earned = 140
+	var ret: Dictionary = session.apply_retreat_settlement(live_state)
+	_assert_eq(int(ret["tax"]), 28, "V3-06 retreat tax is 28 (20% of 140 run loot, not 20% of 640 total gold)")
+	_assert_eq(int(live_state.gold), 612, "V3-06 gold after retreat tax is 640-28=612 (town savings protected)")
+	_assert_eq(int(session.current_node), -1, "V3-06 retreat resets current_node to -1")
+	_assert_true(not session.expedition_active and not session.battle_session_active, "V3-06 retreat clears active flags")
+
+	if gs != null and prev_state != null:
+		gs.call("set_cycle_state", prev_state)
+	_clean_user_save()

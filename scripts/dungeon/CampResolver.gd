@@ -38,6 +38,9 @@ func resolve_rest(
 		rng = RandomNumberGenerator.new()
 	var heal_ratio := maxf(0.0, HEAL_RATIO + float(bonuses.get("camp_heal_bonus", 0.0)))
 	var stress_relief := maxi(0, STRESS_RELIEF + int(bonuses.get("camp_stress_bonus", 0)))
+	# V3-06: sanitarium Lv3 deep therapy trims a fraction of remaining stress.
+	# Defaults to 0 so Lv1/Lv2 heal and stress relief stay exact.
+	var deep_pct := clampf(float(bonuses.get("camp_deep_stress_relief_pct", 0.0)), 0.0, 1.0)
 
 	var results: Array[Dictionary] = []
 	for unit in roster:
@@ -47,13 +50,16 @@ func resolve_rest(
 		var before_hp := int(unit.get("hp", 0))
 		var before_stress := int(unit.get("stress", 0))
 		var healed_hp := mini(max_hp, before_hp + maxi(1, int(round(max_hp * heal_ratio))))
-		var next_stress := clampi(before_stress - stress_relief, 0, MAX_STRESS)
+		var after_flat_stress := clampi(before_stress - stress_relief, 0, MAX_STRESS)
+		var deep_relief := int(floor(float(after_flat_stress) * deep_pct))
+		var next_stress := maxi(0, after_flat_stress - deep_relief)
 		unit["hp"] = healed_hp
 		unit["stress"] = next_stress
 		results.append({
 			"unit_id": StringName(str(unit.get("id", ""))),
 			"hp_gain": healed_hp - before_hp,
 			"stress_relief": before_stress - next_stress,
+			"deep_stress_relief": deep_relief,
 			"hp": healed_hp,
 			"stress": next_stress,
 		})

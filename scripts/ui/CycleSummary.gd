@@ -40,20 +40,29 @@ func refresh() -> void:
 		st.cycle_number, str(st.building_levels), str(st.hero_bond_levels),
 		str(st.permanent_flags), st.legacy_tokens
 	]
-	_local_label.text = "当前轮回（重置）：第 %d 天 / 金币 %d / 声望 %d / 世界旗标 %s / 委托 %d 项 / 胜场 %d / 撤退 %d" % [
-		st.current_day, st.gold, st.reputation, str(st.world_flags),
-		st.quest_states.size(), session.battles_won, session.retreats
+	var plan := FacilitySystem.compute_reputation_inheritance(st)
+	_local_label.text = "当前轮回（重置）：第 %d 天 / 金币 %d / 声望 %d（下轮按 %d%% 继承率折算，可转化为 +%d 遗产代币）/ 世界旗标 %s / 委托 %d 项 / 胜场 %d / 撤退 %d" % [
+		st.current_day, st.gold, st.reputation, int(round(float(plan["rate"]) * 100.0)), int(plan["legacy_gain"]),
+		str(st.world_flags), st.quest_states.size(), session.battles_won, session.retreats
 	]
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 6))
 	_log_label.text = "记录：\n" + "\n".join(tail)
 
 
 func _on_start_next_cycle() -> void:
+	# V3-06: convert cycle reputation into permanent legacy_tokens before reset
+	# (CycleManager itself keeps legacy_tokens untouched and resets reputation/gold).
+	var cur_state := GameState.get_cycle_state()
+	var gain := FacilitySystem.settle_reputation_inheritance(cur_state)
 	var next_state := CycleManager.start_next_cycle()
 	if next_state != null:
-		session.current_node = 0
+		session.current_node = -1
+		session.expedition_active = false
+		session.battle_session_active = false
+		session.pending_boss_id = &""
+		session.reset_economy_for_cycle(next_state.cycle_number)
 		session.light_system = LightSystem.new(LightSystem.MAX_LIGHT, GameSession.STARTING_SUPPLIES)
-		session.log_event("进入第 %d 轮回，天数与委托已重置。" % next_state.cycle_number)
+		session.log_event("遗产结算：声望转化为 +%d 遗产代币；进入第 %d 轮回，天数与委托已重置。" % [gain, next_state.cycle_number])
 	navigate.emit(&"town")
 
 

@@ -617,7 +617,8 @@ func _compute_hover_at_tags(order: Array[Dictionary]) -> Dictionary:
 	for uid in affected:
 		var snap: Dictionary = at_queue.get_entry_snapshot(uid)
 		var knock := _estimate_moved_tiles(uid, affected[uid], origin, spec)
-		var will_interrupt := bool(snap.get("is_casting", false)) and (stun or knock >= 2)
+		# V3-05: preview uses the exact same interrupt threshold + wall-slam rule as resolver.
+		var will_interrupt := bool(snap.get("is_casting", false)) and (stun or _preview_qualifies_knock(uid, affected[uid], origin, spec, knock))
 		if delay_at > 0.0:
 			if sim.apply_delay(uid, delay_at):
 				_add_at_tag(tags, uid, "DELAY")
@@ -840,6 +841,20 @@ func _preview_displacement(unit_id: StringName, step_dir: Vector2i, distance: in
 		report["moved_tiles"] += 1
 	report["final_cell"] = current
 	return report
+
+
+func _preview_qualifies_knock(unit_id: StringName, cell: Vector2i, origin: Vector2i, spec: Dictionary, moved: int) -> bool:
+	var push_dist := int(spec.get("push_distance", 0))
+	if push_dist == 0:
+		return false
+	var threshold := maxi(1, int(spec.get("interrupt_on_knockback_tiles", 2)))
+	if moved >= threshold:
+		return true
+	var dir := Vector2i(signi(cell.x - origin.x), signi(cell.y - origin.y))
+	if dir == Vector2i.ZERO:
+		dir = Vector2i.RIGHT if bool(unit_states.get(active_actor, {}).get("is_player", false)) else Vector2i.LEFT
+	var mode: StringName = &"push" if push_dist > 0 else &"pull"
+	return bool(_preview_displacement(unit_id, dir, absi(push_dist), mode).get("hit_wall", false))
 
 
 func _estimate_moved_tiles(unit_id: StringName, cell: Vector2i, origin: Vector2i, spec: Dictionary) -> int:
@@ -1166,9 +1181,9 @@ func _enemy_turn() -> void:
 	if target_cell.x >= 0:
 		var spec: Dictionary = BASIC_ATTACK
 		if active_actor == boss_id and boss_phase != null:
-			spec = boss_phase.boss_attack_spec(BASIC_ATTACK, _boss_counter_turn)
+			spec = boss_phase.boss_action_spec(BASIC_ATTACK, _boss_counter_turn)
 			if _boss_counter_turn:
-				_append_log("%s 发动反制插队！" % str(unit_states[active_actor].get("name", active_actor)))
+				_append_log("%s 发动反制插队！（%s）" % [str(unit_states[active_actor].get("name", active_actor)), boss_phase.describe_counter_rule()])
 			_boss_counter_turn = false
 		_execute_action(active_actor, spec, target_cell)
 	else:
@@ -1423,12 +1438,20 @@ func _end_battle(victory: bool) -> void:
 	if boss_id != &"":
 		battle_result["boss_id"] = boss_id
 	battle_result["light_tier"] = str(_light_modifiers.get("tier", "bright"))
-	var gold := 60 if victory else 10
+	# V3-06: no defeat gold and no repeat loot on the same cleared node -> no farm loop.
+	var cycle_num := int(GameState.get_cycle_state().cycle_number)
+	var loot: Dictionary = session.claim_battle_loot(victory, boss_id, session.current_node, cycle_num)
+	var gold := int(loot["gold"])
 	GameState.get_cycle_state().gold += gold
 	_sync_roster_from_battle()
 	session.pending_boss_id = &""
 	session.battle_session_active = false
-	session.log_event("战斗%s，获得 %d 金币。" % ["胜利" if victory else "失利", gold])
+	if gold > 0:
+		session.log_event("战斗胜利，获得战利品 %d 金币。" % gold)
+	elif bool(loot.get("repeat", false)):
+		session.log_event("战斗胜利，但该节点战利品已搜刮，不重复产出金币。")
+	else:
+		session.log_event("战斗失利，小队败退（无战利品）。")
 	_append_log("战斗%s！返回迷宫走廊。" % ["胜利" if victory else "失利"])
 	EventBus.battle_ended.emit(battle_result)
 	_refresh_ui()
@@ -1472,8 +1495,9 @@ func _on_retreat() -> void:
 		battle_result["boss_id"] = boss_id
 	battle_result["light_tier"] = str(_light_modifiers.get("tier", "bright"))
 	_sync_roster_from_battle()
-	session.pending_boss_id = &""
-	session.battle_session_active = false
-	session.log_event("从战斗中撤退。")
+	# V3-06: mid-battle retreat uses the exact same expedition tax as corridor retreat
+	# (eliminating battle-retreat tax avoidance).
+	var res := session.apply_retreat_settlement(GameState.get_cycle_state())
+	session.log_event("从战斗中撤退，扣除本趟收益税款 %d 金币。" % int(res["tax"]))
 	EventBus.battle_ended.emit(battle_result)
 	navigate.emit(&"dungeon")

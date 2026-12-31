@@ -63,6 +63,7 @@ func resolve_action(
 	var dmg_ratio: float = float(skill_spec.get("damage_ratio", 1.0))
 	var cp_gain: int = int(skill_spec.get("cp_gain_on_hit", 0))
 	var push_dist: int = int(skill_spec.get("push_distance", 0))
+	var interrupt_threshold: int = maxi(1, int(skill_spec.get("interrupt_on_knockback_tiles", 2)))
 	var delay_at: float = float(skill_spec.get("delay_at", 0.0))
 	var stun: bool = bool(skill_spec.get("stun", false))
 	var friendly_fire: bool = bool(skill_spec.get("friendly_fire", false))
@@ -148,6 +149,7 @@ func resolve_action(
 				})
 
 		var moved_tiles := 0
+		var hit_wall := false
 		if push_dist != 0:
 			var dir := Vector2i(signi(cell.x - origin.x), signi(cell.y - origin.y))
 			if dir == Vector2i.ZERO:
@@ -155,6 +157,7 @@ func resolve_action(
 			var mode: StringName = &"push" if push_dist > 0 else &"pull"
 			var disp := board.apply_displacement(target_id, dir, absi(push_dist), mode)
 			moved_tiles = int(disp["moved_tiles"])
+			hit_wall = bool(disp.get("hit_wall", false))
 			events.append({"type": &"displaced", "target_id": target_id, "report": disp})
 
 			var collision_dmg := int(round(base_atk * COLLISION_DAMAGE_RATIO))
@@ -173,7 +176,13 @@ func resolve_action(
 					_apply_damage(target_id, int(round(base_atk * 0.2)), unit_states, events)
 					_apply_stress(target_id, 8, unit_states, events, rng)
 
-		if at_queue.cancel_cast_if_needed(target_id, moved_tiles, stun, &"disrupted"):
+		# V3-05: pull/push interruption honours interrupt_on_knockback_tiles from JSON
+		# and wall-slam impact even when the target only shifted 1 tile into a wall.
+		# Core damage/AT formulas are untouched; ATQueue rule (>=2 tiles or stun) stays.
+		var queue_knock := moved_tiles
+		if push_dist != 0 and (moved_tiles >= interrupt_threshold or hit_wall):
+			queue_knock = maxi(moved_tiles, 2)
+		if at_queue.cancel_cast_if_needed(target_id, queue_knock, stun, &"disrupted"):
 			_gain_cp(attacker_id, 10, unit_states, events)
 			events.append({"type": &"cast_interrupted", "target_id": target_id})
 

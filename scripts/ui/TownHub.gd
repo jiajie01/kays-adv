@@ -146,7 +146,11 @@ func _on_advance_day() -> void:
 
 
 func _on_enter_dungeon() -> void:
-	session.current_node = -1
+	# V3-06: returning from town mid-expedition resumes from current_node instead
+	# of a free node rewind; only a fresh expedition starts before node 0.
+	if not session.expedition_active:
+		session.current_node = -1
+	session.expedition_active = true
 	session.pending_boss_id = &""
 	session.log_event("进入迷宫，光照 %d，补给 %d。" % [session.light_system.light, session.get_supplies()])
 	navigate.emit(&"dungeon")

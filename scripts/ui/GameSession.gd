@@ -5,6 +5,10 @@ extends RefCounted
 ## Pure data + pure-logic holders; never mutates .tres templates.
 
 const STARTING_SUPPLIES: int = 6
+## V3-06 economy balance constants (anti-farming curve).
+const CHEST_GOLD: int = 80
+const BATTLE_WIN_LOOT_GOLD: int = 60
+const RETREAT_LOOT_TAX_RATIO: float = 0.2
 
 var light_system: LightSystem
 var camp_resolver: CampResolver = CampResolver.new()
@@ -19,6 +23,12 @@ var last_battle_result: Dictionary = {}
 var pending_boss_id: StringName = &""
 ## True while an unfinished battle instance should be preserved across screen switches.
 var battle_session_active: bool = false
+## V3-06: expedition lifecycle + one-time loot tracking (persisted in session sidecar).
+var expedition_active: bool = false
+var claimed_treasures: Dictionary = {}
+var cleared_battle_loot: Dictionary = {}
+var run_gold_earned: int = 0
+var economy_cycle_number: int = 1
 var event_log: Array[String] = []
 
 
@@ -235,3 +245,62 @@ func get_supplies() -> int:
 
 func set_supplies(value: int) -> void:
 	light_system.supplies = maxi(0, value)
+
+
+## ---------- V3-06: deterministic anti-farming economy helpers ----------
+
+
+func reset_economy_for_cycle(cycle_number: int) -> void:
+	claimed_treasures.clear()
+	cleared_battle_loot.clear()
+	run_gold_earned = 0
+	economy_cycle_number = maxi(1, cycle_number)
+
+
+func _ensure_economy_cycle(cycle_number: int) -> void:
+	if cycle_number > 0 and cycle_number != economy_cycle_number:
+		reset_economy_for_cycle(cycle_number)
+
+
+## Treasure node gold can only be collected once per cycle -> no chest loop.
+func claim_treasure_gold(node_index: int, cycle_number: int) -> int:
+	_ensure_economy_cycle(cycle_number)
+	var key := str(node_index)
+	if bool(claimed_treasures.get(key, false)):
+		return 0
+	claimed_treasures[key] = true
+	run_gold_earned += CHEST_GOLD
+	return CHEST_GOLD
+
+
+## Victory loot per node/boss once per cycle; defeat grants zero gold (kills loss farming).
+func claim_battle_loot(victory: bool, boss_id: StringName, node_index: int, cycle_number: int) -> Dictionary:
+	_ensure_economy_cycle(cycle_number)
+	if not victory:
+		return {"gold": 0, "repeat": false}
+	var key := ("boss_" + String(boss_id)) if boss_id != &"" else ("node_%d" % node_index)
+	if bool(cleared_battle_loot.get(key, false)):
+		return {"gold": 0, "repeat": true}
+	cleared_battle_loot[key] = true
+	run_gold_earned += BATTLE_WIN_LOOT_GOLD
+	return {"gold": BATTLE_WIN_LOOT_GOLD, "repeat": false}
+
+
+## Retreat tax applies ONLY to unbanked gold earned on the current expedition, so
+## town savings are never penalized and both retreat paths share one rule.
+func compute_retreat_tax(gold_on_hand: int) -> int:
+	var taxable := maxi(0, mini(gold_on_hand, run_gold_earned))
+	return int(round(float(taxable) * RETREAT_LOOT_TAX_RATIO))
+
+
+func apply_retreat_settlement(st: CycleStateData) -> Dictionary:
+	if st == null:
+		return {"tax": 0, "gold_after": 0}
+	var tax := compute_retreat_tax(st.gold)
+	st.gold = maxi(0, st.gold - tax)
+	run_gold_earned = 0
+	current_node = -1
+	expedition_active = false
+	pending_boss_id = &""
+	battle_session_active = false
+	return {"tax": tax, "gold_after": int(st.gold)}

@@ -6,6 +6,7 @@ var _passed: int = 0
 func _initialize() -> void:
 	_test_grid_wall_and_collision_damage()
 	_test_at_queue_cast_interrupt_threshold()
+	_test_v305_pull_wall_slam_and_threshold()
 	_test_combat_resolver_cp_cap_and_stress_break()
 	_test_s_craft_per_round_interrupt_cap()
 
@@ -204,3 +205,59 @@ func _test_s_craft_per_round_interrupt_cap() -> void:
 
 	queue.start_round_reset()
 	_assert_true(queue.request_s_craft_interrupt(&"b"), "new round resets S-craft cap")
+
+## V3-05: pull/push interruption honours interrupt_on_knockback_tiles and wall-slam impact.
+func _test_v305_pull_wall_slam_and_threshold() -> void:
+	# Case A: pull 2 toward a wall 2 tiles away -> target moves 1 tile then slams wall
+	# (moved_tiles == 1, hit_wall == true) and the cast is interrupted by impact.
+	var board := GridBoard.new(7, 3)
+	var queue := ATQueue.new()
+	var resolver := CombatResolver.new()
+	board.place_unit(&"ranger", Vector2i(0, 1))
+	board.place_unit(&"mage", Vector2i(4, 1))
+	board.set_terrain(Vector2i(2, 1), GridBoard.TerrainType.WALL)
+	queue.register_unit(&"ranger", true, 12.0, 100.0)
+	queue.register_unit(&"mage", false, 10.0, 0.0)
+	queue.begin_cast(&"mage", &"astral_nova_cast", Vector2i(1, 1), 40.0)
+	var states := {
+		&"ranger": {"hp": 100, "max_hp": 100, "atk": 20, "cp": 50, "stress": 0, "is_player": true},
+		&"mage": {"hp": 100, "max_hp": 100, "atk": 15, "cp": 0, "stress": 0, "is_player": false},
+	}
+	var pull_wall := {
+		"id": &"gale_hook_break", "cp_cost": 20, "cp_gain_on_hit": 14, "damage_ratio": 0.9,
+		"stress_delta": 5, "push_distance": -2, "delay_at": 20.0, "stun": false,
+		"interrupt_on_knockback_tiles": 2,
+	}
+	var r_wall: Dictionary = resolver.resolve_action(&"ranger", pull_wall, Vector2i(4, 1), board, queue, states, _make_rng(3))
+	_assert_true(bool(r_wall["ok"]), "V3-05 pull toward wall resolves ok")
+	_assert_eq(board.get_unit_cell(&"mage"), Vector2i(3, 1), "V3-05 caster pulled 1 tile before wall block")
+	var wall_interrupted := false
+	for ev in r_wall["events"]:
+		if ev.get("type") == &"cast_interrupted":
+			wall_interrupted = true
+	_assert_true(wall_interrupted, "V3-05 1-tile pull into wall collision interrupts casting")
+
+	# Case B: threshold=1 JSON field lets a 1-tile pull without wall interrupt.
+	queue.begin_cast(&"mage", &"astral_nova_cast", Vector2i(1, 1), 40.0)
+	var light_hook := {
+		"id": &"test_short_hook", "cp_cost": 10, "damage_ratio": 0.5, "push_distance": -1,
+		"delay_at": 0.0, "stun": false, "interrupt_on_knockback_tiles": 1,
+	}
+	# Place mage away from wall (wall at 2,1; mage at 4,1 pulled 1 -> 3,1, no wall touch).
+	board._occupants.erase(Vector2i(3, 1))
+	board._occupants[Vector2i(4, 1)] = &"mage"
+	var r_short: Dictionary = resolver.resolve_action(&"ranger", light_hook, Vector2i(4, 1), board, queue, states, _make_rng(3))
+	var short_interrupted := false
+	for ev in r_short["events"]:
+		if ev.get("type") == &"cast_interrupted":
+			short_interrupted = true
+	_assert_true(short_interrupted and board.get_unit_cell(&"mage") == Vector2i(3, 1),
+		"V3-05 interrupt_on_knockback_tiles=1 interrupts on 1-tile pull without wall")
+
+	# Catalog JSON export check: tuned values landed in generated .tres resources.
+	var hook_res: SkillData = load("res://data/skills/gale_hook_break.tres") as SkillData
+	var star_res: SkillData = load("res://data/skills/starfall_judgment_scraft.tres") as SkillData
+	_assert_true(hook_res != null and int(hook_res.to_spec()["cp_gain_on_hit"]) == 14 and int(hook_res.to_spec()["stress_delta"]) == 5,
+		"V3-05 gale_hook_break JSON tuning exported to .tres (cp_gain 14, stress 5)")
+	_assert_true(star_res != null and is_equal_approx(float(star_res.to_spec()["delay_at"]), 24.0) and int(star_res.to_spec()["overload_stress"]) == 12,
+		"V3-05 starfall S-Craft delay tuned to 24 with overload_stress kept at 12")

@@ -259,9 +259,9 @@
       "kind": "skill",
       "role_tag": "displacement_interrupt",
       "cp_cost": 30,
-      "cp_gain_on_hit": 10,
+      "cp_gain_on_hit": 14,
       "damage_ratio": 0.9,
-      "stress_delta": 4,
+      "stress_delta": 5,
       "overload_stress": 0,
       "shape": "line",
       "radius": 2,
@@ -272,7 +272,7 @@
       "cast_time_at": 0.0,
       "interrupt_on_knockback_tiles": 2,
       "allow_interrupt_queue": false,
-      "notes": "希尔战技 1：负值表示拉拽（Pull）；拉动 >=2 格可打断敌方读条并触发撞墙/陷阱联动。"
+      "notes": "希尔战技 1：负值表示拉拽（Pull）；拉动 >=2 格或拉撞墙/障碍冲击均可打断读条，命中回 14 CP 支持拉扯循环。"
     },
     {
       "id": "pinning_arrow",
@@ -353,13 +353,13 @@
       "shape": "diamond",
       "radius": 2,
       "push_distance": 0,
-      "delay_at": 30.0,
+      "delay_at": 24.0,
       "stun": false,
       "friendly_fire": false,
       "cast_time_at": 0.0,
       "interrupt_on_knockback_tiles": 2,
       "allow_interrupt_queue": true,
-      "notes": "艾拉专属 S 技：菱形半径 2 大范围导力轰炸（中心 100% / 边缘 65%），无友伤，叠加 16 点压力并延迟 30 AT，附带 12 点过载压力。"
+      "notes": "艾拉专属 S 技：菱形半径 2 大范围导力轰炸（中心 100% / 边缘 65%），无友伤，叠加 16 点压力并延迟 24 AT（收敛延迟避免与 12 过载连锁过强），附带 12 点过载压力。"
     },
     {
       "id": "bulwark_sanctuary_scraft",

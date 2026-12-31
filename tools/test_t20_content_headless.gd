@@ -265,6 +265,21 @@ func _test_boss_phase_controller() -> void:
 	c3.evaluate_phase(30, 180)
 	_assert_true(is_equal_approx(float(c3.boss_attack_spec(base, true)["damage_ratio"]), 1.25 * 1.3), "T-20 phase 3 counter attack scaled by 1.25 * 1.3")
 
+	# V3-05: boss_action_spec adds counter AT delay / P3 cross shockwave while keeping
+	# boss_attack_spec damage ratios and non-mutation contract untouched.
+	var p2_counter_action: Dictionary = c2.boss_action_spec(base, true)
+	_assert_true(is_equal_approx(float(p2_counter_action["damage_ratio"]), 1.1 * 1.3) and is_equal_approx(float(p2_counter_action.get("delay_at", 0.0)), 12.0),
+		"V3-05 P2 boss counter action keeps 1.1*1.3 ratio with AT-12 delay")
+	_assert_eq(StringName(p2_counter_action.get("shape", &"")), &"single", "V3-05 P2 counter stays single-target")
+	var p3_counter_action: Dictionary = c3.boss_action_spec(base, true)
+	_assert_true(is_equal_approx(float(p3_counter_action["damage_ratio"]), 1.25 * 1.3) and is_equal_approx(float(p3_counter_action.get("delay_at", 0.0)), 18.0),
+		"V3-05 P3 boss counter action keeps 1.25*1.3 ratio with AT-18 delay")
+	_assert_eq(StringName(p3_counter_action.get("shape", &"")), &"cross", "V3-05 P3 counter uses cross shockwave shape")
+	_assert_true(float(c3.boss_attack_spec(base, true).get("delay_at", 0.0)) == 0.0 and StringName(base.get("shape", &"single")) == &"single",
+		"V3-05 boss_attack_spec stays unmodified by boss_action_spec extras")
+	_assert_true(c3.describe_counter_rule().contains("终末反制") and c2.describe_counter_rule().contains("每轮 1 次"),
+		"V3-05 boss counter rules telegraphed by phase")
+
 
 func _test_boss_battle_integration() -> void:
 	var main: Control = load("res://scenes/main/Main.tscn").instantiate()

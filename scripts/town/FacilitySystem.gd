@@ -7,6 +7,14 @@ extends RefCounted
 
 const MAX_LEVEL: int = 3
 const FACILITY_ORDER: Array[StringName] = [&"sanitarium", &"guild_board", &"forge"]
+## V3-06: cycle inheritance curve — 50% baseline reputation value is inherited as
+## legacy tokens (20 converted reputation = 1 token); guild_board Lv2/Lv3 raises
+## inheritance rate to 55% / 60% without altering locked quest gold multipliers.
+const LEGACY_BASE_INHERIT_RATE: float = 0.5
+const LEGACY_GUILD_STEP_RATE: float = 0.05
+const LEGACY_REP_PER_TOKEN: int = 20
+## V3-06: sanitarium Lv3 deep stress relief (% of remaining stress after base relief).
+const SANITARIUM_DEEP_STRESS_STEP: float = 0.10
 const DEFINITIONS: Dictionary = {
 	&"sanitarium": {
 		"name": "疗养院",
@@ -80,7 +88,34 @@ static func get_effects(state: CycleStateData) -> Dictionary:
 		"camp_stress_bonus": 5 * san_bonus,
 		"quest_gold_mult": 1.0 + 0.10 * float(guild_bonus),
 		"forge_atk_bonus": forge_bonus,
+		"camp_deep_stress_relief_pct": SANITARIUM_DEEP_STRESS_STEP * float(maxi(0, get_level(state, &"sanitarium") - 2)),
+		"legacy_inherit_rate": LEGACY_BASE_INHERIT_RATE + LEGACY_GUILD_STEP_RATE * float(guild_bonus),
 	}
+
+
+## V3-06: pure reputation -> legacy inheritance projection (does not mutate state).
+static func compute_reputation_inheritance(state: CycleStateData) -> Dictionary:
+	var rep := maxi(0, state.reputation) if state != null else 0
+	var rate := float(get_effects(state).get("legacy_inherit_rate", LEGACY_BASE_INHERIT_RATE))
+	var converted := int(floor(float(rep) * rate))
+	var tokens := int(converted / LEGACY_REP_PER_TOKEN)
+	return {
+		"reputation": rep,
+		"rate": rate,
+		"inherited_reputation": converted,
+		"legacy_gain": tokens,
+	}
+
+
+## Realizes cycle-end reputation into permanent legacy_tokens before cycle reset.
+static func settle_reputation_inheritance(state: CycleStateData) -> int:
+	if state == null:
+		return 0
+	var plan := compute_reputation_inheritance(state)
+	var gain := int(plan["legacy_gain"])
+	state.legacy_tokens = maxi(0, state.legacy_tokens + gain)
+	state.reputation = 0
+	return gain
 
 
 static func get_quest_gold_mult(state: CycleStateData) -> float:
@@ -91,9 +126,11 @@ static func describe_bonus(facility_id: StringName, level: int) -> String:
 	var bonus := maxi(0, level - 1)
 	match facility_id:
 		&"sanitarium":
-			return "营地回血 +%d%% / 降压 +%d" % [bonus * 5, bonus * 5]
+			var extra := " / 深度降压+%d%%" % int(round(SANITARIUM_DEEP_STRESS_STEP * 100.0)) if level >= 3 else ""
+			return "营地回血 +%d%% / 降压 +%d%s" % [bonus * 5, bonus * 5, extra]
 		&"guild_board":
-			return "委托金币 +%d%%" % (bonus * 10)
+			var rate := LEGACY_BASE_INHERIT_RATE + LEGACY_GUILD_STEP_RATE * float(bonus)
+			return "委托金币 +%d%% / 声望继承 %d%%" % [bonus * 10, int(round(rate * 100.0))]
 		&"forge":
 			return "全队攻击 +%d" % bonus
 	return ""
