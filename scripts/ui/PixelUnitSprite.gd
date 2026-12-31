@@ -112,10 +112,13 @@ static func sheet_path_for(unit_id: StringName) -> String:
 ## Resolves job-specific sheet for protagonist Kai (hero_1) when present on disk,
 ## falling back to the default hero_1 sheet for warrior or missing art files.
 static func sheet_path_for_unit(p_unit_id: StringName, p_job_id: StringName) -> String:
-	if p_unit_id == &"hero_1" and p_job_id != &"" and p_job_id != &"warrior":
-		var candidate := HERO_JOB_SHEET_PATH % [String(p_unit_id), String(p_job_id)]
-		if ResourceLoader.exists(candidate):
+	if p_unit_id == &"hero_1" and p_job_id != &"" and JobTalentSystem.is_valid_job(p_job_id):
+		var candidate := JobTalentSystem.get_job_sprite_path(p_job_id)
+		if candidate != "" and ResourceLoader.exists(candidate):
 			return candidate
+		var fallback_candidate := HERO_JOB_SHEET_PATH % [String(p_unit_id), String(p_job_id)]
+		if p_job_id != &"warrior" and ResourceLoader.exists(fallback_candidate):
+			return fallback_candidate
 	return sheet_path_for(p_unit_id)
 
 

@@ -10,7 +10,9 @@ signal load_requested
 var session: GameSession
 var _summary_label: Label
 var _job_box: VBoxContainer
-var _talent_root_box: HBoxContainer
+var _talent_root_box: Container
+var _branches_box: HBoxContainer
+var _root_branch_label: Label
 var _branch_boxes: Dictionary = {}
 var _respec_button: Button
 var _load_button: Button
@@ -31,26 +33,35 @@ func _ready() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(body)
 
-	# Left column: 3 job cards + economy help + actions + feedback/log.
+	# Left column: dynamic job cards (scrollable for many jobs) + economy help + actions + feedback/log.
 	var left_col := VBoxContainer.new()
 	left_col.add_theme_constant_override("separation", 6)
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.size_flags_stretch_ratio = 1.05
 	body.add_child(left_col)
 
-	var job_sec := UiTheme.make_section(left_col, "职业转换（战士 / 法师 / 弓箭手）", UiTheme.GOLD)
+	var job_sec := UiTheme.make_section(left_col, "职业转换（据点内自由转职）", UiTheme.GOLD)
 	var job_panel := job_sec.get_parent() as Control
 	if job_panel != null:
-		job_panel.size_flags_vertical = Control.SIZE_FILL
+		job_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		job_panel.size_flags_stretch_ratio = 1.25
+	var job_scroll := ScrollContainer.new()
+	job_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	job_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	job_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	job_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	job_sec.add_child(job_scroll)
 	_job_box = VBoxContainer.new()
 	_job_box.add_theme_constant_override("separation", 4)
-	job_sec.add_child(_job_box)
+	_job_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	job_scroll.add_child(_job_box)
 
+	var econ := JobTalentSystem.get_economy()
 	var help_text := (
 		"天赋点：初始 %d 点；完成普通委托 +%d、主线委托 +%d（每次委托一次性）；开启新轮回 +%d。跨轮回永久继承，洗点全额返还。"
-		% [JobTalentSystem.INITIAL_TALENT_POINTS, JobTalentSystem.QUEST_TALENT_POINTS,
-			JobTalentSystem.QUEST_TALENT_POINTS + JobTalentSystem.MAIN_QUEST_EXTRA_TALENT_POINTS,
-			JobTalentSystem.CYCLE_TALENT_POINTS]
+		% [int(econ.get("initial_points", 2)), int(econ.get("quest_points", 1)),
+			int(econ.get("quest_points", 1)) + int(econ.get("main_quest_extra_points", 1)),
+			int(econ.get("cycle_points", 2))]
 	)
 	UiBuilder.add_label(left_col, help_text, 12, UiTheme.MUTED)
 	UiBuilder.add_label(left_col, "提示：据点内自由转职；若已有进行中的战斗，该场战斗保持入场时的职业与技能配置。", 11, UiTheme.MUTED)
@@ -76,7 +87,7 @@ func _ready() -> void:
 	_log_label = UiBuilder.add_label(left_col, "", 11, UiTheme.MUTED)
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
-	# Right column: root talents + 3 job branches.
+	# Right column: root talents (flow wrap) + dynamic branch columns (scrollable when many jobs).
 	var right_col := VBoxContainer.new()
 	right_col.add_theme_constant_override("separation", 6)
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -84,21 +95,25 @@ func _ready() -> void:
 	body.add_child(right_col)
 
 	var tal_sec := UiTheme.make_section(right_col, "天赋树（根基全职业通用 · 分支仅对应职业生效）", UiTheme.PURPLE)
-	UiBuilder.add_label(tal_sec, "通用根基（任意职业生效）", 12, UiTheme.CYAN)
-	_talent_root_box = HBoxContainer.new()
+	_root_branch_label = UiBuilder.add_label(tal_sec, "通用根基（任意职业生效）", 12, UiTheme.CYAN)
+	_talent_root_box = HFlowContainer.new()
 	_talent_root_box.add_theme_constant_override("separation", 6)
+	_talent_root_box.add_theme_constant_override("h_separation", 6)
+	_talent_root_box.add_theme_constant_override("v_separation", 6)
 	tal_sec.add_child(_talent_root_box)
 
-	var branches := HBoxContainer.new()
-	branches.add_theme_constant_override("separation", 6)
-	branches.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	tal_sec.add_child(branches)
-	for branch_id in [&"warrior", &"mage", &"archer"]:
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override("separation", 5)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		branches.add_child(col)
-		_branch_boxes[branch_id] = col
+	var branch_scroll := ScrollContainer.new()
+	branch_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	branch_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	branch_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	branch_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	tal_sec.add_child(branch_scroll)
+
+	_branches_box = HBoxContainer.new()
+	_branches_box.add_theme_constant_override("separation", 6)
+	_branches_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_branches_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	branch_scroll.add_child(_branches_box)
 
 	refresh()
 
@@ -112,8 +127,8 @@ func refresh() -> void:
 		if StringName(str(hero.get("id", ""))) == &"hero_1":
 			_summary_label.text = "主角 凯：当前职业【%s】 | HP %d/%d | 攻击 %d | 速度 %.1f | 可用天赋点 %d | 已学天赋 %d/%d" % [
 				JobTalentSystem.get_job_name(cur_job), int(hero.get("hp", 0)), int(hero.get("max_hp", 1)),
-				int(hero.get("atk", 0)), float(hero.get("speed", 0.0)), st.talent_points,
-				st.unlocked_talents.size(), JobTalentSystem.TALENT_ORDER.size()
+			int(hero.get("atk", 0)), float(hero.get("speed", 0.0)), st.talent_points,
+			st.unlocked_talents.size(), JobTalentSystem.get_talent_ids().size()
 			]
 			break
 
@@ -145,12 +160,13 @@ func refresh() -> void:
 		var names: Array[String] = []
 		for sid_var in def.get("skill_ids", []):
 			names.append(_skill_display_name(StringName(str(sid_var))))
+		if names.is_empty():
+			names.append("-")
 		var sc_name := _skill_display_name(StringName(str(def.get("s_craft_id", ""))))
 		var detail_lbl := Label.new()
-		detail_lbl.text = "HP %d 攻 %d 速 %.1f | 战技：%s / %s / %s | S：%s" % [
+		detail_lbl.text = "HP %d 攻 %d 速 %.1f | 战技：%s | S：%s" % [
 			int(stats["max_hp"]), int(stats["atk"]), float(stats["speed"]),
-			names[0] if names.size() > 0 else "-", names[1] if names.size() > 1 else "-",
-			names[2] if names.size() > 2 else "-", sc_name
+			"/".join(names), sc_name
 		]
 		detail_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		UiTheme.style_label(detail_lbl, 11, UiTheme.TEXT if is_cur else UiTheme.MUTED)
@@ -170,36 +186,52 @@ func refresh() -> void:
 
 func _refresh_talent_buttons(st: CycleStateData, cur_job: StringName) -> void:
 	UiBuilder.clear_children(_talent_root_box)
-	for child in _branch_boxes.values():
-		var col := child as VBoxContainer
-		UiBuilder.clear_children(col)
+	UiBuilder.clear_children(_branches_box)
+	_branch_boxes.clear()
 
-	# Branch headers are added fresh each refresh so current-job highlight stays live.
-	var branch_titles := {&"warrior": "战士系天赋", &"mage": "法师系天赋", &"archer": "弓手系天赋"}
-	var branch_colors := {&"warrior": UiTheme.GOLD, &"mage": UiTheme.CYAN, &"archer": UiTheme.GREEN}
-	for branch_id in [&"warrior", &"mage", &"archer"]:
-		var col: VBoxContainer = _branch_boxes[branch_id]
+	var root_branch_id := JobTalentSystem.get_root_branch_id()
+	var root_def := JobTalentSystem.get_talent_branch(root_branch_id)
+	if _root_branch_label != null and not root_def.is_empty():
+		_root_branch_label.text = str(root_def.get("title", root_def.get("label", "通用根基")))
+
+	# Build branch columns purely from config (no hardcoded job list).
+	for b_def in JobTalentSystem.get_talent_branches():
+		var branch_id := StringName(str(b_def.get("id", "")))
+		if branch_id == root_branch_id:
+			continue
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 5)
+		col.custom_minimum_size = Vector2(156, 0)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_branches_box.add_child(col)
+		_branch_boxes[branch_id] = col
+
+		var b_jobs: Array = b_def.get("jobs", [])
+		var is_active_branch := b_jobs.has(cur_job) or (b_jobs.is_empty() and branch_id == cur_job)
+		var col_color: Color = b_def.get("color", UiTheme.CYAN)
 		var hl := Label.new()
-		hl.text = str(branch_titles[branch_id]) + ("（当前生效）" if branch_id == cur_job else "")
-		UiTheme.style_label(hl, 12, branch_colors[branch_id])
+		hl.text = str(b_def.get("label", b_def.get("title", String(branch_id)))) + ("（当前生效）" if is_active_branch else "")
+		hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		UiTheme.style_label(hl, 12, col_color)
 		col.add_child(hl)
 
-	for tid in JobTalentSystem.TALENT_ORDER:
+	for tid in JobTalentSystem.get_talent_ids():
 		var node := JobTalentSystem.get_talent_def(tid)
-		var branch := StringName(str(node.get("branch", &"root")))
+		var branch := StringName(str(node.get("branch", root_branch_id)))
 		var learned := st.unlocked_talents.has(tid)
 		var check := JobTalentSystem.can_learn(st, tid)
 		var cost := int(node.get("cost", 1))
+		var is_root := branch == root_branch_id or not _branch_boxes.has(branch)
 		var short_desc := _wrap_text(str(node.get("desc", "")), 12)
 		var status_line := str(check.get("reason", ""))
 		var text := "%s（%d点）\n%s\n%s" % [str(node.get("name", tid)), cost, short_desc, status_line]
 		var kind := "ally" if learned else ("primary" if bool(check.get("ok", false)) else "normal")
-		var parent_box: Container = _talent_root_box if branch == &"root" else (_branch_boxes[branch] as VBoxContainer)
+		var parent_box: Container = _talent_root_box if is_root else (_branch_boxes[branch] as VBoxContainer)
 		var btn := UiBuilder.add_button(parent_box, text, Callable(self, "_on_learn_talent").bind(tid), kind)
 		UiTheme.style_button(btn, kind, 11)
 		btn.name = "TalentButton_" + String(tid)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 66 if branch != &"root" else 60)
+		btn.custom_minimum_size = Vector2(180, 60) if is_root else Vector2(0, 66)
 		btn.disabled = learned or not bool(check.get("ok", false))
 		btn.tooltip_text = str(node.get("desc", "")) + " | " + status_line
 

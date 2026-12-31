@@ -44,6 +44,7 @@ func _run_tests() -> void:
 	_test_boss_phase_controller()
 	await _test_boss_battle_integration()
 	await _test_job_and_talent_system()
+	await _test_job_extensibility_data_driven()
 
 	print("=== T-20 Content Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -582,3 +583,173 @@ func _test_job_and_talent_system() -> void:
 	main.free()
 	if gs != null and prev_state != null:
 		gs.call("set_cycle_state", prev_state)
+
+func _test_job_extensibility_data_driven() -> void:
+	# --- 1. Strict import validator (static pure validator on import_skills.gd) ---
+	var imp = load("res://tools/import_skills.gd")
+	var prod_raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/skills/mvp_skills.json"))
+	_assert_eq(imp.validate_talent_tree(prod_raw.get("talent_tree"), prod_raw.get("job_classes", [])), "",
+		"JOB-EXT production talent_tree passes strict import validator")
+
+	var cyclic_tt := {
+		"root_branch": "root",
+		"branches": [{"id": "root", "title": "根基"}],
+		"nodes": [
+			{"id": "a", "branch": "root", "cost": 1, "req": "b", "bonus": {"atk": 1}},
+			{"id": "b", "branch": "root", "cost": 1, "req": "a", "bonus": {"atk": 1}},
+		],
+	}
+	_assert_true(str(imp.validate_talent_tree(cyclic_tt, [])).contains("cycle"),
+		"JOB-EXT import validator rejects cyclic talent prerequisites")
+
+	var bad_branch_tt := {
+		"root_branch": "root",
+		"branches": [{"id": "root", "title": "根基"}],
+		"nodes": [{"id": "a", "branch": "missing_branch", "cost": 1, "bonus": {"atk": 1}}],
+	}
+	_assert_true(str(imp.validate_talent_tree(bad_branch_tt, [])).contains("unknown branch"),
+		"JOB-EXT import validator rejects unknown branch reference")
+
+	var bad_job_ref_tt := {
+		"root_branch": "root",
+		"branches": [{"id": "root", "title": "根基"}],
+		"nodes": [{"id": "a", "branch": "root", "cost": 1, "job": "ghost_job", "bonus": {"atk": 1}}],
+	}
+	_assert_true(str(imp.validate_talent_tree(bad_job_ref_tt, prod_raw.get("job_classes", []))).contains("unknown job"),
+		"JOB-EXT import validator rejects talent scoped to unknown job id")
+
+	# --- 2. Runtime data-driven reload with a new job + new talent nodes (no code change) ---
+	var warrior_def: Dictionary = JobTalentSystem.get_job_def(&"warrior")
+	var warrior_base_skills: Array = warrior_def.get("skill_ids", []).duplicate()
+	var custom_jobs: Array = [
+		{
+			"id": "warrior", "name": "战士", "role": "vanguard_breaker", "role_label": "战士",
+			"skill_ids": warrior_base_skills, "s_craft_id": "dawn_judgment_scraft",
+			"max_hp": 44, "atk": 13, "speed": 11.0,
+		},
+		{
+			"id": "paladin", "name": "圣骑士", "role": "job_paladin", "role_label": "圣骑 · 庇护",
+			"skill_ids": ["breaker_shield_bash", "iron_wall_counter"], "skill_slot_count": 2,
+			"s_craft_id": "bulwark_sanctuary_scraft", "max_hp": 52, "atk": 12, "speed": 10.0,
+			"sprite_sheet": "hero_1_paladin.png",
+		},
+		{
+			"id": "monk", "name": "武僧", "role": "job_monk", "role_label": "武僧 · 体术",
+			"skill_ids": ["breaker_shield_bash", "piercing_lunge", "iron_wall_counter"],
+			"s_craft_id": "dawn_judgment_scraft", "max_hp": 40, "atk": 14, "speed": 13.0,
+		},
+	]
+	# Warrior & paladin & monk share S-Craft only inside pure-logic synthetic test (import not called).
+	custom_jobs[2]["s_craft_id"] = "starfall_judgment_scraft"
+	var custom_tree := {
+		"root_branch": "root",
+		"economy": {"initial_points": 5, "quest_points": 2, "main_quest_extra_points": 3, "cycle_points": 4},
+		"branches": [
+			{"id": "root", "title": "圣堂根基", "label": "圣堂根基", "color": "#4fd8eb", "jobs": []},
+			{"id": "paladin", "title": "圣骑系天赋", "label": "圣骑系天赋", "color": "#e8c66a", "jobs": ["paladin"]},
+		],
+		"nodes": [
+			{"id": "tal_root_hp", "name": "圣泉根基", "branch": "root", "cost": 1, "req": "", "bonus": {"max_hp": 5}, "desc": "全职业：生命+5"},
+			{"id": "tal_pal_oath", "name": "白银誓约", "branch": "paladin", "cost": 1, "req": "", "job": "paladin", "bonus": {"max_hp": 10, "speed": 0.5}, "desc": "圣骑：生命+10 速度+0.5"},
+			{"id": "tal_pal_banner", "name": "圣旗庇护", "branch": "paladin", "cost": 2, "req": ["tal_root_hp", "tal_pal_oath"], "job": "paladin", "bonus": {"atk": 4, "crit_bonus": 0.05, "stress_resist": 0.1}, "desc": "圣骑：攻+4 暴击+5%"},
+			{"id": "tal_monk_iron", "name": "金刚拳骨", "branch": "monk", "cost": 1, "req": "", "job": "monk", "bonus": {"atk": 2}, "desc": "武僧：攻击+2"},
+		],
+	}
+	# Note: custom_jobs share s_craft only as dummy data for pure logic; override warrior's S id not needed for pure logic.
+	JobTalentSystem.reload_from_dict({"job_classes": custom_jobs, "talent_tree": custom_tree})
+
+	_assert_eq(JobTalentSystem.get_job_ids(), [&"warrior", &"paladin", &"monk"], "JOB-EXT job order comes from JSON array (not hardcoded)")
+	_assert_eq(JobTalentSystem.get_initial_talent_points(), 5, "JOB-EXT initial talent points read from JSON economy")
+	_assert_eq(JobTalentSystem.get_economy()["cycle_points"], 4, "JOB-EXT cycle points read from JSON economy")
+	var pal_branch := JobTalentSystem.get_talent_branch(&"paladin")
+	_assert_eq(str(pal_branch.get("title", "")), "圣骑系天赋", "JOB-EXT custom branch title loaded from JSON")
+	var monk_branch := JobTalentSystem.get_talent_branch(&"monk")
+	_assert_true(not monk_branch.is_empty() and (monk_branch["jobs"] as Array).has(&"monk"),
+		"JOB-EXT undeclared branch id referenced by a talent auto-creates branch column metadata")
+	_assert_eq(JobTalentSystem.get_job_sprite_path(&"paladin"), "res://assets/battle/heroes/hero_1_paladin.png",
+		"JOB-EXT job sprite_sheet override resolves to heroes directory path")
+	_assert_eq(JobTalentSystem.get_job_sprite_path(&"monk"), "res://assets/battle/heroes/hero_1_monk.png",
+		"JOB-EXT missing sprite_sheet falls back to hero_1_<job> naming convention")
+	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"paladin"), "res://assets/battle/heroes/hero_1.png",
+		"JOB-EXT new job without art file yet safely falls back to default Kai sheet")
+
+	var st := CycleStateData.new()
+	st.protagonist_job_id = &"paladin"
+	st.talent_points = 4
+	_assert_eq(JobTalentSystem.grant_for_new_cycle(st), 4, "JOB-EXT new cycle grant uses configured 4 points")
+	st.talent_points = 4
+	var q_normal := QuestData.new()
+	q_normal.type = QuestData.QuestType.BOUNTY
+	var q_main := QuestData.new()
+	q_main.type = QuestData.QuestType.MAIN
+	_assert_eq(JobTalentSystem.grant_for_quest_completion(st, q_normal), 2, "JOB-EXT normal quest grant uses configured 2 points")
+	_assert_eq(JobTalentSystem.grant_for_quest_completion(st, q_main), 5, "JOB-EXT main quest grant uses configured 2+3=5 points")
+	st.talent_points = 4
+
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_pal_oath"), "JOB-EXT learns tier-1 paladin node")
+	var multi_check: Dictionary = JobTalentSystem.can_learn(st, &"tal_pal_banner")
+	_assert_true(not bool(multi_check["ok"]) and str(multi_check["reason"]).contains("圣泉根基"),
+		"JOB-EXT multi-prereq array blocks and names missing root prerequisite")
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_root_hp"), "JOB-EXT learns root prerequisite node")
+	_assert_true(JobTalentSystem.learn_talent(st, &"tal_pal_banner"), "JOB-EXT learns multi-prereq master node once all prereqs met")
+	_assert_eq(int(st.talent_points), 0, "JOB-EXT cost 1+1+2 deducts exact 4 points")
+
+	var pal_stats := JobTalentSystem.get_effective_stats(st, &"paladin")
+	_assert_true(int(pal_stats["max_hp"]) == 67 and int(pal_stats["atk"]) == 16 and absf(float(pal_stats["speed"]) - 10.5) < 0.01
+		and absf(float(pal_stats["crit_bonus"]) - 0.05) < 0.001,
+		"JOB-EXT paladin bonuses apply in paladin job (HP 52+15=67, ATK 12+4=16)")
+	var extra_b := JobTalentSystem.get_talent_bonuses(st, &"paladin")
+	_assert_true(absf(float(extra_b.get("stress_resist", 0.0)) - 0.1) < 0.001, "JOB-EXT custom numeric bonus keys are summed dynamically")
+	JobTalentSystem.change_job(st, &"warrior")
+	var war_stats := JobTalentSystem.get_effective_stats(st, &"warrior")
+	_assert_eq(int(war_stats["atk"]), 13, "JOB-EXT paladin-only attack bonus does not leak into warrior")
+	JobTalentSystem.change_job(st, &"paladin")
+	_assert_eq(JobTalentSystem.respec_talents(st), 4, "JOB-EXT respec refunds exact points across custom nodes")
+
+	# --- 3. Dynamic UI generation for expanded job & talent config ---
+	var gs: Node = root.get_node_or_null("GameState")
+	var prev_state: CycleStateData = gs.call("get_cycle_state") if gs != null else null
+	if gs != null:
+		st.talent_points = 20
+		gs.call("set_cycle_state", st)
+	var local_session := GameSession.new()
+	local_session.apply_job_talents(st, true)
+	var view: Control = load("res://scenes/town/JobTalentView.tscn").instantiate()
+	view.set("session", local_session)
+	root.add_child(view)
+	await process_frame
+	view.call("refresh")
+	await process_frame
+
+	_assert_true(_find_named_node(view, "JobButton_paladin") != null and _find_named_node(view, "JobButton_monk") != null,
+		"JOB-EXT UI creates JobButton cards dynamically for new jobs")
+	_assert_true(_find_named_node(view, "TalentButton_tal_pal_banner") != null and _find_named_node(view, "TalentButton_tal_monk_iron") != null,
+		"JOB-EXT UI creates talent buttons dynamically for custom branches")
+
+	var monk_btn := _find_named_node(view, "JobButton_monk") as Button
+	if monk_btn != null:
+		monk_btn.emit_signal("pressed")
+		await process_frame
+	_assert_true(st.protagonist_job_id == &"monk", "JOB-EXT clicking dynamically created monk job card switches job")
+
+	var monk_tal_btn := _find_named_node(view, "TalentButton_tal_monk_iron") as Button
+	if monk_tal_btn != null and not monk_tal_btn.disabled:
+		monk_tal_btn.emit_signal("pressed")
+		await process_frame
+	_assert_true(st.unlocked_talents.has(&"tal_monk_iron"), "JOB-EXT clicking dynamically created monk talent learns it")
+
+	root.remove_child(view)
+	view.free()
+	if gs != null and prev_state != null:
+		gs.call("set_cycle_state", prev_state)
+	JobTalentSystem.reload_from_file()
+
+
+func _find_named_node(n: Node, target_name: String) -> Node:
+	if n.name == target_name:
+		return n
+	for c in n.get_children():
+		var found := _find_named_node(c, target_name)
+		if found != null:
+			return found
+	return null

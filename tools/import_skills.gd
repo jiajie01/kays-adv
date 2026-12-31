@@ -164,6 +164,7 @@ func _run_import() -> int:
 	# Their S-Crafts are registered in used_s_crafts so they pass the exclusive assignment check
 	# below without disturbing the 4-companion template contracts.
 	var job_classes: Array = parsed.get("job_classes", [])
+	var seen_job_ids: Dictionary = {}
 	for j_item in job_classes:
 		if typeof(j_item) != TYPE_DICTIONARY:
 			continue
@@ -171,9 +172,24 @@ func _run_import() -> int:
 		if job_id.is_empty():
 			push_error("Job class with empty id")
 			return 1
+		if seen_job_ids.has(job_id):
+			push_error("Duplicate job id in job_classes: %s" % job_id)
+			return 1
+		seen_job_ids[job_id] = true
+		if str(j_item.get("name", "")).is_empty() or int(j_item.get("max_hp", 0)) <= 0 \
+			or int(j_item.get("atk", 0)) <= 0 or float(j_item.get("speed", 0.0)) <= 0.0:
+			push_error("Job %s must define non-empty name and positive max_hp/atk/speed" % job_id)
+			return 1
+		if j_item.has("sprite_sheet") and str(j_item.get("sprite_sheet", "")).strip_edges().is_empty():
+			push_error("Job %s has empty sprite_sheet override (omit field to use convention)" % job_id)
+			return 1
+		var slot_count := int(j_item.get("skill_slot_count", 3))
+		if slot_count < 1 or slot_count > 6:
+			push_error("Job %s skill_slot_count must be between 1 and 6 (got %d)" % [job_id, slot_count])
+			return 1
 		var j_ids: Array = j_item.get("skill_ids", [])
-		if j_ids.size() != 3:
-			push_error("Job %s must define exactly 3 battle skills" % job_id)
+		if j_ids.size() != slot_count:
+			push_error("Job %s must define exactly %d battle skills (got %d)" % [job_id, slot_count, j_ids.size()])
 			return 1
 		var seen_job_skills: Dictionary = {}
 		for sid_var in j_ids:
@@ -189,16 +205,16 @@ func _run_import() -> int:
 		var reused_full_kit := false
 		if used_s_crafts.has(j_sc):
 			# Allow a job to mirror an existing companion's S-Craft only when it mirrors
-			# that companion's full 3-skill kit as well (e.g. Kai warrior == hero_1 template).
+			# that companion's full battle-skill kit as well (e.g. Kai warrior == hero_1 template).
 			for cid in companion_kits.keys():
 				var ck: Dictionary = companion_kits[cid]
 				if ck["s_craft_id"] == j_sc:
 					var ck_ids: Array = ck["skill_ids"]
-					var same_kit := ck_ids.size() == 3
+					var same_kit := ck_ids.size() == j_ids.size()
 					for k_idx in range(mini(ck_ids.size(), j_ids.size())):
 						if str(ck_ids[k_idx]) != str(j_ids[k_idx]):
 							same_kit = false
-					if same_kit and j_ids.size() == ck_ids.size():
+					if same_kit:
 						reused_full_kit = true
 		if j_sc == &"" or not skill_ids.has(j_sc) or (used_s_crafts.has(j_sc) and not reused_full_kit):
 			push_error("Job %s missing or duplicate S-Craft %s" % [job_id, String(j_sc)])
@@ -213,6 +229,12 @@ func _run_import() -> int:
 		if not used_s_crafts.has(j_sc):
 			used_s_crafts[j_sc] = "job:" + job_id
 
+	if parsed.has("talent_tree"):
+		var tt_err := validate_talent_tree(parsed.get("talent_tree"), job_classes)
+		if tt_err != "":
+			push_error(tt_err)
+			return 1
+
 	for sid in skill_entries:
 		var entry: Dictionary = skill_entries[sid]
 		if StringName(str(entry.get("kind", "skill"))) == &"s_craft" and not used_s_crafts.has(sid):
@@ -221,3 +243,118 @@ func _run_import() -> int:
 
 	print("Imported %d skills and %d companions into %s" % [imported, companion_count, OUT_DIR])
 	return 0
+
+
+## Validates data-driven talent_tree schema and returns "" when valid (or an error message).
+static func validate_talent_tree(tt_var: Variant, job_classes: Array) -> String:
+	if not (tt_var is Dictionary):
+		return "talent_tree must be an object"
+	var tt: Dictionary = tt_var
+	var job_ids: Dictionary = {}
+	for j in job_classes:
+		if j is Dictionary:
+			job_ids[String(str((j as Dictionary).get("id", "")))] = true
+
+	for e_key in ["initial_points", "quest_points", "main_quest_extra_points", "cycle_points"]:
+		var econ_var: Variant = tt.get("economy", {})
+		if econ_var is Dictionary and (econ_var as Dictionary).has(e_key):
+			var v: Variant = (econ_var as Dictionary)[e_key]
+			if not ((v is int) or (v is float and float(v) == floor(float(v)))) or int(v) < 0:
+				return "talent_tree.economy.%s must be a non-negative integer" % e_key
+
+	var branch_ids: Dictionary = {}
+	var branches_var: Variant = tt.get("branches", [])
+	if not (branches_var is Array) or (branches_var as Array).is_empty():
+		return "talent_tree.branches must be a non-empty array"
+	for b_var in branches_var:
+		if not (b_var is Dictionary):
+			return "talent_tree.branches entries must be objects"
+		var b: Dictionary = b_var
+		var bid := str(b.get("id", ""))
+		if bid.is_empty() or branch_ids.has(bid):
+			return "talent_tree.branches has empty or duplicate id '%s'" % bid
+		if str(b.get("title", b.get("label", ""))).is_empty():
+			return "talent_tree branch '%s' must have a non-empty title/label" % bid
+		branch_ids[bid] = true
+		var b_jobs: Array = b.get("jobs", [])
+		for bj in b_jobs:
+			if not job_ids.has(str(bj)):
+				return "talent_tree branch '%s' references unknown job '%s'" % [bid, str(bj)]
+
+	var root_b := str(tt.get("root_branch", "root"))
+	if not branch_ids.has(root_b):
+		return "talent_tree.root_branch '%s' is not declared in branches" % root_b
+
+	var nodes_var: Variant = tt.get("nodes", [])
+	if not (nodes_var is Array) or (nodes_var as Array).is_empty():
+		return "talent_tree.nodes must be a non-empty array"
+	var node_ids: Dictionary = {}
+	for n_var in nodes_var:
+		if not (n_var is Dictionary):
+			return "talent_tree.nodes entries must be objects"
+		var nid := str((n_var as Dictionary).get("id", ""))
+		if nid.is_empty() or node_ids.has(nid):
+			return "talent_tree.nodes has empty or duplicate id '%s'" % nid
+		node_ids[nid] = true
+
+	var node_reqs: Dictionary = {}
+	for n_var2 in nodes_var:
+		var n: Dictionary = n_var2
+		var nid2 := str(n.get("id", ""))
+		if not branch_ids.has(str(n.get("branch", ""))):
+			return "talent node '%s' references unknown branch '%s'" % [nid2, str(n.get("branch", ""))]
+		if int(n.get("cost", 0)) < 1:
+			return "talent node '%s' cost must be >= 1" % nid2
+		var bonus_var: Variant = n.get("bonus", {})
+		if not (bonus_var is Dictionary) or (bonus_var as Dictionary).is_empty():
+			return "talent node '%s' must define a non-empty bonus object" % nid2
+		for bk in (bonus_var as Dictionary).keys():
+			var bv: Variant = (bonus_var as Dictionary)[bk]
+			if not (bv is int or bv is float):
+				return "talent node '%s' bonus '%s' must be numeric" % [nid2, str(bk)]
+		if n.has("jobs"):
+			for nj in n["jobs"]:
+				if not job_ids.has(str(nj)):
+					return "talent node '%s' references unknown job '%s'" % [nid2, str(nj)]
+		elif n.has("job") and str(n.get("job", "")) != "":
+			if not job_ids.has(str(n.get("job"))):
+				return "talent node '%s' references unknown job '%s'" % [nid2, str(n.get("job"))]
+
+		var reqs: Array = []
+		if n.has("req"):
+			if n["req"] is Array:
+				reqs.append_array(n["req"])
+			elif str(n["req"]) != "":
+				reqs.append(n["req"])
+		if n.has("reqs"):
+			for rq in (n["reqs"] if n["reqs"] is Array else [n["reqs"]]):
+				if not reqs.has(rq):
+					reqs.append(rq)
+		for r in reqs:
+			var rs := str(r)
+			if not node_ids.has(rs):
+				return "talent node '%s' has unknown prerequisite '%s'" % [nid2, rs]
+			if rs == nid2:
+				return "talent node '%s' cannot require itself" % nid2
+		node_reqs[nid2] = reqs
+
+	# Cycle check (DFS) so prerequisite chains are a valid DAG.
+	var done: Dictionary = {}
+	for start_id in node_ids.keys():
+		if _talent_req_has_cycle(str(start_id), node_reqs, {}, done):
+			return "talent_tree prerequisites contain a dependency cycle involving '%s'" % str(start_id)
+	return ""
+
+
+static func _talent_req_has_cycle(curr: String, node_reqs: Dictionary, visiting: Dictionary, done: Dictionary) -> bool:
+	if done.has(curr):
+		return false
+	if visiting.has(curr):
+		return true
+	visiting[curr] = true
+	for r in (node_reqs[curr] as Array):
+		if _talent_req_has_cycle(str(r), node_reqs, visiting, done):
+			return true
+	visiting.erase(curr)
+	done[curr] = true
+	return false

@@ -323,6 +323,28 @@ func _run_tests() -> void:
 		_assert_true(vtex != null and vtex.get_width() == 256 and vtex.get_height() == 320,
 			"JOB %s variant sheet exists and is 256x320" % String(variant_job))
 
+	for formal_path in [
+		"res://assets/battle/heroes/hero_1.png",
+		"res://assets/battle/heroes/hero_1_mage.png",
+		"res://assets/battle/heroes/hero_1_archer.png",
+	]:
+		var ftex := load(formal_path) as Texture2D
+		_assert_true(ftex != null, "JOB formal sheet loads: " + formal_path)
+		if ftex != null:
+			var fimg := ftex.get_image()
+			_assert_true(fimg != null and fimg.get_width() == 256 and fimg.get_height() == 320,
+				"JOB formal sheet is 256x320: " + formal_path)
+			if fimg != null:
+				var corners_clear := (
+					fimg.get_pixel(2, 2).a < 0.05
+					and fimg.get_pixel(61, 2).a < 0.05
+					and fimg.get_pixel(2, 61).a < 0.05
+					and fimg.get_pixel(61, 61).a < 0.05
+				)
+				_assert_true(corners_clear, "JOB formal sheet frame 0 corners are transparent (green screen removed): " + formal_path)
+				var used := fimg.get_used_rect()
+				_assert_true(used.size.y >= 40 and used.size.x >= 20, "JOB formal sheet contains visible sprite content: " + formal_path)
+
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for f in _failures:
 		print("FAIL: " + f)

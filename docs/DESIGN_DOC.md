@@ -52,9 +52,11 @@
 2. **星辉导力阵（`astral_nova_cast`）**：菱形 AoE 读条技（`cast_time_at: 25.0`，开启友伤），需要看红圈规避或用位移聚怪。
 3. **晓光断罪·S（`dawn_judgment_scraft`）**：消耗 `100 CP` 插队抢拍的扇形必杀，带眩晕与 `12` 点过载压力。
 
-#### `job_classes` 字段（主角凯三职业模板，JSON Schema 示例）
+#### `job_classes` 与 `talent_tree` 字段（数据驱动职业与天赋树，JSON Schema 示例）
 
-`mvp_skills.json` 顶层新增 `job_classes` 数组（与 `skills` 并列），由 `tools/import_skills.gd` 校验其 3 个非 S 战技与专属 S 技（完整镜像既有同伴套装的默认战士除外），供 `JobTalentSystem` 读取：
+`mvp_skills.json` 顶层 `job_classes` 数组（职业模板）与 `talent_tree` 对象（天赋经济、分支列与节点）是职业/天赋的**唯一配置源**；`tools/import_skills.gd` 负责严格校验，`JobTalentSystem`（纯逻辑 `RefCounted`）运行时读取缓存，UI（`JobTalentView`）与战斗选皮均按配置动态生成。
+
+`job_classes` 单项 schema：
 
 ```json
 {
@@ -65,17 +67,59 @@
       "role": "job_mage",
       "role_label": "法师 · 术式轰炸",
       "skill_ids": ["kai_mage_arc_bolt", "kai_mage_frost_ring", "kai_mage_star_ward"],
+      "skill_slot_count": 3,
       "s_craft_id": "kai_mage_celestial_nova_scraft",
+      "sprite_sheet": "hero_1_mage.png",
       "max_hp": 36,
       "atk": 15,
       "speed": 12.0,
-      "notes": "凯法师职业模板；skill_ids 固定 3 个非 S 战技，s_craft_id 指向 100 CP 插队 S 技。"
+      "notes": "skill_slot_count 可选（默认 3，范围 1~6）；sprite_sheet 可选（支持 res:// 完整路径、heroes 目录下的文件名或不含扩展名的表名）。省略 sprite_sheet 时按约定取 heroes/hero_1_<id>.png（默认职业取 hero_1.png）。"
     }
   ]
 }
 ```
 
-主角职业与天赋持久化在 `CycleStateData` 跨轮回继承区（Meta）：`protagonist_job_id`（默认 `&"warrior"`）、`talent_points`（初始 `2`）、`unlocked_talents`（`Array[StringName]`）；HP/CP/压力仍存 `.session.json` 侧车快照。天赋树规则由纯逻辑 `scripts/town/JobTalentSystem.gd`（`RefCounted`）计算，不改 `CombatResolver` 核心公式；暴击天赋通过 `BattleScene._env_for_attacker` 只对 `hero_1` 生效。
+`talent_tree` schema 示例：
+
+```json
+{
+  "talent_tree": {
+    "root_branch": "root",
+    "economy": {
+      "initial_points": 2,
+      "quest_points": 1,
+      "main_quest_extra_points": 1,
+      "cycle_points": 2
+    },
+    "branches": [
+      {"id": "root", "title": "通用根基（任意职业生效）", "label": "通用根基", "color": "#4fd8eb", "jobs": []},
+      {"id": "warrior", "title": "战士系天赋", "label": "战士系天赋", "color": "#e8c66a", "jobs": ["warrior"]}
+    ],
+    "nodes": [
+      {
+        "id": "tal_war_atk",
+        "name": "破阵重锋",
+        "branch": "warrior",
+        "cost": 1,
+        "req": "tal_war_hp",
+        "job": "warrior",
+        "bonus": {"max_hp": 0, "atk": 3, "speed": 0.0, "crit_bonus": 0.0},
+        "desc": "战士限定：攻击 +3"
+      }
+    ]
+  }
+}
+```
+
+字段约定与扩展规则：
+- `branches[].jobs`：该分支归属的职业 ID 列表；`jobs: []` 表示全职业通用根基列。分支列在界面中按 `branches` 顺序动态生成（超出宽度自动横向滚动，根节点过多自动换行）。
+- `nodes[].branch`：所属分支 ID。若节点引用了一个 `branches` 中未显式列出的分支 ID，或某职业有专属节点却缺少分支列，运行时会自动补出对应分支列，不会丢节点。
+- `nodes[].req` / `reqs`：前置支持单个字符串（`"req": "tal_a"`）或多个前置数组（`"req": ["tal_a", "tal_b"]`）。导入校验强制前置引用必须存在且**无环（DAG）**。
+- `nodes[].job` / `jobs`：生效职业范围；省略时继承所属分支的 `jobs`，空数组表示全职业生效。`bonus` 支持 `max_hp`（int）、`atk`（int）、`speed`（float）、`crit_bonus`（0~1 float）以及任意自定义数值字段（会汇总进 `entry["talent_bonuses"]` 供后续战斗扩展消费）。
+- **新增职业步骤**：① 在 `skills` 中配好新战技与专属 S 技；② 在 `job_classes` 追加一项（设置 `sprite_sheet` 或放置 `hero_1_<id>.png` 到 `assets/battle/heroes/`）；③ 在 `talent_tree.branches` 与 `nodes` 中追加该职业分支与天赋；④ 运行 `godot --headless --path . --script res://tools/import_skills.gd` 导出 `.tres` 并自动校验 schema，无需修改任何 `.gd` 代码。若新职业贴图尚未出图，战斗格会自动回退到默认 `hero_1.png` 而不会空白。
+- **新增天赋步骤**：只需在 `talent_tree.nodes` 追加节点并指定 `branch`、`cost`、`req`/`reqs`、`job`（或继承分支）与 `bonus` 即可；洗点与跨轮回继承自动覆盖新节点。
+
+主角职业与天赋持久化在 `CycleStateData` 跨轮回继承区（Meta）：`protagonist_job_id`（默认 `&"warrior"`）、`talent_points`（默认 `2`，新档初始值由 `economy.initial_points` 配置约束）、`unlocked_talents`（`Array[StringName]`）；HP/CP/压力仍存 `.session.json` 侧车快照。天赋树规则由纯逻辑 `scripts/town/JobTalentSystem.gd`（`RefCounted`）计算，不改 `CombatResolver` 核心公式；暴击天赋通过 `BattleScene._env_for_attacker` 只对 `hero_1` 生效。
 
 ---
 
