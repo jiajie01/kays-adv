@@ -71,9 +71,9 @@
 ### AGENTS.md Post-task wrap-up rule (cfaf9dd)
 - AGENTS.md section 6 now mandates, after EVERY task: update `docs/V0_4_TASK_LEDGER.md` (status + execution record), `docs/V0_3_TASK_LEDGER.md` (append record), `docs/WORKBUDDY_TASK_LEDGER.md` (gate status + summary) and the workspace memory log; commit the work first, then commit the ledger backfill with the work commit hash (`git rev-parse HEAD`) recorded; local commits only (never push); finish with `git status --short` clean and report the hashes.
 
-### Remote sync status (origin/main behind 35 commits)
-- All work + ledgers are committed locally (`main` at 53b0f98, clean tree). `git push origin main` **fails in this environment**: HTTPS to github.com via the local proxy returns 504 / schannel TLS handshake error (and direct HTTPS times out); SSH to github.com on port 22 connects but `~/.ssh/id_ed25519` is not authorized for the account (`Permission denied (publickey)`).
-- To continue on another machine before the remote is reachable: use the offline bundle `C:/Users/Z/WorkBuddy/2026-12-30-21-02-02/downloads/kays-adv-main.bundle` (`git clone kays-adv-main.bundle kays-adv` or `git fetch <bundle> main`). Once network/credentials are fixed: `git push origin main` (35 commits).
+### Remote sync status (resolved: pushed via HTTPS PAT)
+- Resolved: the default environment proxy (`127.0.0.1:61615`) returns 504 for github.com; the working local proxy is `127.0.0.1:7897` (Clash Verge), stored as repo-local `http.proxy`. With a user-supplied GitHub HTTPS PAT passed via a transient credential helper (never written to disk or logs), `git push origin main` succeeded: `c383ba8..456d056 main -> main`, containing all code, tests and ledgers through V4-04. Remote and local `main` are now in sync.
+- Offline fallback bundle `C:/Users/Z/WorkBuddy/2026-12-30-21-02-02/downloads/kays-adv-main.bundle` remains available (refreshed to the latest commit); no longer needed for normal sync unless the proxy changes again.
 
 ### V4-04 Formal enemy sprite sheets (goblin / boss_warden)
 - Replaced both placeholder pixel sheets in `assets/battle/enemies/` with formal 4x5 sheets (256x320 RGBA, 64x64 cells, Nearest / no mipmap, lossless, foot anchor `(32, 54)`, same `.import` UID so `PixelUnitSprite` mapping stays `enemy_*` -> goblin.png / `boss_*` -> boss_warden.png).
@@ -82,3 +82,6 @@
 - New `tools/test_v404_art_headless.gd` (250 assertions): sheet size/alpha/transparent bg/zero fringe, 20 non-empty in-cell frames, centred 32+/-3, standing max_y 54+/-1, row4 frames 0/1 standing and frame 3 flat horizontal, `.import` no mipmap + lossless, project filter Nearest, `PixelUnitSprite` constants/mapping, live BattleScene showing goblin texture on enemy_1..3 and boss texture on boss + adds. Gate is now 16 steps (bit `32768=v404_art`), 2331 assertions total.
 - Also fixed a flaky `test_t20_content`: the bright light tier's 5% crit could push the Kai S-Craft into the phase-3 HP band (seen once in the gate run: 3 failures); pinned `battle._rng.seed = 424242` before the boss checks (5/5 clean reruns).
 - Live screenshots: `v404_goblin_patrol.png`, `v404_shield_outpost.png`, `v404_boss_duo.png`, `v404_boss_solo.png`, `v404_goblin_solo.png`. Residual: archetype variants (`shield`/`ranged`/`caster`/`skirmisher`/`bruiser`) still share the two sheets.
+
+### Push completion note
+- `git push origin main` completed over HTTPS through `127.0.0.1:7897` using a one-shot credential helper; the PAT was not persisted in git config, credential manager, or any repository/workspace file. For future pushes either supply a token again or store credentials in the OS credential manager.
