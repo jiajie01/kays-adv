@@ -31,7 +31,9 @@ func _run_all_tests() -> void:
 	_test_skeleton_contract()
 	_test_strip_keys()
 	_test_party_contract()
-	_test_input_path()
+	# Awaited: the probes below dispatch real engine input, and an un-awaited
+	# coroutine would otherwise leave its focused LineEdit alive mid-probe.
+	await _test_input_path()
 	_test_parallax_and_hold()
 	_test_encounter_ladder()
 	await _test_seamless_recycling()
@@ -1121,10 +1123,13 @@ func _audit_waypoint_glide(audit: Dictionary, rigs: Dictionary, stage: DungeonSt
 	var heading := signf(target - scroll_before)
 	var previous := scroll_after
 	var frames := 0
+	var highlight_frames := 0
 	var monotonic := true
 	var overshoot := false
 	while bool(stage.stage_state()["animating"]) and frames < 400:
 		_audited_settle(audit, rigs, stage, view_width, 0.05, "%s glide %d" % [label, frames])
+		if bool(stage.stage_state()["encounter_highlight"]):
+			highlight_frames += 1
 		var now := float(stage.stage_state()["scroll_x"])
 		var step := now - previous
 		if absf(step) > 0.0001:
@@ -1143,6 +1148,7 @@ func _audit_waypoint_glide(audit: Dictionary, rigs: Dictionary, stage: DungeonSt
 		"frames": frames,
 		"monotonic": monotonic,
 		"overshoot": overshoot,
+		"highlight_frames": highlight_frames,
 		"settled": not bool(stage.stage_state()["animating"]),
 	}
 
@@ -1163,6 +1169,47 @@ func _assert_glide_result(result: Dictionary, label: String) -> void:
 		"%s lands exactly on its scroll target" % label)
 	_assert_true(absf((end_scroll - scroll_before) - (rest - scroll_before)) < 0.01,
 		"%s travelled exactly the anchor distance" % label)
+
+
+## A consumed direction press must also report the event as handled, otherwise
+## `ui_left`/`ui_right` navigate GUI focus onto the next button while the stage glides.
+func _test_glide_focus(session: GameSession) -> void:
+	var stage := _make_stage(STAGE_SIZE)
+	stage.setup(session.roster, session.dungeon_nodes, 0, "")
+	stage.set_process(false)
+	stage.move_to_waypoint(1, false)
+	_assert_true(bool(stage.stage_state()["animating"]), "the focus probe keeps its commit gliding")
+	# Only a container (or explicit neighbours) arms GUI focus navigation, so the
+	# probe would otherwise pass without ever proving that the press was consumed.
+	var hud := HBoxContainer.new()
+	hud.position = Vector2(40.0, 40.0)
+	root.add_child(hud)
+	var focused := Button.new()
+	focused.text = "focused"
+	var neighbour := Button.new()
+	neighbour.text = "neighbour"
+	hud.add_child(focused)
+	hud.add_child(neighbour)
+	focused.grab_focus()
+	await process_frame
+	_assert_eq(root.gui_get_focus_owner(), focused, "the focus probe starts on its own button")
+	var scroll_before := float(stage.stage_state()["scroll_x"])
+	Input.parse_input_event(_make_key(KEY_RIGHT, KEY_RIGHT))
+	await process_frame
+	Input.parse_input_event(_make_key(KEY_RIGHT, KEY_RIGHT, false))
+	await process_frame
+	await process_frame
+	_assert_eq(root.gui_get_focus_owner(), focused,
+		"a direction press during the glide never steals GUI focus")
+	_assert_true(absf(float(stage.stage_state()["scroll_x"]) - scroll_before) < 0.0001,
+		"the consumed direction press never walked the party through the engine")
+	_assert_true(stage._held_dirs.is_empty(),
+		"the consumed direction press never enters the held table")
+	_assert_true(bool(stage.stage_state()["animating"]),
+		"the consumed direction press left the glide running")
+	hud.queue_free()
+	stage.queue_free()
+	await process_frame
 
 
 ## Same-direction walking until the stage bounds stop it, judged every frame.
@@ -1340,6 +1387,21 @@ func _test_seamless_recycling() -> void:
 	_assert_true(float(hop_back["end_scroll"]) < float(hop_back["scroll_before"]),
 		"the 4->1 glide runs leftwards from the old anchor")
 
+	# Waypoint 1 faces the battle outpost: mid-flight the scroll sits far ahead of
+	# the new anchor, so the cue would stay lit for the whole backward glide.
+	_assert_eq(int(hop_back["highlight_frames"]), 0,
+		"the 4->1 glide never lights the enemy cue mid-flight")
+	var back_home := glide_stage.stage_state()
+	_assert_true(bool(back_home["encounter_hostile"]), "the 4->1 commit faces the battle outpost again")
+	_assert_false(bool(back_home["encounter_highlight"]), "the landed 4->1 anchor stays dark until approached")
+	_assert_true(is_equal_approx(float(back_home["encounter_remaining"]),
+		DungeonStage.ENCOUNTER_TRIGGER_DISTANCE),
+		"the 4->1 anchor re-arms the full trigger distance")
+	for _i in range(2):
+		glide_stage.step_direction(1)
+	_assert_true(bool(glide_stage.stage_state()["encounter_highlight"]),
+		"two steps off the landed anchor light the cue again")
+
 	# Per-layer evidence: thousands of audited frames, many recycles both ways.
 	for kind in rigs:
 		var layer := audit[kind] as Dictionary
@@ -1409,6 +1471,9 @@ func _test_seamless_recycling() -> void:
 	hop_stage.queue_free()
 	glide_stage.queue_free()
 	await process_frame
+
+	# Runs last: the engine dispatch below reaches every node still in the tree.
+	await _test_glide_focus(session)
 
 
 ## ---------- 8. degenerate routes and sizes ----------

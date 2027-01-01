@@ -197,6 +197,10 @@ func set_encounter_text(text: String) -> void:
 ## Never swaps whole background plates: the current scroll stays exactly where the
 ## party stood and only the target moves, so the layers glide over the whole
 ## `NODE_SPACING` instead of teleporting into the new walk window.
+## While `animating` the scroll slides off the old position and may sit outside the
+## new anchor's `[scroll_min, scroll_max]` band until it lands; do not call
+## `step_direction`/`advance_directional_scroll` from outside during the glide
+## (they cancel it and clamp at once) — feed direction input through the stage.
 func move_to_waypoint(index: int, immediate: bool = false) -> void:
 	_build_skeleton()
 	_waypoint_index = clampi(index, 0, maxi(0, _nodes.size() - 1))
@@ -365,7 +369,9 @@ func _handle_direction_event(event: InputEvent) -> bool:
 		var hold_key := "k:%d" % _key_identity(key_event)
 		if key_event.pressed and not key_event.echo:
 			if _glide_owns_keys():
-				return false
+				# Consume without walking: an unconsumed press would reach GUI focus
+				# navigation and move the keyboard focus off the focused button.
+				return true
 			_held_dirs[hold_key] = direction
 			step_direction(direction)
 		elif not key_event.pressed:
@@ -383,7 +389,8 @@ func _handle_direction_event(event: InputEvent) -> bool:
 		var action_key := "a:%s" % String(action_event.action)
 		if action_event.pressed:
 			if _glide_owns_keys():
-				return false
+				# Same contract as the key path: consume the press, never navigate.
+				return true
 			_held_dirs[action_key] = action_dir
 			step_direction(action_dir)
 		else:
@@ -394,7 +401,8 @@ func _handle_direction_event(event: InputEvent) -> bool:
 
 ## A walk cancels the waypoint glide and would clamp the scroll mid-flight, leaving
 ## the party parked off its anchor, so the glide owns new presses until it lands.
-## Releases still fall through so a key held across the commit is never stuck.
+## Presses are consumed rather than ignored so GUI focus navigation never sees them;
+## releases still fall through so a key held across the commit is never stuck.
 func _glide_owns_keys() -> bool:
 	return _animating
 
@@ -1308,6 +1316,10 @@ func _encounter_remaining() -> float:
 
 func _encounter_highlight() -> bool:
 	if not _has_hostile_ahead() or _encounter_latched:
+		return false
+	if _animating:
+		# Mid-glide the scroll sits far off the new anchor, so `_encounter_remaining`
+		# clamps to 0 and would keep the cue lit for the whole flight.
 		return false
 	return _encounter_remaining() <= ENCOUNTER_HIGHLIGHT_RANGE
 
