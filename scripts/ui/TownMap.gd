@@ -233,19 +233,37 @@ func set_badge(building_id: StringName, badge_id: StringName) -> void:
 		badge.visible = badge_id != &""
 
 
+## V4-36: icon PNGs are already transparent; keep the frame transparent too
+## so the 48px pixel art floats on the map, with a soft shadow for readability
+## and a warm rim/glow only on hover.
+func _icon_frame_style(accent: Color, on: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 0.86, 0.55, 0.18) if on else Color(0.0, 0.0, 0.0, 0.0)
+	var edge := accent.lightened(0.35) if on else accent.darkened(0.45)
+	edge.a = 0.90 if on else 0.45
+	sb.border_color = edge
+	sb.border_width_left = 1
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.corner_radius_top_left = 6
+	sb.corner_radius_top_right = 6
+	sb.corner_radius_bottom_left = 6
+	sb.corner_radius_bottom_right = 6
+	sb.set_content_margin_all(0)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.50 if on else 0.38)
+	sb.shadow_size = 5 if on else 3
+	sb.shadow_offset = Vector2(0.0, 2.0)
+	return sb
+
+
 func highlight_building(building_id: StringName, on: bool) -> void:
 	var node := _building_nodes.get(building_id) as Dictionary
 	if node.is_empty():
 		return
 	var frame: PanelContainer = node["frame"]
 	var accent: Color = node["accent"]
-	var sb := frame.get_theme_stylebox("panel") as StyleBoxFlat
-	if sb == null:
-		return
-	var dup := sb.duplicate() as StyleBoxFlat
-	dup.border_color = accent.lightened(0.35) if on else accent.darkened(0.45)
-	dup.bg_color = UiTheme.TOWN_BUTTON_BG.lightened(0.10) if on else UiTheme.TOWN_BUTTON_BG
-	frame.add_theme_stylebox_override("panel", dup)
+	frame.add_theme_stylebox_override("panel", _icon_frame_style(accent, on))
 
 
 ## V4-27: foot position where the party leader starts in this town (gate
@@ -331,8 +349,7 @@ func _build_building_node(def: Dictionary) -> Dictionary:
 	frame.name = "IconFrame"
 	frame.size = ICON_SIZE
 	frame.mouse_filter = Control.MOUSE_FILTER_PASS
-	frame.add_theme_stylebox_override("panel", UiTheme.make_style(
-		UiTheme.TOWN_BUTTON_BG, (def["accent"] as Color).darkened(0.45), 1, 4, 0))
+	frame.add_theme_stylebox_override("panel", _icon_frame_style(def["accent"], false))
 	building.add_child(frame)
 
 	var icon_path := str(def["icon"])

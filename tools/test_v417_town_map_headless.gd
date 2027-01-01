@@ -198,6 +198,34 @@ func _test_live_town_map() -> void:
 			var glyph := node.get_node_or_null("IconPlaceholderGlyph") as Label
 			_assert_eq(glyph != null, not icon_loaded,
 				"V4-24 building %s placeholder glyph presence matches disk state" % str(def["id"]))
+			var icon_frame := node.get_node_or_null("IconFrame") as PanelContainer
+			var idle_sb: StyleBoxFlat = null
+			if icon_frame != null:
+				idle_sb = icon_frame.get_theme_stylebox("panel") as StyleBoxFlat
+			_assert_true(idle_sb != null and is_zero_approx(idle_sb.bg_color.a),
+				"V4-36 building %s icon frame keeps a transparent idle background" % str(def["id"]))
+			map.highlight_building(def["id"], true)
+			var hover_sb: StyleBoxFlat = null
+			if icon_frame != null:
+				hover_sb = icon_frame.get_theme_stylebox("panel") as StyleBoxFlat
+			_assert_true(hover_sb != null and hover_sb.bg_color.a > 0.0,
+				"V4-36 building %s hover uses a translucent warm glow, not an opaque plate" % str(def["id"]))
+			map.highlight_building(def["id"], false)
+			var restored_sb: StyleBoxFlat = null
+			if icon_frame != null:
+				restored_sb = icon_frame.get_theme_stylebox("panel") as StyleBoxFlat
+			_assert_true(restored_sb != null and is_zero_approx(restored_sb.bg_color.a),
+				"V4-36 building %s restores transparent icon frame after hover" % str(def["id"]))
+
+	var transparent_icons := 0
+	for def in TownMap.BUILDINGS:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(str(def["icon"])))
+		if img != null and img.detect_alpha() != Image.ALPHA_NONE \
+			and is_zero_approx(img.get_pixel(0, 0).a) \
+			and is_zero_approx(img.get_pixel(img.get_width() - 1, img.get_height() - 1).a):
+			transparent_icons += 1
+	_assert_eq(transparent_icons, TownMap.BUILDINGS.size(),
+		"V4-36 all 48px building icon PNGs have transparent corners")
 
 	# ---- walker reuses the shared sprite contract ----
 	var walker := map.get_walker()
