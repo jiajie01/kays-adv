@@ -1,10 +1,33 @@
 extends Control
 
+## V4-24: TownHub rebuilt as "map backdrop + clickable building icons".
+## Left: TownMap (backdrop + 6 building anchors + walking party leader).
+## Right: per-building panel (guild quests / church sanitarium / inn supplies
+## and rest / shop facilities & market / house rumors / gate departure).
+## Top: slim header (city/day, resource pills, town bg preview, party strip).
+## Bottom: primary action dock (推进一天 / 转职·天赋 / 出城 / 返回迷宫 + 更多).
+## scripts/combat/ math and the Meta/Cycle-Local save split are untouched.
+
 signal navigate(screen_id: StringName)
 signal save_requested
 signal load_requested
 
 const MINGYUE_COMPANION_PATH := "res://data/skills/companions/hero_2.tres"
+## V4-24: arrival pause before a building panel opens (spec: ~0.2s at the door).
+const DOOR_PAUSE_SECONDS: float = 0.2
+
+const TOWN_RUMORS: Dictionary = {
+	&"city_a": [
+		"哨站传闻：迷宫深处的守望者最近换了巡逻路线。",
+		"酒馆醉汉说，岔路空地的洞穴里传来滴水声。",
+		"铁匠铺老板娘抱怨锻造坊的炭火又涨价了。",
+	],
+	&"city_b": [
+		"灰岩城传闻：商队最近绕开了林间小径的东侧岔路。",
+		"码头水手说深夜能听见深渊方向的低语。",
+		"市政厅贴出告示：走私贩悬赏金再次上调。",
+	],
+}
 
 var session: GameSession
 var _summary_label: Label
@@ -30,13 +53,31 @@ var _mingyue_bubble: Label
 var _more_toggle: Button
 var _more_box: HBoxContainer
 var _more_open: bool = false
+# V4-24: town map + building panels.
+var _town_map: TownMap
+var _panel_title: Label
+var _panel_desc: Label
+var _panel_stack: VBoxContainer
+var _building_panels: Dictionary = {}   # StringName -> VBoxContainer
+var _supply_shop_box: VBoxContainer
+var _rumor_box: VBoxContainer
+var _gate_hint_label: Label
+var _selected_building: StringName = &"guild"
+var _pending_building: StringName = &""
+var _door_pause_active: bool = false
+var _map_missing_logged: bool = false
+var _cycle_goal_label: Label
+var _sanitarium_card: Label
+var _church_bond_label: Label
+var _church_upgrade_btn: Button
+var _inn_supply_status: Label
 
 
 func _ready() -> void:
 	var root := UiBuilder.make_root(self, 6)
 
-	# ---- Top bar: left city/day · middle resource pills · right avatars + sound ----
-	var header := UiTheme.make_header(root, "据点", UiTheme.GOLD, 17)
+	# ---- Slim top bar: city/day · resource pills · town bg preview · avatars ----
+	var header := UiTheme.make_header(root, "据点", UiTheme.GOLD, 15)
 	_summary_label = header.get_child(0)
 	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 	var header_row := HBoxContainer.new()
@@ -63,7 +104,7 @@ func _ready() -> void:
 	avatar_reserve.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header_row.add_child(avatar_reserve)
 
-	# ---- Main area: quest board (left) + facility cards & mingyue bubble (right) ----
+	# ---- Main area: town map (left) + selected building panel (right) ----
 	var content := HBoxContainer.new()
 	content.name = "TownContent"
 	content.add_theme_constant_override("separation", 10)
@@ -71,41 +112,29 @@ func _ready() -> void:
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(content)
 
-	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left.add_theme_constant_override("separation", 4)
-	content.add_child(left)
-	var quest_section := UiTheme.make_section(left, "委托板（接取后按天数倒计时演化）", UiTheme.CYAN)
-	_fold_toggle = UiBuilder.add_button(quest_section, "", Callable(self, "_on_toggle_folded_quests"), "normal")
-	_fold_toggle.name = "FoldedQuestsToggle"
-	_fold_toggle.visible = false
-	_quest_box = VBoxContainer.new()
-	_quest_box.add_theme_constant_override("separation", 2)
-	quest_section.add_child(_quest_box)
-	_market_box = HBoxContainer.new()
-	_market_box.name = "MarketBox"
-	_market_box.add_theme_constant_override("separation", 6)
-	quest_section.add_child(_market_box)
+	var map_wrap := Control.new()
+	map_wrap.name = "TownMapWrap"
+	map_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_wrap.clip_contents = true
+	content.add_child(map_wrap)
+	# TownMap is declared in scenes/town/TownHub.tscn (V4-24); adopt it so the
+	# scene tree carries the MapBackground stage, and fall back to building one
+	# on the fly if the scene node was removed.
+	var scene_map := get_node_or_null("TownMap") as TownMap
+	if scene_map != null:
+		scene_map.reparent(map_wrap)
+		scene_map.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_town_map = scene_map
+	else:
+		_town_map = TownMap.new()
+		_town_map.name = "TownMap"
+		_town_map.set_anchors_preset(Control.PRESET_FULL_RECT)
+		map_wrap.add_child(_town_map)
+	_town_map.building_clicked.connect(Callable(self, "_on_building_clicked"))
+	_town_map.get_walker().arrived.connect(Callable(self, "_on_walker_arrived"))
 
-	var right := VBoxContainer.new()
-	right.custom_minimum_size = Vector2(390, 0)
-	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 4)
-	content.add_child(right)
-	var facility_section := UiTheme.make_section(right, "据点设施", UiTheme.PURPLE)
-	_facility_box = VBoxContainer.new()
-	_facility_box.add_theme_constant_override("separation", 3)
-	facility_section.add_child(_facility_box)
-	var bubble_panel := PanelContainer.new()
-	bubble_panel.name = "MingyueBubble"
-	bubble_panel.add_theme_stylebox_override("panel", UiTheme.town_bubble_box())
-	_mingyue_bubble = Label.new()
-	_mingyue_bubble.name = "MingyueBubbleLabel"
-	_mingyue_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UiTheme.style_label(_mingyue_bubble, 12, UiTheme.CYAN)
-	bubble_panel.add_child(_mingyue_bubble)
-	right.add_child(bubble_panel)
+	content.add_child(_build_building_side_panel())
 
 	# ---- Log strip: latest 1-2 entries only ----
 	_log_label = UiBuilder.add_label(root, "", 11, UiTheme.MUTED)
@@ -118,9 +147,10 @@ func _ready() -> void:
 	dock.name = "TownDock"
 	dock.add_theme_constant_override("separation", 6)
 	UiBuilder.add_button(dock, "推进一天", Callable(self, "_on_advance_day"), "ally")
-	UiBuilder.add_button(dock, "进入迷宫", Callable(self, "_on_enter_dungeon"), "primary")
-	var job_btn := UiBuilder.add_button(dock, "整备所", Callable(self, "_on_job_talents"), "normal")
+	var job_btn := UiBuilder.add_button(dock, "转职·天赋", Callable(self, "_on_job_talents"), "normal")
 	job_btn.name = "JobTalentButton"
+	var enter_btn := UiBuilder.add_button(dock, "出城", Callable(self, "_on_enter_dungeon"), "primary")
+	enter_btn.name = "EnterDungeonButton"
 	_resume_button = UiBuilder.add_button(dock, "返回迷宫", Callable(self, "_on_resume_explore"), "craft")
 	_resume_button.name = "ResumeExploreButton"
 	var dock_spacer := Control.new()
@@ -137,11 +167,18 @@ func _ready() -> void:
 	_load_button = UiBuilder.add_button(_more_box, "读取进度", Callable(self, "_on_load_game"), "normal")
 	_load_button.name = "LoadButton"
 	UiBuilder.add_button(_more_box, "轮回结算", Callable(self, "_on_cycle_summary"), "danger")
+	# V4-24: the standalone header sound toggle moved into the "更多" menu so the
+	# top-right corner stays clear for the party strip.
+	_sound_button = UiBuilder.add_button(_more_box, "音效：开", Callable(self, "_on_toggle_sound"), "normal")
+	_sound_button.name = "TownSoundButton"
+	_sound_button.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
+	UiTheme.style_button(_sound_button, "normal", 12)
 	for child in _more_box.get_children():
 		(child as Control).visible = false
 	dock.add_child(_more_box)
 	root.add_child(dock)
 
+	_apply_selected_building(&"guild", false)
 	refresh()
 
 
@@ -154,10 +191,6 @@ func _build_resource_pills() -> HBoxContainer:
 	_rep_pill = _make_pill(pills, "◆ 声望 0", UiTheme.PURPLE, "声望：轮回结算评定依据。")
 	_legacy_pill = _make_pill(pills, "◆ 遗产 0/0", UiTheme.CYAN, "遗产令牌：跨轮回兑换永久强化。")
 	_supply_pill = _make_pill(pills, "◆ 补给 0", UiTheme.GREEN, "队伍补给：迷宫与战斗技能消耗。")
-	_sound_button = UiBuilder.add_button(pills, "♪ 开", Callable(self, "_on_toggle_sound"), "normal")
-	_sound_button.name = "TownSoundButton"
-	_sound_button.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
-	UiTheme.style_button(_sound_button, "normal", 12)
 	return pills
 
 
@@ -172,6 +205,176 @@ func _make_pill(parent: Control, text: String, accent: Color, tip: String) -> La
 	pill.add_child(lbl)
 	parent.add_child(pill)
 	return lbl
+
+
+func _build_building_side_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "BuildingSidePanel"
+	panel.custom_minimum_size = Vector2(390, 0)
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.TOWN_SECTION_BG, UiTheme.TOWN_EDGE.darkened(0.35), 1, 10, 8))
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 4)
+	panel.add_child(outer)
+
+	_panel_title = Label.new()
+	_panel_title.name = "BuildingPanelTitle"
+	_panel_title.text = "冒险者公会"
+	UiTheme.style_label(_panel_title, 15, UiTheme.GOLD)
+	_panel_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_panel_title.clip_text = true
+	outer.add_child(_panel_title)
+	_panel_desc = Label.new()
+	_panel_desc.name = "BuildingPanelDesc"
+	_panel_desc.text = ""
+	UiTheme.style_label(_panel_desc, 11, UiTheme.MUTED)
+	_panel_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	outer.add_child(_panel_desc)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "BuildingPanelScroll"
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(scroll)
+	_panel_stack = VBoxContainer.new()
+	_panel_stack.name = "BuildingPanelStack"
+	_panel_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_panel_stack.add_theme_constant_override("separation", 4)
+	scroll.add_child(_panel_stack)
+
+	_building_panels[&"guild"] = _build_guild_panel()
+	_building_panels[&"church"] = _build_church_panel()
+	_building_panels[&"inn"] = _build_inn_panel()
+	_building_panels[&"shop"] = _build_shop_panel()
+	_building_panels[&"house"] = _build_house_panel()
+	_building_panels[&"gate"] = _build_gate_panel()
+	return panel
+
+
+func _build_guild_panel() -> VBoxContainer:
+	var panel := VBoxContainer.new()
+	panel.name = "PanelGuild"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_constant_override("separation", 4)
+	_panel_stack.add_child(panel)
+	var quest_section := UiTheme.make_section(panel, "委托板（接取后按天数倒计时演化）", UiTheme.CYAN)
+	_fold_toggle = UiBuilder.add_button(quest_section, "", Callable(self, "_on_toggle_folded_quests"), "normal")
+	_fold_toggle.name = "FoldedQuestsToggle"
+	_fold_toggle.visible = false
+	_quest_box = VBoxContainer.new()
+	_quest_box.add_theme_constant_override("separation", 2)
+	quest_section.add_child(_quest_box)
+	var goal := UiBuilder.add_label(panel, "", 11, UiTheme.MUTED)
+	goal.name = "CycleGoalLabel"
+	_cycle_goal_label = goal
+	return panel
+
+
+func _build_church_panel() -> VBoxContainer:
+	var panel := VBoxContainer.new()
+	panel.name = "PanelChurch"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_constant_override("separation", 4)
+	_panel_stack.add_child(panel)
+	var section := UiTheme.make_section(panel, "疗养院（降压 · 恢复 · 祈祷）", UiTheme.CYAN)
+	var card := Label.new()
+	card.name = "SanitariumCard"
+	card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiTheme.style_label(card, 12, UiTheme.TEXT)
+	section.add_child(card)
+	_sanitarium_card = card
+	var pray := Label.new()
+	pray.name = "PrayHint"
+	pray.text = "祈祷：灯下默祷一分钟，全队压力 -0（疗养院升级后营地降压更强）。出发前的羁绊事件会在营火发生。"
+	pray.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiTheme.style_label(pray, 11, UiTheme.MUTED)
+	section.add_child(pray)
+	var bond := UiBuilder.add_label(panel, "", 11, UiTheme.CYAN)
+	bond.name = "ChurchBondLabel"
+	_church_bond_label = bond
+	var up_btn := UiBuilder.add_button(panel, "升级疗养院", Callable(self, "_on_upgrade_facility").bind(&"sanitarium"), "primary")
+	up_btn.name = "ChurchUpgradeButton"
+	_church_upgrade_btn = up_btn
+	return panel
+
+
+func _build_inn_panel() -> VBoxContainer:
+	var panel := VBoxContainer.new()
+	panel.name = "PanelInn"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_constant_override("separation", 4)
+	_panel_stack.add_child(panel)
+	var section := UiTheme.make_section(panel, "休整与干粮补给", UiTheme.GREEN)
+	var rest_btn := UiBuilder.add_button(section, "休整一天（推进一天）", Callable(self, "_on_advance_day"), "ally")
+	rest_btn.name = "InnRestButton"
+	var supply_status := UiBuilder.add_label(section, "", 12, UiTheme.GREEN)
+	supply_status.name = "InnSupplyStatus"
+	_inn_supply_status = supply_status
+	var shop_title := UiBuilder.add_label(section, "干粮补给（当日限购）", 12, UiTheme.GOLD)
+	shop_title.name = "InnSupplyShopTitle"
+	_supply_shop_box = VBoxContainer.new()
+	_supply_shop_box.name = "SupplyShopBox"
+	_supply_shop_box.add_theme_constant_override("separation", 2)
+	section.add_child(_supply_shop_box)
+	var bubble_panel := PanelContainer.new()
+	bubble_panel.name = "MingyueBubble"
+	bubble_panel.add_theme_stylebox_override("panel", UiTheme.town_bubble_box())
+	_mingyue_bubble = Label.new()
+	_mingyue_bubble.name = "MingyueBubbleLabel"
+	_mingyue_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiTheme.style_label(_mingyue_bubble, 12, UiTheme.CYAN)
+	bubble_panel.add_child(_mingyue_bubble)
+	section.add_child(bubble_panel)
+	return panel
+
+
+func _build_shop_panel() -> VBoxContainer:
+	var panel := VBoxContainer.new()
+	panel.name = "PanelShop"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_constant_override("separation", 4)
+	_panel_stack.add_child(panel)
+	var facility_section := UiTheme.make_section(panel, "设施升级", UiTheme.PURPLE)
+	_facility_box = VBoxContainer.new()
+	_facility_box.add_theme_constant_override("separation", 3)
+	facility_section.add_child(_facility_box)
+	var market_section := UiTheme.make_section(panel, "市集", UiTheme.GOLD)
+	_market_box = HBoxContainer.new()
+	_market_box.name = "MarketBox"
+	_market_box.add_theme_constant_override("separation", 6)
+	market_section.add_child(_market_box)
+	return panel
+
+
+func _build_house_panel() -> VBoxContainer:
+	var panel := VBoxContainer.new()
+	panel.name = "PanelHouse"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_constant_override("separation", 4)
+	_panel_stack.add_child(panel)
+	var section := UiTheme.make_section(panel, "城邦传闻 · 他城受理情报", UiTheme.TEXT)
+	_rumor_box = VBoxContainer.new()
+	_rumor_box.name = "RumorBox"
+	_rumor_box.add_theme_constant_override("separation", 2)
+	section.add_child(_rumor_box)
+	return panel
+
+
+func _build_gate_panel() -> VBoxContainer:
+	var panel := VBoxContainer.new()
+	panel.name = "PanelGate"
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_constant_override("separation", 4)
+	_panel_stack.add_child(panel)
+	var section := UiTheme.make_section(panel, "城门 · 驿站路牌", UiTheme.RED)
+	UiBuilder.add_button(section, "出发森林（进入迷宫）", Callable(self, "_on_enter_dungeon"), "primary")
+	UiBuilder.add_button(section, "返回迷宫", Callable(self, "_on_resume_explore"), "craft")
+	UiBuilder.add_button(section, "轮回结算", Callable(self, "_on_cycle_summary"), "danger")
+	_gate_hint_label = UiBuilder.add_label(section, "", 11, UiTheme.MUTED)
+	_gate_hint_label.name = "GateHintLabel"
+	return panel
 
 
 func refresh() -> void:
@@ -201,10 +404,14 @@ func refresh() -> void:
 		_resume_button.text = "继续战斗" if session.battle_session_active else "返回迷宫"
 	if _party_strip != null:
 		_party_strip.refresh_from_roster(session.roster)
+	if _town_map != null:
+		_town_map.get_walker().refresh_leader(session.roster)
 
 	var hidden_count := 0
 	var other_town_count := 0
 	var locked_count := 0
+	var can_accept_any := false
+	var completed_any := false
 	var rows: Array[HBoxContainer] = []
 	UiBuilder.clear_children(_quest_box)
 	for tpl in session.quest_templates:
@@ -244,6 +451,10 @@ func refresh() -> void:
 				locked_count += 1
 		else:
 			_set_row_visible(row, true)
+		if can_accept and in_town:
+			can_accept_any = true
+		if status == "completed":
+			completed_any = true
 		rows.append(row)
 		_quest_box.add_child(row)
 	_fold_toggle.visible = hidden_count > 0
@@ -254,7 +465,13 @@ func refresh() -> void:
 			_fold_toggle.text = ("收起更多委托 ▴" if _fold_open else "更多委托（%d）▾") % hidden_count
 		_fold_toggle.tooltip_text = "展开/折叠暂不可在本城接取的委托（他城受理 %d · 未解锁 %d）" % [other_town_count, locked_count]
 
+	if _cycle_goal_label != null:
+		_cycle_goal_label.text = "当前轮回目标：第 %d 轮回时限 %d 天，已推进 %d 天；完成委托与讨伐累积声望。" % [
+			st.cycle_number, st.doom_day_limit, st.current_day
+		]
+
 	UiBuilder.clear_children(_facility_box)
+	var upgrade_any := false
 	for facility_id in FacilitySystem.FACILITY_ORDER:
 		var def: Dictionary = FacilitySystem.get_definition(facility_id)
 		var level := FacilitySystem.get_level(st, facility_id)
@@ -272,10 +489,16 @@ func refresh() -> void:
 		row.add_child(info)
 		var up_btn := UiBuilder.add_button(row, "升级" if cost > 0 else "满级", Callable(self, "_on_upgrade_facility").bind(facility_id))
 		up_btn.disabled = not FacilitySystem.can_upgrade(st, facility_id)
+		if not up_btn.disabled:
+			upgrade_any = true
 		_facility_box.add_child(row)
 
 	_refresh_town_bg()
 	_refresh_market(st)
+	_refresh_church_panel(st, tide_hint)
+	_refresh_inn_panel(st, tide_hint)
+	_refresh_house_panel(st, town_quests)
+	_refresh_gate_panel(st)
 
 	# V4-23: mingyue status bubble (weapon glow + tide bond hint).
 	var bubble_lines := [_town_weapon_status_text()]
@@ -284,15 +507,121 @@ func refresh() -> void:
 	_mingyue_bubble.text = "\n".join(bubble_lines)
 	_mingyue_bubble.tooltip_text = _town_weapon_tooltip()
 
+	# V4-24: building status badges (placeholder dots until icon art lands).
+	_town_map.set_badge(&"guild", &"quest" if (can_accept_any or completed_any) else &"")
+	_town_map.set_badge(&"shop", &"upgrade" if upgrade_any else &"")
+	var mingyue_unit := _mingyue_unit()
+	var supply_badge := session.get_supplies() <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD \
+		or bool(mingyue_unit.get("tide_apology_state", false)) or int(mingyue_unit.get("tide_weak_rounds", 0)) > 0
+	_town_map.set_badge(&"inn", &"supply" if supply_badge else &"")
+
 	# Keep the log strip to the latest 1-2 entries (full tail lives in the event log).
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 2))
 	_log_label.text = "记录：%s" % ("\n".join(tail) if not tail.is_empty() else "（暂无）")
+
+	if not _map_missing_logged:
+		_map_missing_logged = true
+		var missing := _town_map.missing_asset_paths()
+		if not missing.is_empty():
+			print("[TownHub] town art placeholders active, pending assets: %s" % ", ".join(missing))
 
 
 func _set_row_visible(row: HBoxContainer, vis: bool) -> void:
 	row.visible = vis
 	for child in row.get_children():
 		(child as Control).visible = vis
+
+
+func _refresh_church_panel(st: CycleStateData, tide_hint: String) -> void:
+	if _sanitarium_card != null:
+		var def: Dictionary = FacilitySystem.get_definition(&"sanitarium")
+		var level := FacilitySystem.get_level(st, &"sanitarium")
+		_sanitarium_card.text = "%s Lv.%d\n%s\n营火休整时按等级提高回血与压力释放。" % [
+			str(def.get("name", "疗养院")), level, FacilitySystem.describe_bonus(&"sanitarium", level)
+		]
+	if _church_bond_label != null:
+		_church_bond_label.text = tide_hint if tide_hint != "" else "（溟月未随行，无潮汐共鸣提示）"
+	if _church_upgrade_btn != null:
+		_church_upgrade_btn.disabled = not FacilitySystem.can_upgrade(st, &"sanitarium")
+		_church_upgrade_btn.text = "升级疗养院 %d金" % FacilitySystem.get_upgrade_cost(st, &"sanitarium")
+
+
+func _refresh_inn_panel(st: CycleStateData, tide_hint: String) -> void:
+	if _inn_supply_status != null:
+		_inn_supply_status.text = "补给储备：%d（迷宫与技能消耗；低于 %d 时溟月汤勺熄灭）" % [
+			session.get_supplies(), TideResonanceSystem.SUPPLY_LOW_THRESHOLD
+		]
+	UiBuilder.clear_children(_supply_shop_box)
+	var town_id: StringName = session.current_town_id
+	var offers := ItemCatalog.market_stock_for(town_id)
+	var supply_offers := 0
+	for offer in offers:
+		if int(offer.get("supplies_bonus", 0)) <= 0:
+			continue
+		supply_offers += 1
+		var offer_id := StringName(str(offer.get("id", "")))
+		var price := int(offer.get("price", 0))
+		var remaining := ItemCatalog.market_remaining(offer_id, session)
+		var text := "购买·%s %d金（+%d 补给） 余%d" % [
+			str(offer.get("short_name", offer.get("name", offer_id))),
+			price, int(offer.get("supplies_bonus", 0)), remaining,
+		]
+		var btn := UiBuilder.add_button(_supply_shop_box, text, Callable(self, "_on_buy_market_offer").bind(offer_id), "ally")
+		btn.name = "InnBuy_" + str(offer_id)
+		btn.set_meta("offer_id", offer_id)
+		UiTheme.style_button(btn, "ally", 12)
+		btn.disabled = int(st.gold) < price or remaining <= 0
+	if supply_offers == 0:
+		var empty := UiBuilder.add_label(_supply_shop_box, "当前城邦没有干粮补给品（去商店看看）。", 11, UiTheme.MUTED)
+		empty.name = "InnSupplyEmptyHint"
+
+
+func _refresh_house_panel(st: CycleStateData, town_quests: Array) -> void:
+	UiBuilder.clear_children(_rumor_box)
+	var rumors: Array = TOWN_RUMORS.get(session.current_town_id, [])
+	if rumors.is_empty():
+		rumors = ["（这座城邦还没有流传开的消息。）"]
+	for rumor in rumors:
+		var lbl := Label.new()
+		lbl.name = "Rumor_" + str(rumor.hash())
+		lbl.text = "· " + str(rumor)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		UiTheme.style_label(lbl, 12, UiTheme.TEXT)
+		_rumor_box.add_child(lbl)
+	var divider := UiBuilder.add_label(_rumor_box, "—— 他城受理的委托 ——", 11, UiTheme.MUTED)
+	divider.name = "OtherTownDivider"
+	var other_count := 0
+	for tpl in session.quest_templates:
+		var quest_id := String(tpl.id)
+		var rt: Dictionary = st.quest_states.get(quest_id, {})
+		if not rt.is_empty():
+			continue
+		var in_town: bool = (town_quests as Array).has(StringName(quest_id))
+		if in_town:
+			continue
+		other_count += 1
+		var line := Label.new()
+		line.name = "OtherTownQuest_" + quest_id
+		line.text = "· %s（受理于他处）" % str(tpl.title)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		UiTheme.style_label(line, 12, UiTheme.MUTED)
+		_rumor_box.add_child(line)
+	if other_count == 0:
+		var none := UiBuilder.add_label(_rumor_box, "（本轮回没有搁置在他城的委托。）", 11, UiTheme.MUTED)
+		none.name = "OtherTownEmptyHint"
+
+
+func _refresh_gate_panel(st: CycleStateData) -> void:
+	if _gate_hint_label == null:
+		return
+	if session.battle_session_active:
+		_gate_hint_label.text = "迷宫中有未结束的战斗，可直接返回战场。"
+	elif session.expedition_active:
+		_gate_hint_label.text = "当前远征仍在进行（节点 %d），返回迷宫继续推进。" % session.current_node
+	else:
+		_gate_hint_label.text = "下一座城邦需要沿官道行进；轮回第 %d 天 / 时限 %d 天。" % [
+			st.current_day, st.doom_day_limit
+		]
 
 
 func _on_toggle_folded_quests() -> void:
@@ -313,7 +642,7 @@ func _on_toggle_sound() -> void:
 	if am == null:
 		return
 	var muted := bool(am.call("toggle_mute"))
-	_sound_button.text = "♪ 关" if muted else "♪ 开"
+	_sound_button.text = "音效：关" if muted else "音效：开"
 	# Keep the global (per-screen) mute toggle's label in sync with this one.
 	var global_btn := get_node_or_null("../MuteButton") as Button
 	if global_btn != null:
@@ -367,6 +696,8 @@ func _refresh_town_bg() -> void:
 		tex = load(path) as Texture2D
 	_town_bg_preview.texture = tex
 	_town_bg_preview.tooltip_text = "城邦风貌：%s" % bg_key if tex != null else ""
+	if _town_map != null:
+		_town_map.set_town(session.current_town_id)
 
 
 func _refresh_market(st: CycleStateData) -> void:
@@ -455,6 +786,63 @@ func _status_color(status: String) -> Color:
 	if status == "未解锁":
 		return UiTheme.MUTED
 	return UiTheme.TEXT
+
+
+# ---------- V4-24: town map interaction ----------
+
+func _building_def(building_id: StringName) -> Dictionary:
+	for def in TownMap.BUILDINGS:
+		if def["id"] == building_id:
+			return def
+	return {}
+
+
+func _on_building_clicked(building_id: StringName) -> void:
+	_pending_building = building_id
+	_town_map.walk_to_building(building_id)
+
+
+func _on_walker_arrived() -> void:
+	if _pending_building == &"" or _door_pause_active:
+		return
+	_door_pause_active = true
+	# Spec: pause ~0.2s at the door, then open the building panel.
+	await get_tree().create_timer(DOOR_PAUSE_SECONDS).timeout
+	_door_pause_active = false
+	if _pending_building != &"":
+		_open_building_panel(_pending_building)
+
+
+func _open_building_panel(building_id: StringName) -> void:
+	_apply_selected_building(building_id, true)
+
+
+func _apply_selected_building(building_id: StringName, refresh_after: bool) -> void:
+	var def := _building_def(building_id)
+	if def.is_empty():
+		return
+	if _selected_building != building_id and _town_map != null:
+		_town_map.highlight_building(_selected_building, false)
+	_selected_building = building_id
+	_panel_title.text = str(def.get("label", building_id))
+	_panel_desc.text = str(def.get("desc", ""))
+	for id in _building_panels:
+		var panel := _building_panels[id] as Control
+		_set_panel_visible(panel, id == building_id)
+	if _town_map != null:
+		_town_map.highlight_building(building_id, true)
+	if refresh_after:
+		refresh()
+
+
+## Hide/show a building panel together with every descendant control. Hidden
+## container children otherwise keep stale rects (autowrap labels collapse to
+## 1px wide and report absurd heights in the 1280x720 layout checkers).
+func _set_panel_visible(panel: Control, vis: bool) -> void:
+	panel.visible = vis
+	for child in panel.get_children():
+		if child is Control:
+			_set_panel_visible(child as Control, vis)
 
 
 func _on_upgrade_facility(facility_id: StringName) -> void:

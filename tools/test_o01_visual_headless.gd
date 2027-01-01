@@ -83,7 +83,7 @@ func _run_tests() -> void:
 	var all_town: Array[Control] = []
 	_collect(town, all_town)
 	for c in all_town:
-		if c is Button and str(c.text) == "进入迷宫":
+		if c is Button and str(c.text) == "出城":
 			enter_btn = c
 	_assert_true(enter_btn != null and enter_btn.get_theme_stylebox("normal") is StyleBoxFlat,
 		"O-01 town primary button has themed stylebox")

@@ -1,0 +1,371 @@
+class_name TownMap
+extends Control
+
+## V4-24: interactive town map stage — map backdrop + 6 clickable building
+## anchors with hover highlight, status badges and a walking party leader.
+## Presentation only: no gameplay state lives here; TownHub owns the logic.
+##
+## Art contract (pixel style / nearest neighbour / no antialiasing):
+##   assets/env/town_a_map.png            1280x720 city A backdrop (no buildings/text/UI)
+##   assets/env/town_b_map.png            1280x720 city B backdrop (reserved)
+##   assets/ui/buildings/guild.png        48px building icon (transparent or #00FF00 key)
+##   assets/ui/buildings/church.png
+##   assets/ui/buildings/inn.png
+##   assets/ui/buildings/shop.png
+##   assets/ui/buildings/house.png
+##   assets/ui/buildings/gate.png
+##   assets/ui/icons/badge_quest.png      32px status badge (single accent color)
+##   assets/ui/icons/badge_upgrade.png
+##   assets/ui/icons/badge_supply.png
+## Every file that is missing on disk is wired as a clearly-labeled placeholder
+## node (see meta("asset_path")); missing_asset_paths() reports the checklist.
+
+signal building_clicked(building_id: StringName)
+
+const ICON_SIZE: Vector2 = Vector2(48.0, 48.0)
+const BADGE_SIZE: Vector2 = Vector2(20.0, 20.0)
+const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
+
+## Building anchors/doors/waypoints are normalized (0..1) against the map rect,
+## so any backdrop resolution or window scaling keeps the same layout.
+const BUILDINGS: Array[Dictionary] = [
+	{"id": &"guild", "label": "冒险者公会", "glyph": "公",
+		"desc": "接取/提交委托与当前轮回目标。",
+		"accent": UiTheme.GOLD,
+		"icon": "res://assets/ui/buildings/guild.png",
+		"anchor": Vector2(0.34, 0.34), "door": Vector2(0.34, 0.46),
+		"badge": &"quest"},
+	{"id": &"church", "label": "教堂·疗养院", "glyph": "堂",
+		"desc": "疗养院降压、恢复与羁绊/祈祷事件。",
+		"accent": UiTheme.CYAN,
+		"icon": "res://assets/ui/buildings/church.png",
+		"anchor": Vector2(0.62, 0.16), "door": Vector2(0.62, 0.28),
+		"badge": &""},
+	{"id": &"inn", "label": "酒店·酒馆", "glyph": "酒",
+		"desc": "购买干粮补给、休整与溟月补给状态台词。",
+		"accent": UiTheme.GREEN,
+		"icon": "res://assets/ui/buildings/inn.png",
+		"anchor": Vector2(0.60, 0.52), "door": Vector2(0.60, 0.64),
+		"badge": &"supply"},
+	{"id": &"shop", "label": "商店·锻造坊", "glyph": "铺",
+		"desc": "设施升级与购买战地包扎等市集商品。",
+		"accent": UiTheme.PURPLE,
+		"icon": "res://assets/ui/buildings/shop.png",
+		"anchor": Vector2(0.80, 0.32), "door": Vector2(0.80, 0.44),
+		"badge": &"upgrade"},
+	{"id": &"house", "label": "民宅", "glyph": "宅",
+		"desc": "城邦传闻与他城受理情报（折叠展示）。",
+		"accent": UiTheme.TEXT,
+		"icon": "res://assets/ui/buildings/house.png",
+		"anchor": Vector2(0.38, 0.66), "door": Vector2(0.38, 0.78),
+		"badge": &""},
+	{"id": &"gate", "label": "城门·驿站", "glyph": "门",
+		"desc": "出发森林/前往下一座城，或触发轮回结算。",
+		"accent": UiTheme.RED,
+		"icon": "res://assets/ui/buildings/gate.png",
+		"anchor": Vector2(0.12, 0.60), "door": Vector2(0.12, 0.72),
+		"badge": &""},
+]
+
+const PLAZA_POINT := Vector2(0.5, 0.62)
+
+const MAP_TEX_PATHS: Dictionary = {
+	&"city_a": "res://assets/env/town_a_map.png",
+	&"city_b": "res://assets/env/town_b_map.png",
+}
+## While the dedicated town map backdrops are not on disk yet, fall back to the
+## existing dungeon town backdrops so the hub never shows an empty canvas.
+const MAP_FALLBACK_PATHS: Dictionary = {
+	&"city_a": "res://assets/dungeon/backgrounds/bg_town_a.png",
+	&"city_b": "res://assets/dungeon/backgrounds/bg_town_b.png",
+}
+const BADGE_PATHS: Dictionary = {
+	&"quest": "res://assets/ui/icons/badge_quest.png",
+	&"upgrade": "res://assets/ui/icons/badge_upgrade.png",
+	&"supply": "res://assets/ui/icons/badge_supply.png",
+}
+
+var selected_building: StringName = &""
+
+var _map_bg: TextureRect
+var _walker: PartyWalker
+var _building_nodes: Dictionary = {}
+var _current_town: StringName = &"city_a"
+var _map_texture_missing: bool = false
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	clip_contents = true
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	_map_bg = TextureRect.new()
+	_map_bg.name = "MapBackground"
+	_map_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_map_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_map_bg.stretch_mode = TextureRect.STRETCH_SCALE
+	_map_bg.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_map_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_map_bg)
+
+	for def in BUILDINGS:
+		_building_nodes[def["id"]] = _build_building_node(def)
+
+	_walker = PartyWalker.new()
+	_walker.name = "PartyWalker"
+	add_child(_walker)
+	_relayout()
+	set_town(_current_town)
+
+
+func get_walker() -> PartyWalker:
+	return _walker
+
+
+func get_map_background() -> TextureRect:
+	return _map_bg
+
+
+## Switch the backdrop for the stationed town. Preferred order:
+## dedicated town map art -> existing dungeon town backdrop -> flat placeholder.
+func set_town(town_id: StringName) -> void:
+	_current_town = town_id
+	if _map_bg == null:
+		return
+	var tex: Texture2D = null
+	_map_texture_missing = false
+	var path := str(MAP_TEX_PATHS.get(town_id, ""))
+	if path != "" and ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	else:
+		_map_texture_missing = true
+		var fallback := str(MAP_FALLBACK_PATHS.get(town_id, ""))
+		if fallback != "" and ResourceLoader.exists(fallback):
+			tex = load(fallback) as Texture2D
+	_map_bg.texture = tex
+
+
+func map_texture_is_placeholder() -> bool:
+	return _map_texture_missing
+
+
+## Show/clear the status badge above a building. `badge_id` in
+## quest/upgrade/supply, or &"" to clear. Placeholder badges (label dots) show
+## whenever a badge id is set; texture badges need the art file on disk.
+func set_badge(building_id: StringName, badge_id: StringName) -> void:
+	var node := _building_nodes.get(building_id) as Dictionary
+	if node.is_empty():
+		return
+	var badge: Control = node["badge"]
+	var tex_path := str(BADGE_PATHS.get(badge_id, ""))
+	var tex: Texture2D = null
+	if badge_id != &"" and ResourceLoader.exists(tex_path):
+		tex = load(tex_path) as Texture2D
+	if badge is TextureRect:
+		(badge as TextureRect).texture = tex
+		badge.visible = badge_id != &"" and tex != null
+	else:
+		badge.visible = badge_id != &""
+
+
+func highlight_building(building_id: StringName, on: bool) -> void:
+	var node := _building_nodes.get(building_id) as Dictionary
+	if node.is_empty():
+		return
+	var frame: PanelContainer = node["frame"]
+	var accent: Color = node["accent"]
+	var sb := frame.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb == null:
+		return
+	var dup := sb.duplicate() as StyleBoxFlat
+	dup.border_color = accent.lightened(0.35) if on else accent.darkened(0.45)
+	dup.bg_color = UiTheme.TOWN_BUTTON_BG.lightened(0.10) if on else UiTheme.TOWN_BUTTON_BG
+	frame.add_theme_stylebox_override("panel", dup)
+
+
+## Walk the leader along the plaza road to the building door.
+func walk_to_building(building_id: StringName) -> void:
+	if _walker == null:
+		return
+	var node := _building_nodes.get(building_id) as Dictionary
+	if node.is_empty():
+		return
+	var door := _to_local(node["door"] as Vector2)
+	var plaza := _to_local(PLAZA_POINT)
+	var path := PackedVector2Array()
+	# Route through the plaza road unless the leader already stands near it.
+	if position.distance_to(plaza) > 8.0 and door.distance_to(plaza) > 8.0:
+		path.append(plaza)
+	path.append(door)
+	_walker.walk_path(path)
+
+
+func building_door(building_id: StringName) -> Vector2:
+	var node := _building_nodes.get(building_id) as Dictionary
+	if node.is_empty():
+		return _to_local(PLAZA_POINT)
+	return _to_local(node["door"] as Vector2)
+
+
+## Paths of art files this screen references that are not on disk yet.
+## `_current_town`'s backdrop is listed first, then every other registered
+## town map, the 6 building icons and the 3 status badges.
+func missing_asset_paths() -> Array[String]:
+	var missing: Array[String] = []
+	var current_path := str(MAP_TEX_PATHS.get(_current_town, ""))
+	if current_path != "" and not ResourceLoader.exists(current_path):
+		missing.append(current_path)
+	for town_id in MAP_TEX_PATHS:
+		var town_path := str(MAP_TEX_PATHS[town_id])
+		if town_path != current_path and not ResourceLoader.exists(town_path):
+			missing.append(town_path)
+	for def in BUILDINGS:
+		var icon := str(def["icon"])
+		if not ResourceLoader.exists(icon):
+			missing.append(icon)
+	for badge_id in BADGE_PATHS:
+		var bpath := str(BADGE_PATHS[badge_id])
+		if not ResourceLoader.exists(bpath):
+			missing.append(bpath)
+	return missing
+
+
+func _to_local(normalized: Vector2) -> Vector2:
+	var w := maxf(size.x, custom_minimum_size.x)
+	var h := maxf(size.y, custom_minimum_size.y)
+	return Vector2(normalized.x * w, normalized.y * h)
+
+
+func _build_building_node(def: Dictionary) -> Dictionary:
+	var building := Control.new()
+	building.name = "Building_" + str(def["id"])
+	building.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	building.size = Vector2(ICON_SIZE.x, ICON_SIZE.y + 18.0)
+	building.set_meta("asset_path", str(def["icon"]))
+	building.set_meta("building_id", def["id"])
+	add_child(building)
+
+	var frame := PanelContainer.new()
+	frame.name = "IconFrame"
+	frame.size = ICON_SIZE
+	frame.mouse_filter = Control.MOUSE_FILTER_PASS
+	frame.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.TOWN_BUTTON_BG, (def["accent"] as Color).darkened(0.45), 1, 4, 0))
+	building.add_child(frame)
+
+	var icon_path := str(def["icon"])
+	var icon: TextureRect = null
+	if ResourceLoader.exists(icon_path):
+		icon = TextureRect.new()
+		icon.name = "IconTexture"
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.texture = load(icon_path) as Texture2D
+		frame.add_child(icon)
+	else:
+		# Placeholder: glyph label with the asset path recorded for artists.
+		var glyph := Label.new()
+		glyph.name = "IconPlaceholderGlyph"
+		glyph.text = str(def["glyph"])
+		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		UiTheme.style_label(glyph, 26, def["accent"])
+		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		glyph.position = Vector2.ZERO
+		glyph.size = ICON_SIZE
+		building.add_child(glyph)
+
+	var name_label := Label.new()
+	name_label.name = "BuildingName"
+	name_label.text = str(def["label"])
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	UiTheme.style_label(name_label, 11, UiTheme.TEXT)
+	name_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	name_label.add_theme_constant_override("outline_size", 3)
+	name_label.position = Vector2(-20.0, ICON_SIZE.y + 1.0)
+	name_label.size = Vector2(ICON_SIZE.x + 40.0, 16.0)
+	building.add_child(name_label)
+
+	var badge_id: StringName = def["badge"]
+	var badge: Control
+	var badge_path := str(BADGE_PATHS.get(badge_id, ""))
+	if badge_id != &"" and ResourceLoader.exists(badge_path):
+		var tex_rect := TextureRect.new()
+		tex_rect.name = "StatusBadge"
+		tex_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		badge = tex_rect
+	else:
+		# Placeholder badge: high-contrast dot with the asset path recorded.
+		var dot := Label.new()
+		dot.name = "StatusBadgePlaceholder"
+		dot.text = "●"
+		UiTheme.style_label(dot, 16, def["accent"] if badge_id == &"" else _badge_accent(badge_id))
+		dot.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+		dot.add_theme_constant_override("outline_size", 2)
+		badge = dot
+	badge.name = "StatusBadge"
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.custom_minimum_size = BADGE_SIZE
+	badge.position = Vector2(ICON_SIZE.x - BADGE_SIZE.x * 0.5, -BADGE_SIZE.y * 0.4)
+	badge.size = BADGE_SIZE
+	badge.visible = false
+	building.add_child(badge)
+
+	# Input is handled on an invisible click target covering icon + name row.
+	var hit := Control.new()
+	hit.name = "HitArea"
+	hit.size = Vector2(ICON_SIZE.x + 40.0, ICON_SIZE.y + 18.0)
+	hit.position = Vector2(-20.0, 0.0)
+	hit.mouse_filter = Control.MOUSE_FILTER_STOP
+	hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	building.add_child(hit)
+	hit.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			building_clicked.emit(def["id"])
+	)
+	hit.mouse_entered.connect(func() -> void:
+		highlight_building(def["id"], true)
+	)
+	hit.mouse_exited.connect(func() -> void:
+		highlight_building(def["id"], false)
+	)
+	# Keep the click target on top of the frame but under the walker.
+	building.move_child(hit, building.get_child_count() - 1)
+	hit.z_index = 2
+
+	return {
+		"id": def["id"], "node": building, "frame": frame, "icon": icon,
+		"name_label": name_label, "badge": badge, "accent": def["accent"],
+		"anchor": def["anchor"], "door": def["door"], "badge_kind": badge_id,
+	}
+
+
+func _badge_accent(badge_id: StringName) -> Color:
+	match badge_id:
+		&"quest":
+			return UiTheme.GOLD
+		&"upgrade":
+			return UiTheme.PURPLE
+		&"supply":
+			return UiTheme.GREEN
+		_:
+			return UiTheme.TEXT
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_relayout()
+
+
+func _relayout() -> void:
+	if _map_bg == null:
+		return
+	for id in _building_nodes:
+		var node := _building_nodes[id] as Dictionary
+		var building := node["node"] as Control
+		building.position = _to_local(node["anchor"] as Vector2) - Vector2(ICON_SIZE.x * 0.5, 0.0)
+	# Walker keeps its own foot position; nothing to rescale.

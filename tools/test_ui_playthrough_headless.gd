@@ -243,7 +243,7 @@ func _test_job_talent_ui(main: Control, session: GameSession, gs: Node) -> void:
 	var screens: Dictionary = main.get("screens")
 	var town: Control = screens[&"town"]
 	var job_entry_btn := _find_named(town, "JobTalentButton") as Button
-	_assert_true(job_entry_btn != null and job_entry_btn.text == "整备所", "JOB-UI town hub shows 整备所 button")
+	_assert_true(job_entry_btn != null and job_entry_btn.text == "转职·天赋", "JOB-UI town hub shows 转职·天赋 button")
 	if job_entry_btn == null:
 		return
 
