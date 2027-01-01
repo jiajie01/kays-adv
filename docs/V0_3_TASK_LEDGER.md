@@ -82,3 +82,4 @@
 - 2027-01-01 | V4-18 | f445551e696273b9a49bbf4b5290d13506f7b11f | 0 | batch2 天赋图标软加载接线（`JobTalentView` 约定目录软加载 11 张 `talent_icons`，缺失回落纯文本；`test_ui_playthrough` 60 断言；24 步门禁全绿总断言 4510；`scripts/combat/` 零改动）。
 - 2027-01-01 | V4-19 | 5ee4dfe53692de8b5b2f7dc4512c60fa2000cb38 | 0 | batch2 战斗半身像接线（`BattleScene` 仪表盘 `HalfbodyPanel` 按当前行动者/职业/认错态软加载 5 张 halfbody；`test_v407` 214 断言；24 步门禁全绿总断言 4524；`scripts/combat/` 零改动）。
 - 2027-01-01 | V4-20 | 4297b8ff00f6b5051447e9353896fad874b101d5 | 0 | batch2 光照遮罩接线（`DungeonMap` 全屏暗角按光照档位调 alpha + 火把光晕 ADD 叠加横幅；`test_v413` 285 断言；batch2 18 项资产全部 wired；24 步门禁全绿总断言 4538；`scripts/combat/` 零改动）。
+- 2027-01-01 | V4-21 | e746fdb | 0 | 洞穴支线 `cave_detour` 开放（`branch_nodes` 拼接 + 岔路选择行 + 侧车 `side_branch_taken`；`test_dungeon` 90 断言、`test_v413` 309 断言；24 步门禁全绿总断言 4605；`scripts/combat/` 零改动）。
