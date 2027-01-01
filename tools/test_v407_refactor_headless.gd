@@ -59,9 +59,14 @@ func _test_module_boundaries() -> void:
 	var scene_src := _read_text("res://scripts/ui/BattleScene.gd")
 	var preview_src := _read_text("res://scripts/ui/BattlePreviewController.gd")
 	var fx_src := _read_text("res://scripts/ui/BattleFXLayer.gd")
-	var scene_lines := scene_src.split("\n").size()
-	_assert_true(scene_lines < 1450 and scene_lines > 1100,
-		"V4-07 BattleScene slims to a 1100..1450 line delegate layer (was 1724)")
+	# V4-28: no line-count ceiling any more — a "1100..1450 lines" contract made
+	# every battle feature a forced refactor. Assert responsibilities instead:
+	# the delegate layer must route work into the modules and keep no preview
+	# simulation or tween-driven FX algorithms of its own.
+	_assert_false(scene_src.contains("create_tween("), "V4-28 BattleScene owns no tween-driven FX (BattleFXLayer does)")
+	_assert_false(scene_src.contains("preview_order("), "V4-28 BattleScene owns no AT preview simulation (BattlePreviewController does)")
+	_assert_true(fx_src.contains("create_tween("), "V4-28 BattleFXLayer owns tween-driven FX")
+	_assert_true(preview_src.contains("preview_order("), "V4-28 BattlePreviewController owns AT preview simulation")
 	_assert_true(scene_src.contains("BattlePreviewController.new(self)"), "V4-07 BattleScene owns preview controller")
 	_assert_true(scene_src.contains("_fx_layer.set_script(BattleFXLayer)"), "V4-07 BattleScene reuses .tscn FxLayer node")
 	_assert_true(preview_src.contains("class_name BattlePreviewController"), "V4-07 preview module declares global class")

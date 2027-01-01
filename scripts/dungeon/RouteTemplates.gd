@@ -23,13 +23,6 @@ const EXIT_NODE_INDEX: int = 6
 const TWIN_CITY_ROUTE_ID: StringName = &"twin_city_road"
 const DEFAULT_TOWN_ID: StringName = &"city_a"
 const MAX_NODE_SUPPLIES: int = 3
-## Mirrors the QuestData ids built in GameSession._init_quest_templates (kept
-## local so pure template validation never instantiates UI session state).
-const KNOWN_QUEST_IDS: PackedStringArray = [
-	&"bounty_goblin_chief", &"crisis_village_siege", &"survey_ruins", &"bond_campfire",
-	&"followup_ruin_echo", &"crisis_ruin_breach", &"bounty_smuggler_ring", &"crisis_smuggler_uprising",
-	&"main_abyss_gate", &"main_warden_showdown",
-]
 const TOWNS: Dictionary = {
 	&"city_a": {
 		"id": &"city_a",
@@ -356,7 +349,7 @@ static func validate_towns(towns: Dictionary) -> StringName:
 		var local_seen: Dictionary = {}
 		for q_var in (qids_var as Array):
 			var qid := StringName(str(q_var))
-			if qid == &"" or not KNOWN_QUEST_IDS.has(str(qid)):
+			if qid == &"" or not QuestCatalog.has_quest(qid):
 				return &"unknown_town_quest"
 			if local_seen.has(qid):
 				return &"duplicate_town_quest"

@@ -295,13 +295,16 @@ func _test_town_board_and_route_validation_v2() -> void:
 	var template_ids: Array[String] = []
 	for tpl in probe_session.quest_templates:
 		template_ids.append(String(tpl.id))
-	_assert_eq(template_ids.size(), RouteTemplates.KNOWN_QUEST_IDS.size(),
-		"RouteV2 KNOWN_QUEST_IDS size matches GameSession QuestData template count")
+	var catalog_ids := QuestCatalog.quest_ids()
+	_assert_eq(template_ids.size(), catalog_ids.size(),
+		"RouteV2 QuestCatalog id list matches GameSession QuestData template count")
 	var known_all_match := true
 	for tid in template_ids:
-		if not RouteTemplates.KNOWN_QUEST_IDS.has(tid):
+		if not catalog_ids.has(tid):
 			known_all_match = false
-	_assert_true(known_all_match, "RouteV2 KNOWN_QUEST_IDS covers every QuestData template id")
+	_assert_true(known_all_match, "RouteV2 QuestCatalog covers every QuestData template id")
+	_assert_true(QuestCatalog.has_quest(&"main_abyss_gate"), "RouteV2 QuestCatalog has_quest resolves a shipped id")
+	_assert_false(QuestCatalog.has_quest(&"no_such_quest"), "RouteV2 QuestCatalog rejects an unknown id")
 	_assert_eq(RouteTemplates.validate_towns(RouteTemplates.TOWNS), &"", "RouteV2 default TOWNS pass validate_towns")
 	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "RouteV2 twin_city_road passes enhanced validate")
 
