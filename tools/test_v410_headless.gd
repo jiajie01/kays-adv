@@ -416,10 +416,10 @@ func _test_o05_o06_o08b_live_ui() -> void:
 		_assert_true(local_label.text.contains("结算后进度 16/20"), "V4-10 O-05 Local line previews 16/20 progress after settlement")
 
 	main.call("show_screen", &"town")
-	var summary_label := town.get("_summary_label") as Label
-	_assert_true(summary_label != null, "V4-10 O-05 TownHub summary label exists")
+	var summary_label := town.get("_legacy_pill") as Label
+	_assert_true(summary_label != null, "V4-10 O-05 TownHub legacy pill exists")
 	if summary_label != null:
-		_assert_true(summary_label.text.contains("遗产 0（6/20）"),
+		_assert_true(summary_label.text.contains("遗产 6/20"),
 			"V4-10 O-05 TownHub header shows legacy progress 6/20")
 
 	# Rollover through the real UI: 6 carried + 10 converted = 16 -> 0 tokens, 16/20 kept.
@@ -439,7 +439,7 @@ func _test_o05_o06_o08b_live_ui() -> void:
 	_assert_eq(StringName(str(main.get("current_screen_id"))), &"town", "V4-10 O-05 UI rollover returns to town")
 	town.call("refresh")
 	if summary_label != null:
-		_assert_true(summary_label.text.contains("（16/20）"), "V4-10 O-05 TownHub header updates to 16/20 progress")
+		_assert_true(summary_label.text.contains("16/20"), "V4-10 O-05 TownHub header updates to 16/20 progress")
 
 	# ---- O-08b: live BattleScene picks sheets from unit archetype ----
 	# v404 test owns the sheet pixel contract; here we prove BattleScene passes

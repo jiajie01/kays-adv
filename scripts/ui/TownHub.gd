@@ -18,16 +18,27 @@ var _party_strip: PartySpriteStrip
 var _market_box: HBoxContainer
 var _market_title_label: Label
 var _town_bg_preview: TextureRect
+# V4-23: split top bar / quest-board focus / bottom action dock.
+var _gold_pill: Label
+var _rep_pill: Label
+var _legacy_pill: Label
+var _supply_pill: Label
+var _sound_button: Button
+var _fold_toggle: Button
+var _fold_open: bool = false
+var _mingyue_bubble: Label
+var _more_toggle: Button
+var _more_box: HBoxContainer
+var _more_open: bool = false
 
 
 func _ready() -> void:
 	var root := UiBuilder.make_root(self, 6)
 
-	var header := UiTheme.make_header(root, "据点 · 委托板与设施", UiTheme.GOLD, 19)
+	# ---- Top bar: left city/day · middle resource pills · right avatars + sound ----
+	var header := UiTheme.make_header(root, "据点", UiTheme.GOLD, 17)
 	_summary_label = header.get_child(0)
 	_party_strip = PartySpriteStrip.attach_to_header(self, header)
-	# V4-16: embed a compact town backdrop thumbnail inside the header row so the
-	# banner shows the town bg without adding vertical rows or blocking the strip.
 	var header_row := HBoxContainer.new()
 	header_row.name = "TownHeaderRow"
 	header_row.add_theme_constant_override("separation", 8)
@@ -37,57 +48,130 @@ func _ready() -> void:
 	_summary_label.size_flags_horizontal = Control.SIZE_FILL
 	_summary_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	header_row.add_child(_summary_label)
+	header_row.add_child(_build_resource_pills())
 	_town_bg_preview = TextureRect.new()
 	_town_bg_preview.name = "TownBgPreview"
-	_town_bg_preview.custom_minimum_size = Vector2(104, 22)
+	_town_bg_preview.custom_minimum_size = Vector2(96, 22)
 	_town_bg_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_town_bg_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_town_bg_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header_row.add_child(_town_bg_preview)
-	var header_spacer := Control.new()
-	header_spacer.name = "TownHeaderSpacer"
-	header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header_row.add_child(header_spacer)
-	UiBuilder.add_label(root, "委托板（接取后按天数倒计时演化）", 15, UiTheme.CYAN)
+	# Reserve the right zone for the party sprite strip so pills never slide under it.
+	var avatar_reserve := Control.new()
+	avatar_reserve.name = "AvatarReserve"
+	avatar_reserve.custom_minimum_size = Vector2(200, 0)
+	avatar_reserve.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header_row.add_child(avatar_reserve)
 
+	# ---- Main area: quest board (left) + facility cards & mingyue bubble (right) ----
+	var content := HBoxContainer.new()
+	content.name = "TownContent"
+	content.add_theme_constant_override("separation", 10)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(content)
+
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 4)
+	content.add_child(left)
+	var quest_section := UiTheme.make_section(left, "委托板（接取后按天数倒计时演化）", UiTheme.CYAN)
+	_fold_toggle = UiBuilder.add_button(quest_section, "", Callable(self, "_on_toggle_folded_quests"), "normal")
+	_fold_toggle.name = "FoldedQuestsToggle"
+	_fold_toggle.visible = false
 	_quest_box = VBoxContainer.new()
 	_quest_box.add_theme_constant_override("separation", 2)
-	root.add_child(_quest_box)
-
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
-	UiBuilder.add_button(actions, "推进一天", Callable(self, "_on_advance_day"), "ally")
-	UiBuilder.add_button(actions, "进入迷宫", Callable(self, "_on_enter_dungeon"), "primary")
-	UiBuilder.add_button(actions, "轮回结算", Callable(self, "_on_cycle_summary"), "danger")
-	_save_button = UiBuilder.add_button(actions, "保存进度", Callable(self, "_on_save_game"), "ally")
-	_save_button.name = "SaveButton"
-	_load_button = UiBuilder.add_button(actions, "读取进度", Callable(self, "_on_load_game"), "normal")
-	_load_button.name = "LoadButton"
-	_resume_button = UiBuilder.add_button(actions, "返回迷宫", Callable(self, "_on_resume_explore"), "craft")
-	_resume_button.name = "ResumeExploreButton"
-	var job_btn := UiBuilder.add_button(actions, "转职 / 天赋", Callable(self, "_on_job_talents"), "primary")
-	job_btn.name = "JobTalentButton"
-	root.add_child(actions)
-
-	UiBuilder.add_label(root, "据点设施（升级消耗金币，等级跨轮回永久继承）", 14, UiTheme.PURPLE)
-	_facility_box = VBoxContainer.new()
-	_facility_box.add_theme_constant_override("separation", 2)
-	root.add_child(_facility_box)
-
-	# V4-16: independent single-row market strip (never inside _quest_box / _facility_box).
+	quest_section.add_child(_quest_box)
 	_market_box = HBoxContainer.new()
 	_market_box.name = "MarketBox"
 	_market_box.add_theme_constant_override("separation", 6)
-	root.add_child(_market_box)
+	quest_section.add_child(_market_box)
 
+	var right := VBoxContainer.new()
+	right.custom_minimum_size = Vector2(390, 0)
+	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 4)
+	content.add_child(right)
+	var facility_section := UiTheme.make_section(right, "据点设施", UiTheme.PURPLE)
+	_facility_box = VBoxContainer.new()
+	_facility_box.add_theme_constant_override("separation", 3)
+	facility_section.add_child(_facility_box)
+	var bubble_panel := PanelContainer.new()
+	bubble_panel.name = "MingyueBubble"
+	bubble_panel.add_theme_stylebox_override("panel", UiTheme.town_bubble_box())
+	_mingyue_bubble = Label.new()
+	_mingyue_bubble.name = "MingyueBubbleLabel"
+	_mingyue_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UiTheme.style_label(_mingyue_bubble, 12, UiTheme.CYAN)
+	bubble_panel.add_child(_mingyue_bubble)
+	right.add_child(bubble_panel)
+
+	# ---- Log strip: latest 1-2 entries only ----
 	_log_label = UiBuilder.add_label(root, "", 11, UiTheme.MUTED)
-	# V4-09: clamp the log strip so a full 6-entry tail cannot overflow 720px.
-	# V4-16: no line wrap so a long tail entry never wraps into extra height.
-	_log_label.max_lines_visible = 4
+	_log_label.max_lines_visible = 2
 	_log_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_log_label.clip_text = true
+
+	# ---- Bottom action dock: primary actions + collapsed secondary menu ----
+	var dock := HBoxContainer.new()
+	dock.name = "TownDock"
+	dock.add_theme_constant_override("separation", 6)
+	UiBuilder.add_button(dock, "推进一天", Callable(self, "_on_advance_day"), "ally")
+	UiBuilder.add_button(dock, "进入迷宫", Callable(self, "_on_enter_dungeon"), "primary")
+	var job_btn := UiBuilder.add_button(dock, "整备所", Callable(self, "_on_job_talents"), "normal")
+	job_btn.name = "JobTalentButton"
+	_resume_button = UiBuilder.add_button(dock, "返回迷宫", Callable(self, "_on_resume_explore"), "craft")
+	_resume_button.name = "ResumeExploreButton"
+	var dock_spacer := Control.new()
+	dock_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dock.add_child(dock_spacer)
+	_more_toggle = UiBuilder.add_button(dock, "更多 ▾", Callable(self, "_on_toggle_more"), "normal")
+	_more_toggle.name = "MoreButton"
+	_more_box = HBoxContainer.new()
+	_more_box.name = "MoreMenu"
+	_more_box.add_theme_constant_override("separation", 6)
+	_more_box.visible = false
+	_save_button = UiBuilder.add_button(_more_box, "保存进度", Callable(self, "_on_save_game"), "ally")
+	_save_button.name = "SaveButton"
+	_load_button = UiBuilder.add_button(_more_box, "读取进度", Callable(self, "_on_load_game"), "normal")
+	_load_button.name = "LoadButton"
+	UiBuilder.add_button(_more_box, "轮回结算", Callable(self, "_on_cycle_summary"), "danger")
+	for child in _more_box.get_children():
+		(child as Control).visible = false
+	dock.add_child(_more_box)
+	root.add_child(dock)
+
 	refresh()
+
+
+func _build_resource_pills() -> HBoxContainer:
+	var pills := HBoxContainer.new()
+	pills.name = "ResourcePills"
+	pills.add_theme_constant_override("separation", 6)
+	pills.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gold_pill = _make_pill(pills, "◆ 金币 0", UiTheme.GOLD, "金币：设施升级与市集消费的通货。")
+	_rep_pill = _make_pill(pills, "◆ 声望 0", UiTheme.PURPLE, "声望：轮回结算评定依据。")
+	_legacy_pill = _make_pill(pills, "◆ 遗产 0/0", UiTheme.CYAN, "遗产令牌：跨轮回兑换永久强化。")
+	_supply_pill = _make_pill(pills, "◆ 补给 0", UiTheme.GREEN, "队伍补给：迷宫与战斗技能消耗。")
+	_sound_button = UiBuilder.add_button(pills, "♪ 开", Callable(self, "_on_toggle_sound"), "normal")
+	_sound_button.name = "TownSoundButton"
+	_sound_button.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
+	UiTheme.style_button(_sound_button, "normal", 12)
+	return pills
+
+
+func _make_pill(parent: Control, text: String, accent: Color, tip: String) -> Label:
+	var pill := PanelContainer.new()
+	pill.add_theme_stylebox_override("panel", UiTheme.town_pill_box(accent))
+	pill.tooltip_text = tip
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiTheme.style_label(lbl, 12, accent)
+	pill.add_child(lbl)
+	parent.add_child(pill)
+	return lbl
 
 
 func refresh() -> void:
@@ -95,23 +179,22 @@ func refresh() -> void:
 		return
 	var st: CycleStateData = GameState.get_cycle_state()
 	var tide_hint := TideResonanceSystem.town_bond_hint(session.roster, st)
-	var tide_suffix := (" · " + tide_hint) if tide_hint != "" else ""
 	# V4-13: the stationed town (city A departure -> city B arrival) titles the hub
 	# and gates which quest board rows are locally acceptable.
 	var town_title := RouteTemplates.town_label(session.current_town_id) if RouteTemplates.is_valid_town(session.current_town_id) else ""
-	var town_prefix := (town_title + " 据点") if town_title != "" else "据点"
+	var town_prefix := (town_title + "据点") if town_title != "" else "据点"
 	var town_quests: Array = []
 	if RouteTemplates.is_valid_town(session.current_town_id):
 		town_quests = (RouteTemplates.town_info(session.current_town_id) as Dictionary).get("quest_ids", [])
-	# V4-10 (O-05): legacy tokens + cumulative progress are shown here too so the
-	# stored progress is visible between cycles, not only on the cycle summary.
-	var legacy_per := FacilitySystem.LEGACY_REP_PER_TOKEN
-	_summary_label.text = "%s · 第 %d 轮回 / 第 %d 天 / 金币 %d / 声望 %d / 遗产 %d（%d/%d）/ 补给 %d%s" % [
-		town_prefix, st.cycle_number, st.current_day, st.gold, st.reputation,
-		st.legacy_tokens, clampi(int(st.legacy_progress), 0, legacy_per - 1), legacy_per,
-		session.get_supplies(), tide_suffix
+	_summary_label.text = "%s · 第 %d 轮回 / 第 %d 天" % [
+		town_prefix, st.cycle_number, st.current_day
 	]
-	_summary_label.tooltip_text = _town_weapon_tooltip()
+	# V4-23: iconized resource pills replace the slash-concatenated summary tail.
+	var legacy_per := FacilitySystem.LEGACY_REP_PER_TOKEN
+	_gold_pill.text = "◆ 金币 %d" % st.gold
+	_rep_pill.text = "◆ 声望 %d" % st.reputation
+	_legacy_pill.text = "◆ 遗产 %d/%d" % [clampi(int(st.legacy_progress), 0, legacy_per - 1), legacy_per]
+	_supply_pill.text = "◆ 补给 %d" % session.get_supplies()
 	if _load_button != null:
 		_load_button.disabled = not SaveManager.has_save()
 	if _resume_button != null:
@@ -119,6 +202,10 @@ func refresh() -> void:
 	if _party_strip != null:
 		_party_strip.refresh_from_roster(session.roster)
 
+	var hidden_count := 0
+	var other_town_count := 0
+	var locked_count := 0
+	var rows: Array[HBoxContainer] = []
 	UiBuilder.clear_children(_quest_box)
 	for tpl in session.quest_templates:
 		var row := HBoxContainer.new()
@@ -144,7 +231,28 @@ func refresh() -> void:
 		var btn := UiBuilder.add_button(row, "接取" if (can_accept and in_town) else ("他城" if not in_town else "锁定"),
 			Callable(self, "_on_accept_quest").bind(tpl.id), "primary")
 		btn.disabled = not can_accept or not in_town
+		# V4-23: the board defaults to locally acceptable / in-progress cards;
+		# other-town and locked rows fold behind the toggle (active rows stay out).
+		# Children are hidden too: layout checkers only consult each control's own
+		# visible flag, so a hidden row's children must not stay "visible".
+		if rt.is_empty() and (not in_town or not can_accept):
+			_set_row_visible(row, _fold_open)
+			hidden_count += 1
+			if not in_town:
+				other_town_count += 1
+			else:
+				locked_count += 1
+		else:
+			_set_row_visible(row, true)
+		rows.append(row)
 		_quest_box.add_child(row)
+	_fold_toggle.visible = hidden_count > 0
+	if hidden_count > 0:
+		if locked_count == 0:
+			_fold_toggle.text = ("收起他城受理 ▴" if _fold_open else "他城受理（%d）▾") % hidden_count
+		else:
+			_fold_toggle.text = ("收起更多委托 ▴" if _fold_open else "更多委托（%d）▾") % hidden_count
+		_fold_toggle.tooltip_text = "展开/折叠暂不可在本城接取的委托（他城受理 %d · 未解锁 %d）" % [other_town_count, locked_count]
 
 	UiBuilder.clear_children(_facility_box)
 	for facility_id in FacilitySystem.FACILITY_ORDER:
@@ -154,11 +262,12 @@ func refresh() -> void:
 		var row := HBoxContainer.new()
 		var info := Label.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.text = "%s Lv.%d | %s | %s" % [
+		# V4-23: compact three-line facility card copy.
+		info.text = "%s Lv.%d\n%s\n%s" % [
 			str(def.get("name", facility_id)),
 			level,
 			FacilitySystem.describe_bonus(facility_id, level),
-			("升级需 %d 金币" % cost) if cost > 0 else "已达最高等级",
+			("升级 %d金" % cost) if cost > 0 else "已达最高等级",
 		]
 		row.add_child(info)
 		var up_btn := UiBuilder.add_button(row, "升级" if cost > 0 else "满级", Callable(self, "_on_upgrade_facility").bind(facility_id))
@@ -168,9 +277,47 @@ func refresh() -> void:
 	_refresh_town_bg()
 	_refresh_market(st)
 
-	# Keep the strip at 3 rendered lines: 1 weapon/supply status line + latest 2 log entries.
+	# V4-23: mingyue status bubble (weapon glow + tide bond hint).
+	var bubble_lines := [_town_weapon_status_text()]
+	if tide_hint != "":
+		bubble_lines.append(tide_hint)
+	_mingyue_bubble.text = "\n".join(bubble_lines)
+	_mingyue_bubble.tooltip_text = _town_weapon_tooltip()
+
+	# Keep the log strip to the latest 1-2 entries (full tail lives in the event log).
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 2))
-	_log_label.text = "%s\n记录：%s" % [_town_weapon_status_text(), ("\n".join(tail) if not tail.is_empty() else "")]
+	_log_label.text = "记录：%s" % ("\n".join(tail) if not tail.is_empty() else "（暂无）")
+
+
+func _set_row_visible(row: HBoxContainer, vis: bool) -> void:
+	row.visible = vis
+	for child in row.get_children():
+		(child as Control).visible = vis
+
+
+func _on_toggle_folded_quests() -> void:
+	_fold_open = not _fold_open
+	refresh()
+
+
+func _on_toggle_more() -> void:
+	_more_open = not _more_open
+	_more_box.visible = _more_open
+	for child in _more_box.get_children():
+		(child as Control).visible = _more_open
+	_more_toggle.text = "更多 ▴" if _more_open else "更多 ▾"
+
+
+func _on_toggle_sound() -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am == null:
+		return
+	var muted := bool(am.call("toggle_mute"))
+	_sound_button.text = "♪ 关" if muted else "♪ 开"
+	# Keep the global (per-screen) mute toggle's label in sync with this one.
+	var global_btn := get_node_or_null("../MuteButton") as Button
+	if global_btn != null:
+		global_btn.text = "音效: 关" if muted else "音效: 开"
 
 
 func _mingyue_unit() -> Dictionary:
@@ -186,22 +333,21 @@ func _mingyue_unit() -> Dictionary:
 
 
 func _town_weapon_status_text() -> String:
-	var supplies := session.get_supplies() if session != null else 0
 	var unit := _mingyue_unit()
 	if unit.is_empty():
-		return "潮汐汤勺杖未随行 · 补给 %d" % supplies
+		return "溟月未随行 · 汤勺光效：熄灭"
 	var weapon := {}
 	var comp := load(MINGYUE_COMPANION_PATH) as CompanionData
 	if comp != null:
 		weapon = comp.weapon
 	var glow_min := int(weapon.get("glow_min_supplies", TideResonanceSystem.SUPPLY_SUFFICIENT_THRESHOLD))
 	if int(unit.get("tide_weak_rounds", 0)) > 0 or bool(unit.get("tide_apology_state", false)):
-		return "汤勺光效：熄灭（抱勺认错） · 补给 %d" % supplies
-	if supplies >= glow_min:
-		return "汤勺光效：充盈 · 补给 %d" % supplies
-	if supplies <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD:
-		return "汤勺光效：熄灭 · 补给 %d" % supplies
-	return "汤勺光效：微光 · 补给 %d" % supplies
+		return "汤勺光效：熄灭（抱勺认错）"
+	if session.get_supplies() >= glow_min:
+		return "汤勺光效：充盈"
+	if session.get_supplies() <= TideResonanceSystem.SUPPLY_LOW_THRESHOLD:
+		return "汤勺光效：熄灭"
+	return "汤勺光效：微光"
 
 
 func _town_weapon_tooltip() -> String:

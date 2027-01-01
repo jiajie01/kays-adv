@@ -127,7 +127,7 @@ func _run_tests() -> void:
 	_assert_eq(int(session.current_node), 2, "load restores dungeon node progress")
 	_assert_eq(int(session.battles_won), 4, "load restores battles_won")
 	_assert_eq(StringName(main.get("current_screen_id")), &"town", "load returns to town screen")
-	_assert_true(str((town.get("_summary_label") as Label).text).contains("555"), "TownHub summary reflects restored gold")
+	_assert_true(str((town.get("_gold_pill") as Label).text).contains("555"), "TownHub gold pill reflects restored gold")
 	_check_buttons_in_viewport(town, "town after load")
 
 	# Corrupt sidecar: main state still loads, session values preserved.
@@ -172,9 +172,13 @@ func _run_tests() -> void:
 	var pos_before: Vector2 = battle.position
 	var hitstop_before: int = int(battle.get("_hitstop_count"))
 	bus.emit_signal("combat_event", {"type": &"damage", "unit_id": &"enemy_1", "amount": 13, "hp": preserved_hp, "fx_cell": Vector2i(5, 0)})
-	await process_frame
+	# The combat_event handler is synchronous: assert hitstop count / window /
+	# flash overlay immediately. Awaiting frames first makes these flaky on slow
+	# or loaded machines, where a few frames can outlast the hitstop duration.
 	_assert_eq(int(battle.get("_hitstop_count")), hitstop_before + 1, "combat_event increments hitstop count")
 	_assert_true(bool(battle.get("_hitstop_active")), "hitstop window is active right after damage event")
+	_assert_true((battle.get("_flash_overlays") as Dictionary).has(Vector2i(5, 0)), "hitstop shows target flash overlay on struck tile")
+	await process_frame
 	var fx_layer: Control = battle.get("_fx_layer")
 	var dmg_label: Label = null
 	for child in fx_layer.get_children():
@@ -190,7 +194,6 @@ func _run_tests() -> void:
 		await process_frame
 		await process_frame
 		_assert_eq(dmg_label.position, label_pos_frozen, "float text position stays frozen during hitstop window")
-	_assert_true((battle.get("_flash_overlays") as Dictionary).has(Vector2i(5, 0)), "hitstop shows target flash overlay on struck tile")
 
 	# After hitstop window: flash released, tweens resume, position returns after shake.
 	await create_timer(0.09).timeout

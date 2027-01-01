@@ -43,6 +43,20 @@ const DUNGEON_SECTION_BG := Color(0.044, 0.122, 0.188, 0.96)
 const DUNGEON_BUTTON_BG := Color(0.052, 0.145, 0.212, 0.96)
 const DUNGEON_EDGE := Color(0.26, 0.70, 0.86, 0.95)
 
+## V4-23: town hub top-bar resource pills + mingyue status bubble styling.
+const TOWN_PILL_BG := Color(0.105, 0.078, 0.052, 0.95)
+const TOWN_BUBBLE_BG := Color(0.135, 0.098, 0.07, 0.96)
+
+
+## Capsule style for iconized resource pills in the town header.
+static func town_pill_box(accent: Color) -> StyleBoxFlat:
+	return make_style(TOWN_PILL_BG, accent.darkened(0.35), 1, 9, 2)
+
+
+## Speech-bubble style for the mingyue status panel.
+static func town_bubble_box() -> StyleBoxFlat:
+	return make_style(TOWN_BUBBLE_BG, TOWN_EDGE.darkened(0.25), 1, 12, 8)
+
 
 static func scene_tone_for(node: Node) -> StringName:
 	var cur := node

@@ -421,7 +421,7 @@ func _run_tests() -> void:
 	var forge_row: Node = fbox.get_child(forge_idx)
 	var forge_label := str((forge_row.get_child(0) as Label).text)
 	_assert_true(forge_label.contains("锻造坊 Lv.1"), "O-04 forge row shows Lv.1")
-	_assert_true(forge_label.contains("升级需 120 金币"), "O-04 forge row shows upgrade cost 120")
+	_assert_true(forge_label.contains("升级 120金"), "O-04 forge row shows upgrade cost 120")
 	var forge_btn: Button = forge_row.get_child(1)
 	_assert_false(forge_btn.disabled, "O-04 forge upgrade enabled at 500 gold")
 	town.call("_on_upgrade_facility", &"forge")
@@ -432,7 +432,7 @@ func _run_tests() -> void:
 	fbox = town.get("_facility_box")
 	var forge_row2: Node = fbox.get_child(FacilitySystem.FACILITY_ORDER.find(&"forge"))
 	_assert_true(str((forge_row2.get_child(0) as Label).text).contains("Lv.2"), "O-04 town row refreshes to Lv.2")
-	_assert_true(str((forge_row2.get_child(0) as Label).text).contains("升级需 240 金币"), "O-04 town row shows Lv2->3 cost 240")
+	_assert_true(str((forge_row2.get_child(0) as Label).text).contains("升级 240金"), "O-04 town row shows Lv2->3 cost 240")
 	st.gold = 0
 	town.call("refresh")
 	await process_frame
