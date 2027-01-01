@@ -495,7 +495,7 @@ func _test_dungeon_routing() -> void:
 	var ambush_seed := -1
 	for s in range(1, 500):
 		probe.seed = s
-		if probe.randf() < 0.45:
+		if probe.randf() < 0.3:
 			ambush_seed = s
 			break
 	_assert_true(ambush_seed > 0, "V4-02 found deterministic ambush seed")

@@ -332,28 +332,31 @@ func _test_live_ui() -> void:
 	_assert_true(info.contains("双城官道"), "V4-13 route info shows the intercity template")
 	_assert_true(info.contains("城邦A"), "V4-13 route info shows the stationed town")
 
-	# ---- R-04: art hooks are wired into the live DungeonMap ----
-	var banner := dungeon.get("_bg_banner") as TextureRect
-	_assert_true(banner != null, "R-04 dungeon owns a bg banner")
+	# ---- V4-37: the scroll stage replaced the old banner/portrait overlays ----
+	var stage_frame := dungeon.find_child("HorizontalStage", true, false) as Control
+	_assert_true(stage_frame != null and dungeon.find_child("StageBaseBackdrop", true, false) != null,
+		"V4-37 dungeon owns the horizontal scroll stage backdrop")
 	_assert_true(dungeon.has_method("_node_bg_texture") and dungeon.has_method("_node_icon_texture"),
 		"R-04 dungeon exposes bg/icon resolvers")
-	_assert_eq(banner.texture, null,
-		"R-04 pre-expedition banner stays empty (current_node=-1 has no bg)")
+	_assert_eq(int((dungeon.call("stage_state"))["waypoint_index"]), -1,
+		"V4-37 pre-expedition stage waypoint stays before node 0 (-1)")
+	_assert_true(_dungeon_stage_mid_valid(dungeon), "V4-37 stage mid plate resolves from scroll strip")
 	var card0 := route_box.get_child(0) as Button
-	_assert_true(card0.icon != null, "R-04 town card shows a texture icon")
+	_assert_true(card0 != null and card0.icon != null, "R-04 town card shows a texture icon")
 	var card1 := route_box.get_child(2) as Button
-	_assert_true(card1.icon != null, "R-04 battle card shows a texture icon")
-	var portraits: HBoxContainer = dungeon.get("_party_portrait_row")
-	_assert_true(portraits != null, "R-04 dungeon owns a party portrait row")
-	var portrait_count := 0
-	var mingyue_portrait: TextureRect = null
-	for child in portraits.get_children():
-		if child is TextureRect:
-			portrait_count += 1
-			if str(child.name).contains("hero_2"):
-				mingyue_portrait = child
-	_assert_true(portrait_count >= 2, "R-04 portrait row renders the roster")
-	_assert_true(mingyue_portrait != null, "R-04 mingyue portrait hooked into the dungeon strip")
+	_assert_true(card1 != null and card1.icon != null, "R-04 battle card shows a texture icon")
+	var party_rig := dungeon.find_child("PartyStageRig", true, false) as Control
+	_assert_true(party_rig != null, "V4-37 dungeon stage hosts PartyStageRig")
+	var sprite_count := 0
+	var mingyue_sprite: Node = null
+	if party_rig != null:
+		for child in party_rig.get_children():
+			if child is PixelUnitSprite:
+				sprite_count += 1
+				if str(child.name).contains("hero_2"):
+					mingyue_sprite = child
+	_assert_true(sprite_count >= 2, "V4-37 stage party rig renders the roster sprites")
+	_assert_true(mingyue_sprite != null, "V4-37 stage party rig includes mingyue sprite")
 
 	# ---- march the whole line via click-to-advance ----
 	town.call("_on_enter_dungeon")
@@ -370,11 +373,10 @@ func _test_live_ui() -> void:
 	_assert_eq(StringName(str(session.current_town_id)), &"city_a", "V4-13 departure keeps city_a")
 	var tail := " ".join(session.event_log)
 	_assert_true(tail.contains("整备出发"), "V4-13 departure is logged")
-	_assert_eq(session.get_supplies(), supplies_before - 1,
-		"V4-13 departure step costs only the torch supply (town toll is 0)")
-	# R-04: the bg banner follows the current node's placeholder background.
-	var banner_path := str(banner.texture.resource_path) if banner.texture != null else ""
-	_assert_true(banner_path.contains("bg_town_a"), "R-04 departure banner shows bg_town_a")
+	_assert_eq(session.get_supplies(), supplies_before, "V4-37 departure costs 0 supplies without torch step")
+	# R-04: the stage mid layer keeps following the current node's background plate.
+	_assert_true(RouteTemplates.node_bg_key(session.current_node_info()) == "bg_town_a" and _dungeon_stage_mid_valid(dungeon),
+		"V4-37 departure node carries bg_town_a and stage mid plate is valid")
 	# Clicking the current card again is refused.
 	dungeon.call("_on_route_card_pressed", 0)
 	await process_frame
@@ -391,12 +393,12 @@ func _test_live_ui() -> void:
 	await process_frame
 	_assert_eq(session.current_node, 1, "V4-13 click-to-advance reaches forest node 1")
 	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol", "V4-13 forest node 1 routes goblin_patrol")
-	_assert_eq(session.get_supplies(), supplies_before - 3, "V4-13 node 1 costs torch + 1 supply toll")
+	_assert_eq(session.get_supplies(), supplies_before - 1, "V4-37 node 1 costs only its 1 supply toll")
 	var omen_tooltip := str((route_box.get_child(2) as Button).tooltip_text)
 	_assert_false(omen_tooltip.is_empty(), "V4-13 upcoming node card carries an omen tooltip")
-	# R-04: forest leg swaps the banner to the forest placeholder.
-	banner_path = str(banner.texture.resource_path) if banner.texture != null else ""
-	_assert_true(banner_path.contains("bg_forest_1"), "R-04 forest leg banner shows bg_forest_1")
+	# R-04: the forest leg swaps the stage plates onto the forest placeholder.
+	_assert_true(RouteTemplates.node_bg_key(session.current_node_info()) == "bg_forest_1" and _dungeon_stage_mid_valid(dungeon),
+		"V4-37 forest leg carries bg_forest_1 and stage mid plate is valid")
 
 	# Crossroad node 2: V4-21 open cave branch announcement + choice row.
 	main.call("show_screen", &"dungeon")
@@ -426,8 +428,8 @@ func _test_live_ui() -> void:
 	await process_frame
 	_assert_eq(session.current_node, 3, "V4-21 click-to-advance reaches cave_gate")
 	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol", "V4-21 cave_gate routes goblin_patrol")
-	banner_path = str(banner.texture.resource_path) if banner.texture != null else ""
-	_assert_true(banner_path.contains("bg_cave"), "R-04 cave branch banner shows bg_cave")
+	_assert_true(RouteTemplates.node_bg_key(session.current_node_info()) == "bg_cave" and (dungeon.call("stage_state").get("strip_keys", []) as Array).has("bg_cave"),
+		"V4-37 cave branch bg_cave joins stage strip keys")
 
 	# Cave node 4: treasure room inside the cave.
 	main.call("show_screen", &"dungeon")
@@ -505,80 +507,50 @@ func _test_live_ui() -> void:
 	await process_frame
 
 
-## V4-20: light-tier darkness vignette + torch halo wiring (soft load, linear filter).
+## V4-37: the dungeon UI owns no lighting overlay any more — the darkness vignette
+## and the torch halo are gone, while the pure `LightSystem` logic stays intact
+## and keeps working on its own (UI split, not deletion of the rule object).
 func _test_lighting_live() -> void:
 	var map_src := _read_text("res://scripts/ui/DungeonMap.gd")
-	_assert_true(map_src.contains("res://assets/dungeon/lighting/"),
-		"V4-20 DungeonMap references the lighting asset directory")
-	_assert_true(map_src.contains("_refresh_lighting_overlay"),
-		"V4-20 DungeonMap refreshes lighting overlays by tier")
+	for gone in ["res://assets/dungeon/lighting/", "_refresh_lighting_overlay", "DarknessVignette",
+			"_vignette_rect", "_torch_halo_rect", "advance_step(", "get_encounter_chance", "_on_torch"]:
+		_assert_true(not map_src.contains(gone), "V4-37 DungeonMap source omits %s" % gone)
 
 	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
-	var session: GameSession = main.get("session")
 	var screens: Dictionary = main.get("screens")
 	var dungeon: Control = screens[&"dungeon"]
+	_assert_true(dungeon != null, "V4-37 live Main still builds the dungeon screen")
+	if dungeon == null:
+		main.queue_free()
+		return
 	main.call("show_screen", &"dungeon")
 	await process_frame
 	await process_frame
+	_assert_true(dungeon.find_child("DarknessVignette", true, false) == null,
+		"V4-37 dungeon screen mounts no darkness vignette")
+	_assert_true(dungeon.find_child("TorchHalo", true, false) == null,
+		"V4-37 dungeon screen mounts no torch halo")
+	_assert_true(dungeon.get("_vignette_rect") == null and dungeon.get("_torch_halo_rect") == null,
+		"V4-37 dungeon drops the vignette/halo member hooks")
 
-	var vignette: TextureRect = dungeon.get("_vignette_rect")
-	_assert_true(vignette != null, "V4-20 dungeon screen owns the darkness vignette")
-	if vignette == null:
-		main.queue_free()
-		return
-	_assert_eq(String(vignette.name), "DarknessVignette", "V4-20 vignette node named DarknessVignette")
-	_assert_true(vignette.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR,
-		"V4-20 vignette uses linear texture filtering")
-	_assert_true(vignette.mouse_filter == Control.MOUSE_FILTER_IGNORE,
-		"V4-20 vignette never blocks dungeon clicks")
-	var d_rect: Rect2 = dungeon.get_global_rect()
-	var v_rect: Rect2 = vignette.get_global_rect()
-	_assert_true(v_rect.size.x >= d_rect.size.x - 2.0 and v_rect.size.y >= d_rect.size.y - 2.0,
-		"V4-20 vignette covers the whole dungeon screen")
-
-	var ls: LightSystem = session.light_system
-	var prev_light := int(ls.light)
-	var prev_supplies := int(ls.supplies)
-	var prev_torch := bool(ls.torch_lit)
-
-	# bright tier: vignette fully transparent.
-	ls.light = 90
-	ls.torch_lit = false
-	dungeon.call("refresh")
-	await process_frame
-	_assert_true(absf(vignette.modulate.a - 0.0) < 0.01, "V4-20 bright tier keeps the vignette invisible")
-
-	# dim tier: mid vignette.
-	ls.light = 50
-	dungeon.call("refresh")
-	await process_frame
-	_assert_true(absf(vignette.modulate.a - 0.32) < 0.01, "V4-20 dim tier dims the screen by 0.32")
-
-	# dark tier + lit torch: strong vignette and the halo glows over the banner.
+	var ls := LightSystem.new()
+	_assert_true(ls != null, "V4-37 LightSystem pure logic still instantiates")
 	ls.light = 20
-	ls.torch_lit = true
-	dungeon.call("refresh")
-	await process_frame
-	_assert_true(absf(vignette.modulate.a - 0.62) < 0.01, "V4-20 dark tier dims the screen by 0.62")
-	var halo: TextureRect = dungeon.get("_torch_halo_rect")
-	_assert_true(halo != null and halo.visible, "V4-20 torch halo glows in a lit dark corridor")
-	if halo != null:
-		_assert_true(halo.material != null and (halo.material as CanvasItemMaterial).blend_mode == CanvasItemMaterial.BLEND_MODE_ADD,
-			"V4-20 torch halo uses additive blending")
-		_assert_true(halo.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR,
-			"V4-20 torch halo uses linear texture filtering")
+	_assert_eq(int(ls.light), 20, "V4-37 LightSystem keeps its own light value independent of the UI")
 
-	# bright tier hides the halo even when the torch is lit.
-	ls.light = 90
-	dungeon.call("refresh")
-	await process_frame
-	_assert_true(halo == null or not halo.visible, "V4-20 torch halo hides in bright corridors")
-
-	ls.light = prev_light
-	ls.supplies = prev_supplies
-	ls.torch_lit = prev_torch
-	dungeon.call("refresh")
 	main.queue_free()
 	await process_frame
+
+
+func _dungeon_stage_mid_key(dungeon: Control) -> String:
+	var st: Dictionary = dungeon.call("stage_state")
+	return str(st.get("mid_bg_key", ""))
+
+
+func _dungeon_stage_mid_valid(dungeon: Control) -> bool:
+	var st: Dictionary = dungeon.call("stage_state")
+	var keys: Array = st.get("strip_keys", [])
+	var mid := str(st.get("mid_bg_key", ""))
+	return not mid.is_empty() and keys.has(mid)

@@ -369,7 +369,7 @@ func _test_live_ui() -> void:
 	dungeon.call("_on_advance")
 	await process_frame
 	_assert_eq(int(session.current_node), RouteTemplates.SHRINE_NODE_INDEX, "V4-08 step reaches pre-boss shrine")
-	_assert_eq(int(session.get_supplies()), supplies_before - 1, "V4-08 shrine adds no extra supply cost beyond the step")
+	_assert_eq(int(session.get_supplies()), supplies_before, "V4-37 shrine step costs 0 supplies without torch and node toll is 0")
 	_assert_eq(int(st.current_day), day_before + 1, "V4-08 shrine adds no extra day cost beyond the step")
 	var live_max_hp := maxi(1, int(session.roster[0]["max_hp"]))
 	var expected_shrine_hp := 4 + maxi(1, int(round(float(live_max_hp) * CampResolver.PRE_BOSS_HEAL_RATIO)))

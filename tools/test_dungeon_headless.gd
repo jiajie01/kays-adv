@@ -22,6 +22,7 @@ func _run_all_tests() -> void:
 	_test_sidecar_boundary_and_restore_v2()
 	await _test_dungeon_map_march_feedback_v2()
 	await _test_dungeon_sideview_minimap_v432()
+	await _test_dungeon_v437_hud_and_link()
 	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
 
 	print("=== Dungeon Headless Self-Test Summary ===")
@@ -767,8 +768,9 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_true(route_info.text.contains("出发城邦") and route_info.text.contains("城邦A·晨风哨站"),
 		"RouteV2 departure route info names departure town")
 	_assert_eq(int(state.get("parallax_steps", 0)), 1, "RouteV2 intercity march increments parallax step counter")
-	var banner := map_ctrl.get("_bg_banner") as TextureRect
-	_assert_true(banner.scale.x >= 0.99 and banner.scale.x <= 1.2, "RouteV2 banner parallax scale stays subtle and bounded")
+	var st_walk: Dictionary = map_ctrl.call("stage_state")
+	_assert_eq(int(st_walk.get("waypoint_index", -99)), int(ui_session.current_node), "RouteV2 stage waypoint tracks marched node")
+	_assert_eq(int(st_walk.get("node_count", 0)), ui_session.dungeon_nodes.size(), "RouteV2 stage bound to route node count")
 	_assert_eq(root.get_child_count(), scene_child_count, "RouteV2 march adds zero top-level scene nodes")
 
 	# Refused non-next card click -> pause bubble, no advance.
@@ -814,13 +816,9 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_eq(ui_session.current_node, 2, "RouteV2 clicking crossroad card while on crossroad does not detour/advance")
 	_assert_eq(int(map_ctrl.get("_pause_bubble_count")), pauses_before + 1, "RouteV2 refused crossroad re-click increments pause count")
 
-	# Supply shortage torch pause bubble.
-	ui_session.set_supplies(0)
-	map_ctrl.call("_on_torch")
-	await process_frame
-	_assert_true(str(map_ctrl.get("_pause_bubble_text")).contains("行军暂停") and str(map_ctrl.get("_pause_bubble_text")).contains("补给不足"),
-		"RouteV2 torch with 0 supplies reports pause bubble with supply reason")
-	_assert_eq(ui_session.get_supplies(), 0, "RouteV2 failed torch keeps supplies non-negative at 0")
+	# V4-37: the torch action is gone; the low-supply pause bubble is exercised on
+	# real node tolls further down the cave branch.
+	_assert_true(not map_ctrl.has_method("_on_torch"), "V4-37 torch action removed from DungeonMap")
 
 	# V4-21: choosing the cave detour splices the branch into the route.
 	map_ctrl.call("_on_cave_detour_chosen")
@@ -840,15 +838,23 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_eq(ui_session.current_node, 3, "RouteV2 cave_gate battle node is index 3 after splice")
 	_assert_eq(StringName(str(ui_session.pending_encounter_id)), &"goblin_patrol",
 		"RouteV2 cave_gate routes goblin_patrol")
-	var cave_banner := map_ctrl.get("_bg_banner") as TextureRect
-	var cave_banner_path := str(cave_banner.texture.resource_path) if cave_banner.texture != null else ""
-	_assert_true(cave_banner_path.contains("bg_cave"), "RouteV2 cave branch banner shows bg_cave")
+	var st_cave: Dictionary = map_ctrl.call("stage_state")
+	_assert_true((st_cave.get("strip_keys", []) as Array).has("bg_cave"), "RouteV2 cave branch joins stage scroll strip keys")
+	_assert_true((st_cave.get("strip_keys", []) as Array).has("bg_cave") or str(st_cave.get("mid_bg_key", "")).begins_with("bg_"), "RouteV2 cave stage mid layer renders dungeon background plate")
+	_assert_eq(RouteTemplates.node_bg_key(ui_session.dungeon_nodes[3]), "bg_cave", "RouteV2 cave_gate node carries bg_cave key")
 	map_ctrl.call("_on_route_card_pressed", 4)
 	await process_frame
 	_assert_eq(ui_session.current_node, 4, "RouteV2 cave_depth treasure node is index 4")
 	_assert_true(" ".join(ui_session.event_log).contains("密室"), "RouteV2 cave treasure claim is logged")
+	# V4-37: supply shortage pause bubble via real node toll (no torch step cost).
+	ui_session.set_supplies(0)
 	map_ctrl.call("_on_route_card_pressed", 5)
 	await process_frame
+	_assert_true(str(map_ctrl.get("_pause_bubble_text")).contains("行军暂停") and str(map_ctrl.get("_pause_bubble_text")).contains("补给不足"),
+		"RouteV2 toll with 0 supplies reports pause bubble with supply reason")
+	_assert_eq(ui_session.get_supplies(), 0, "RouteV2 supply toll never drives supplies negative")
+	_assert_eq(ui_session.current_node, 5, "RouteV2 low-supply step still reaches cave_exit node 5")
+	ui_session.set_supplies(5)
 	_assert_eq(StringName(str(ui_session.pending_encounter_id)), &"crag_skirmishers",
 		"RouteV2 cave_exit routes crag_skirmishers")
 	map_ctrl.call("_on_route_card_pressed", 6)
@@ -873,7 +879,9 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	state = map_ctrl.call("march_feedback_state")
 	_assert_eq(int(state.get("parallax_steps", -1)), 0, "RouteV2 reset_march_feedback clears parallax steps")
 	_assert_eq(int(state.get("pause_bubble_count", -1)), 0, "RouteV2 reset_march_feedback clears pause bubble count")
-	_assert_eq(banner.scale, Vector2.ONE, "RouteV2 reset_march_feedback restores banner scale")
+	var st_reset: Dictionary = map_ctrl.call("stage_state")
+	_assert_true(not bool(st_reset.get("animating", true)) and absf(float(st_reset.get("scroll_x", 0.0)) - float(st_reset.get("scroll_rest", -1.0))) < 0.5,
+		"RouteV2 reset_march_feedback re-anchors stage scroll onto node rest")
 	ui_session.set_supplies(6)
 	map_ctrl.call("_on_select_route", &"standard_patrol")
 	await process_frame
@@ -888,9 +896,10 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	await process_frame
 
 
-## V4-32: dark-dungeon horizontal stage + bottom-right branching minimap.
-## Covers compact status strip, party silhouettes / enemy shadow, torch halo,
-## minimap geometry and node preview without disturbing legacy contracts.
+## V4-37: long-form side-scrolling stage + bottom-right branching node graph.
+## Covers the torch-free compact status strip, the layered scroll stage with
+## party sprites and enemy silhouettes, flat 24px node cards, the four-colour HUD
+## and the removal of every light/torch overlay node.
 func _test_dungeon_sideview_minimap_v432() -> void:
 	var ui_session := GameSession.new()
 	ui_session.set_route(&"standard_patrol", true)
@@ -903,66 +912,216 @@ func _test_dungeon_sideview_minimap_v432() -> void:
 	await process_frame
 
 	var status := map_ctrl.get("_status_label") as Label
-	for key in ["光照", "补给", "火把", "遇敌×", "悬赏", "当前"]:
-		_assert_true(status.text.contains(key), "V4-32 compact status strip shows %s" % key)
-	for node_name in ["HorizontalStage", "StageBaseBackdrop", "BgBanner", "StageFog",
-			"GroundFog", "StageOverlay", "StagePartySide", "StageEnemySide",
-			"PartySilhouetteRow", "PartyPortraitRow", "EncounterShadow", "EncounterHint",
-			"DungeonLowerBand", "ActionColumn", "ActionBar", "GaugeRow", "InventorySlots",
-			"BranchMiniMap", "RoutePicker", "NodePreview", "NodeMapRow"]:
+	for key in ["悬赏", "当前", "第"]:
+		_assert_true(status.text.contains(key), "V4-37 compact status strip shows %s" % key)
+	for forbidden in ["光照", "补给", "火把", "遇敌×"]:
+		_assert_true(not status.text.contains(forbidden), "V4-37 compact status strip omits %s" % forbidden)
+	var supply_lbl := map_ctrl.get("_supply_label") as Label
+	_assert_true(supply_lbl != null and supply_lbl.text.contains("补给"), "V4-37 supply count lives in lower-left console")
+
+	for node_name in ["HorizontalStage", "StageBaseBackdrop", "FarScrollRig", "MidScrollRig",
+			"GroundScrollRig", "PartyStageRig", "StageEncounterLayer", "EncounterGroup",
+			"EncounterSilhouette", "EncounterBadge", "EncounterHint", "DungeonLowerBand",
+			"ActionColumn", "ActionBar", "SupplyRow", "InventorySlots", "ActionBarSecondary",
+			"SaveButton", "LoadButton", "ExploreLog", "BranchMiniMap", "RoutePicker",
+			"NodePreview", "NodeMapRow", "GraphLinks"]:
 		_assert_true(map_ctrl.find_child(node_name, true, false) != null,
-			"V4-32 dungeon UI owns %s" % node_name)
+			"V4-37 dungeon UI owns %s" % node_name)
+	for old_name in ["BgBanner", "StageFog", "GroundFog", "StageOverlay", "StagePartySide",
+			"StageEnemySide", "PartySilhouetteRow", "PartyPortraitRow", "EncounterShadow",
+			"GaugeRow", "DarknessVignette", "TorchHalo"]:
+		_assert_true(map_ctrl.find_child(old_name, true, false) == null,
+			"V4-37 dungeon UI drops legacy node %s" % old_name)
+	_assert_true(map_ctrl.get("_light_bar") == null, "V4-37 dungeon drops the light gauge")
+	_assert_true(map_ctrl.get("_vignette_rect") == null, "V4-37 dungeon drops the darkness vignette")
+	_assert_true(map_ctrl.get("_torch_halo_rect") == null, "V4-37 dungeon drops the torch halo")
+	_assert_true(map_ctrl.get("_bg_banner") == null, "V4-37 dungeon drops the bg banner")
 
 	var stage := map_ctrl.find_child("HorizontalStage", true, false) as Control
 	var minimap := map_ctrl.find_child("BranchMiniMap", true, false) as Control
 	var actions := map_ctrl.find_child("ActionBar", true, false) as Control
-	_assert_true(stage.size.y >= 300.0, "V4-32 horizontal stage takes the main viewport height")
+	_assert_true(stage.size.y >= 300.0, "V4-37 horizontal stage takes the main viewport height")
 	_assert_true(minimap.get_global_rect().position.x > actions.get_global_rect().end.x - 2.0,
-		"V4-32 branching minimap sits to the right of the action column")
+		"V4-37 branching minimap sits to the right of the action column")
 	_assert_true(minimap.get_global_rect().end.y <= 720.5,
-		"V4-32 branching minimap stays inside the viewport")
-	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-32 initial sideview fits 1280x720")
+		"V4-37 branching minimap stays inside the viewport")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-37 initial sideview fits 1280x720")
 
-	var silhouettes := map_ctrl.get("_party_silhouette_row") as HBoxContainer
-	_assert_eq(silhouettes.get_child_count(), 2, "V4-32 party silhouettes render both heroes")
-	for c in silhouettes.get_children():
-		var tr := c as TextureRect
-		_assert_true(tr.texture is AtlasTexture and (tr.texture as AtlasTexture).region == Rect2(0, 0, 64, 64),
-			"V4-32 hero silhouette crops the idle 64px frame")
-		_assert_eq(tr.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
-			"V4-32 hero silhouette uses nearest neighbour")
-		_assert_true(tr.modulate.r < 0.3, "V4-32 hero silhouette is darkened")
-	var portraits := map_ctrl.get("_party_portrait_row") as HBoxContainer
-	_assert_true(portraits.get_child_count() >= 2, "V4-32 stage portrait strip keeps the roster portraits")
-
-	var shadow := map_ctrl.get("_encounter_shadow") as TextureRect
-	var hint := map_ctrl.get("_encounter_hint_label") as Label
-	_assert_true(shadow.texture is AtlasTexture, "V4-32 enemy shadow crops the enemy idle frame")
-	_assert_true(hint.text.contains("哥布林"), "V4-32 right-stage cue names the upcoming encounter")
+	# V4-37: the party stands on the scroll stage instead of a silhouette row.
+	var rig := map_ctrl.find_child("PartyStageRig", true, false) as Control
+	_assert_true(rig != null and rig.get_parent() == map_ctrl.find_child("GroundScrollRig", true, false),
+		"V4-37 PartyStageRig rides the ground scroll rig")
+	var sprite_count := 0
+	if rig != null:
+		for child in rig.get_children():
+			var sprite := child as PixelUnitSprite
+			if sprite == null:
+				continue
+			sprite_count += 1
+			_assert_true(sprite.has_unit_sprite(), "V4-37 stage sprite %s carries a unit sheet" % str(sprite.name))
+			_assert_eq(sprite.get_foot_anchor(), Vector2(64, 108),
+				"V4-37 stage sprite %s foot anchor" % str(sprite.name))
+	_assert_true(sprite_count >= 2, "V4-37 stage renders both roster sprites")
+	var st0: Dictionary = map_ctrl.call("stage_state")
+	var feet: Array = st0.get("party_foot_positions", [])
+	_assert_true(feet.size() >= 2, "V4-37 stage reports a foot point per party sprite")
+	for foot in feet:
+		_assert_true(absf((foot as Vector2).y - float(st0.get("party_baseline_y", 0.0))) < 0.01,
+			"V4-37 stage party feet share one baseline")
+	var shadow := map_ctrl.find_child("EncounterSilhouette", true, false) as TextureRect
+	_assert_true(shadow != null and shadow.texture != null, "V4-37 enemy silhouette renders the encounter art")
+	var hint := map_ctrl.find_child("EncounterHint", true, false) as Label
+	_assert_true(hint != null and hint.text.contains("哥布林"), "V4-37 stage cue names the upcoming encounter")
 
 	# Compact node cards keep full labels in tooltips and show previews on click.
 	var route_box := map_ctrl.get("_route_box") as HBoxContainer
 	var card0 := route_box.get_child(0) as Button
 	_assert_true(card0.text.length() <= 10 and card0.tooltip_text.contains("走廊·遭遇"),
-		"V4-32 minimap card is compact with full label in tooltip")
+		"V4-37 node card is compact with full label in tooltip")
+	_assert_eq(route_box.get_child_count(), 13, "V4-37 flat node row keeps 7 cards + 6 arrow links")
+	_assert_true(route_box.get_child(0) is Button and route_box.get_child(2) is Button,
+		"V4-37 even node-row slots are cards")
+	_assert_false(card0.disabled, "V4-37 node cards stay clickable for previews")
+	_assert_eq(card0.focus_mode, Control.FOCUS_NONE, "V4-37 node cards never take keyboard focus")
+	for child in route_box.get_children():
+		var card := child as Button
+		if card == null:
+			continue
+		_assert_eq(card.get_theme_constant("icon_max_width"), 24, "V4-37 card %s icon cap is 24px" % str(card.name))
+		_assert_true(card.expand_icon, "V4-37 card %s expands its icon" % str(card.name))
+		_assert_eq(card.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+			"V4-37 card %s keeps nearest-neighbour icons" % str(card.name))
+		_assert_true(card.icon != null, "V4-37 card %s shows a texture icon" % str(card.name))
+	var card_box := card0.get_theme_stylebox("normal") as StyleBoxFlat
+	_assert_true(card_box != null and (card_box.bg_color.is_equal_approx(Color("#13222A"))
+			or card_box.bg_color.is_equal_approx(Color("#2A4A4F")))
+			and (card_box.border_color.is_equal_approx(Color("#D9A441"))
+			or card_box.border_color.is_equal_approx(Color("#2A4A4F"))),
+		"V4-37 node card normal box stays inside the four-colour palette")
 	map_ctrl.call("_on_route_card_pressed", 3)
 	await process_frame
 	var preview := map_ctrl.get("_corridor_label") as Label
-	_assert_true(preview.text.contains("预览 4·"), "V4-32 clicking a minimap node previews it")
-	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-32 preview state fits 1280x720")
+	_assert_true(preview.text.contains("预览 4·"), "V4-37 clicking a node card previews it")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-37 preview state fits 1280x720")
 
-	# Dark corridor + lit torch shows the stage halo without breaking the vignette contract.
+	# V4-37: even a dark corridor with a lit torch never dims or lights the stage.
 	ui_session.light_system.light = 20
 	ui_session.light_system.torch_lit = true
 	map_ctrl.call("refresh")
 	await process_frame
-	var halo := map_ctrl.get("_torch_halo_rect") as TextureRect
-	_assert_true(halo != null and halo.visible, "V4-32 lit torch glows over the horizontal stage")
-	_assert_true((map_ctrl.get("_vignette_rect") as TextureRect).modulate.r < 0.2,
-		"V4-32 vignette is tinted deep blue instead of washing the stage tan")
-	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-32 dark lit stage fits 1280x720")
+	_assert_true(map_ctrl.find_child("DarknessVignette", true, false) == null,
+		"V4-37 dark corridor keeps the stage free of a vignette mask")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-37 dark lit stage fits 1280x720")
+
+	# V4-37: four-colour HUD palette.
+	_assert_true(_panel_style_ok(map_ctrl.find_child("DungeonTopBar", true, false), Color("#13222A"), Color("#D9A441")),
+		"V4-37 top bar uses the #13222A / #D9A441 HUD pair")
+	_assert_true(_panel_style_ok(map_ctrl.find_child("HorizontalStage", true, false), Color("#13222A"), Color("#2A4A4F")),
+		"V4-37 stage frame uses the #13222A / #2A4A4F HUD pair")
+	_assert_true(_panel_style_ok(map_ctrl.find_child("ActionConsole", true, false), Color("#13222A"), Color("#D9A441")),
+		"V4-37 action console uses the #13222A / #D9A441 HUD pair")
+	_assert_true(_panel_style_ok(map_ctrl.find_child("BranchMiniMap", true, false), Color("#13222A"), Color("#D9A441")),
+		"V4-37 branch minimap uses the #13222A / #D9A441 HUD pair")
+	# V4-37: the dungeon source carries no lighting/torch hook any more.
+	var src := FileAccess.get_file_as_string("res://scripts/ui/DungeonMap.gd")
+	for gone in ["res://assets/dungeon/lighting/", "_refresh_lighting_overlay", "advance_step(",
+			"get_encounter_chance", "_vignette_rect", "_torch_halo_rect", "_on_torch"]:
+		_assert_true(not src.contains(gone), "V4-37 DungeonMap source omits %s" % gone)
 
 	map_ctrl.queue_free()
 	await process_frame
 
 
+
+
+func _panel_style_ok(ctrl: Node, want_bg: Color, want_border: Color) -> bool:
+	var panel := ctrl as Control
+	if panel == null:
+		return false
+	var sb := panel.get_theme_stylebox("panel") as StyleBoxFlat
+	return sb != null and sb.bg_color.is_equal_approx(want_bg) and sb.border_color.is_equal_approx(want_border)
+
+
+## V4-37: the long-form stage feeds the business loop end to end — a real
+## presentation walk triggers `encounter_reached`, the committed step routes to
+## battle, and the torch-free flow never spends supplies or drains light.
+func _test_dungeon_v437_hud_and_link() -> void:
+	var ui_session := GameSession.new()
+	ui_session.set_route(&"standard_patrol", true)
+	ui_session.set_supplies(6)
+	var map_ctrl: Control = load("res://scripts/ui/DungeonMap.gd").new()
+	map_ctrl.set("session", ui_session)
+	root.add_child(map_ctrl)
+	map_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_ctrl.size = Vector2(1280, 720)
+	await process_frame
+	var st0: Dictionary = map_ctrl.call("stage_state")
+	_assert_true(bool(st0.get("encounter_hostile", false)) and int(st0.get("next_node_index", -1)) == 0,
+		"V4-37 pre-departure stage points at hostile node 0")
+	var nav_targets: Array[StringName] = []
+	map_ctrl.connect("navigate", func(id: StringName) -> void: nav_targets.append(id))
+	var stage_ctrl := map_ctrl.get("_stage") as Control
+	_assert_true(stage_ctrl != null, "V4-37 DungeonMap exposes internal stage control")
+	var gs_node: Node = root.get_node_or_null("GameState")
+	var day0 := int((gs_node.call("get_cycle_state") as CycleStateData).current_day)
+	var sup0 := ui_session.get_supplies()
+	var light0 := int(ui_session.light_system.light)
+	var torch0 := bool(ui_session.light_system.torch_lit)
+	var root_children := root.get_child_count()
+	var map_children := map_ctrl.get_child_count()
+
+	# 1) 前进按钮推进 node 0：只扣节点 toll（node 0 toll=0），不扣火把补给、不动光照、天数 +1。
+	map_ctrl.call("_on_advance")
+	await process_frame
+	_assert_eq(ui_session.current_node, 0, "V4-37 advance reaches battle node 0")
+	_assert_eq(int((gs_node.call("get_cycle_state") as CycleStateData).current_day), day0 + 1,
+		"V4-37 advance still advances 1 day")
+	_assert_eq(ui_session.get_supplies(), sup0, "V4-37 torchless step spends 0 extra supplies on toll-0 node")
+	_assert_eq(int(ui_session.light_system.light), light0, "V4-37 advance never changes light value")
+	_assert_eq(bool(ui_session.light_system.torch_lit), torch0, "V4-37 advance never toggles torch state")
+	_assert_eq(nav_targets.count(&"battle"), 1, "V4-37 node 0 routes to battle once")
+	_assert_true(str(ui_session.event_log.back()).find("光照") == -1
+			and " ".join(ui_session.event_log).contains("前进至节点 1。"),
+		"V4-37 march log omits light text")
+	stage_ctrl.call("advance_scroll", 5.0)
+	var st_land: Dictionary = map_ctrl.call("stage_state")
+	_assert_true(not bool(st_land["animating"])
+			and absf(float(st_land["scroll_x"]) - float(st_land["scroll_rest"])) < 0.5,
+		"V4-37 waypoint glide settles onto node 0 anchor without teleport jump")
+
+	# 2) 真实舞台向右行走触发 encounter_reached -> _on_advance -> 节点 2 战斗。
+	ui_session.current_node = 1
+	ui_session.set_supplies(5)
+	map_ctrl.call("refresh")
+	await process_frame
+	_assert_eq(int((map_ctrl.call("stage_state"))["waypoint_index"]), 1, "V4-37 refresh re-anchors stage on node 1")
+	var nav_before := nav_targets.size()
+	for i in range(20):
+		if nav_targets.size() > nav_before:
+			break
+		stage_ctrl.call("step_direction", 1)
+	await process_frame
+	_assert_eq(ui_session.current_node, 2, "V4-37 walking right into encounter advances to node 2")
+	_assert_eq(StringName(str(ui_session.pending_encounter_id)), &"shield_outpost",
+		"V4-37 encounter advance arms node 2 encounter")
+	_assert_eq(nav_targets.count(&"battle"), 2, "V4-37 encounter path emits battle navigation exactly once")
+	_assert_eq(ui_session.get_supplies(), 5, "V4-37 encounter advance spends no torch supply")
+
+	# 3) 重复/越界/跳格信号被忽略；隐藏时不触发推进。
+	stage_ctrl.emit_signal("encounter_reached", 2)
+	stage_ctrl.emit_signal("encounter_reached", 99)
+	stage_ctrl.emit_signal("encounter_reached", -1)
+	stage_ctrl.emit_signal("encounter_reached", 4)
+	await process_frame
+	_assert_eq(ui_session.current_node, 2, "V4-37 stale/out-of-range/skip encounter signals are ignored")
+	map_ctrl.visible = false
+	stage_ctrl.emit_signal("encounter_reached", 3)
+	await process_frame
+	_assert_eq(ui_session.current_node, 2, "V4-37 hidden DungeonMap ignores encounter signal")
+	map_ctrl.visible = true
+	_assert_eq(root.get_child_count(), root_children, "V4-37 integration adds zero top-level scene nodes")
+	_assert_eq(map_ctrl.get_child_count(), map_children, "V4-37 integration keeps DungeonMap child count unchanged")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-37 integration layout fits 1280x720")
+
+	map_ctrl.queue_free()
+	await process_frame

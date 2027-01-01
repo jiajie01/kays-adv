@@ -71,17 +71,17 @@ func _run_tests() -> void:
 	_assert_eq(int(st.current_day), 2, "town advance day button")
 	_assert_eq(st.quest_states.size(), 1, "town accept quest button")
 
-	# Dungeon: enter, light torch, advance into the first battle node.
+	# Dungeon: enter and advance into the first battle node (V4-37 removes torch action).
 	town.call("_on_enter_dungeon")
 	await process_frame
 	_assert_eq(StringName(main.get("current_screen_id")), &"dungeon", "enter dungeon button")
 	var dungeon: Control = screens[&"dungeon"]
+	_assert_true(not dungeon.has_method("_on_torch"), "V4-37 dungeon screen has no torch action")
 	var light_before: int = session.light_system.light
-	dungeon.call("_on_torch")
-	_assert_true(session.light_system.light >= light_before, "torch button does not reduce light")
 	dungeon.call("_on_advance")
 	await process_frame
 	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "advance enters battle")
+	_assert_eq(session.light_system.light, light_before, "V4-37 advancing into battle does not drain torch light")
 
 	# Battle: no deadlock for 0-CP heroes; basic attack, skills and guard all work.
 	var battle: Control = screens[&"battle"]

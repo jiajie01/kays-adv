@@ -550,7 +550,8 @@ func _run_tests() -> void:
 	session.set_supplies(5)
 	main.call("show_screen", &"dungeon")
 	await process_frame
-	_assert_true(str(dungeon.get("_status_label").text).contains("遇敌×1.50"), "O-04 dungeon status shows dark encounter rate x1.50")
+	_assert_true(not str(dungeon.get("_status_label").text).contains("遇敌×") and str(dungeon.get("_status_label").text).contains("悬赏"),
+		"V4-37 dungeon status omits encounter multiplier")
 	dungeon.call("set_ambush_seed", 7)
 	_assert_true(bool(dungeon.call("_roll_ambush", 1.0)), "O-04 ambush roll triggers at 100% base chance")
 	_assert_false(bool(dungeon.call("_roll_ambush", 0.0)), "O-04 ambush roll never triggers at 0% base chance")
@@ -559,7 +560,7 @@ func _run_tests() -> void:
 	var probe := RandomNumberGenerator.new()
 	for s in range(1, 500):
 		probe.seed = s
-		if probe.randf() < 0.45:
+		if probe.randf() < 0.3:
 			ambush_seed = s
 			break
 	_assert_true(ambush_seed > 0, "O-04 found deterministic ambush seed")
@@ -572,13 +573,13 @@ func _run_tests() -> void:
 	_assert_eq(session.current_node, 1, "O-04 advanced into camp node")
 	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "O-04 dark-light ambush interrupts camp node with a battle")
 	_assert_eq(session.pending_boss_id, &"", "O-04 ambush opens a regular battle")
-	_assert_true(str(session.event_log.back()).contains("伏击"), "O-04 ambush logged with light modifier")
-	_assert_true(str(session.event_log.back()).contains("×1.50"), "O-04 ambush log carries dark encounter multiplier")
+	_assert_true(str(session.event_log.back()).contains("伏击"), "V4-37 ambush is logged")
+	_assert_true(not str(session.event_log.back()).contains("×"), "V4-37 ambush log carries no light multiplier")
 
 	var safe_seed := -1
 	for s in range(1, 500):
 		probe.seed = s
-		if probe.randf() >= 0.45:
+		if probe.randf() >= 0.3:
 			safe_seed = s
 			break
 	_assert_true(safe_seed > 0, "O-04 found deterministic safe seed")

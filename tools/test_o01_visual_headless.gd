@@ -103,9 +103,11 @@ func _run_tests() -> void:
 	var route_box: HBoxContainer = dungeon.get("_route_box")
 	_assert_eq(route_box.get_child_count(), 13,
 		"O-01 dungeon route renders 7 node cards + 6 connector links (V4-08 shrine + V4-13 links)")
-	var light_bar: ProgressBar = dungeon.get("_light_bar")
-	_assert_true(light_bar.value > 0.0, "O-01 dungeon light gauge populated")
-	_assert_true(str((dungeon.get("_risk_label") as Label).text).contains("遇敌倍率"), "O-01 dungeon risk label shown")
+	_assert_true(dungeon.get("_light_bar") == null and dungeon.get("_risk_label") == null,
+		"V4-37 dungeon omits light gauge and risk multiplier labels")
+	var dstat := dungeon.get("_status_label") as Label
+	_assert_true(dstat != null and dstat.text.contains("悬赏") and dstat.text.contains("当前") and not dstat.text.contains("光照"),
+		"V4-37 dungeon top status shows bounty/location without light")
 	var route_bottom := 0.0
 	for card in route_box.get_children():
 		route_bottom = maxf(route_bottom, (card as Control).get_global_rect().end.y)

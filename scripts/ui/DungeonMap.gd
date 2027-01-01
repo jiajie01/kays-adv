@@ -11,7 +11,7 @@ signal load_requested
 signal route_changed(route_id: StringName)
 
 const AMBUSH_BASE_CHANCE: float = 0.3
-## V4-02: light-caused camp ambush pulls this encounter from data/encounters/encounters.json.
+## V4-02: the camp-node ambush pulls this encounter from data/encounters/encounters.json.
 const AMBUSH_ENCOUNTER_ID: StringName = &"crag_skirmishers"
 
 ## R-04: dungeon art hooks — node icons and the side-branch preview resolve
@@ -29,6 +29,13 @@ const FORK_GRAPH_MIN_WIDTH: float = 520.0
 const PARTY_STRIP_RESERVE: float = 272.0
 const NODE_CARD_MIN_HEIGHT: float = 26.0
 const MAP_Z_UI: int = 2
+
+## V4-37: four-colour dungeon HUD palette shared by the top bar, the stage frame
+## and both bottom panels.
+const HUD_BG: Color = Color("#13222A")
+const HUD_TEAL: Color = Color("#2A4A4F")
+const HUD_BRASS: Color = Color("#D9A441")
+const HUD_AMBER: Color = Color("#F29D38")
 
 var session: GameSession
 var _status_label: Label
@@ -60,6 +67,14 @@ var _inspected_node_index: int = -1
 var _parallax_steps: int = 0
 var _pause_bubble_count: int = 0
 var _pause_bubble_text: String = ""
+## V4-37: re-entrancy guard shared by the advance button and the stage encounter
+## signal; a committed step always resets it, whatever early return ran.
+var _advancing: bool = false
+
+
+## V4-37: single place the four-colour HUD boxes are built from.
+func _hud_style(bg: Color, border: Color, border_width: int = 1, radius: int = 6, margin: int = 4) -> StyleBoxFlat:
+	return UiTheme.make_style(bg, border, border_width, radius, margin)
 
 
 func _ready() -> void:
@@ -69,6 +84,7 @@ func _ready() -> void:
 	var header := UiTheme.make_header(root, "森林迷宫", UiTheme.GOLD, 15)
 	header.name = "DungeonTopBar"
 	header.custom_minimum_size = Vector2(0, TOP_BAR_MIN_HEIGHT)
+	header.add_theme_stylebox_override("panel", _hud_style(HUD_BG, HUD_BRASS, 1, 6, 4))
 	_status_label = header.get_child(0)
 	var header_row := HBoxContainer.new()
 	header_row.name = "StatusRow"
@@ -95,12 +111,13 @@ func _ready() -> void:
 	stage_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stage_frame.custom_minimum_size = Vector2(0, STAGE_MIN_HEIGHT)
 	stage_frame.clip_contents = true
-	stage_frame.add_theme_stylebox_override("panel", UiTheme.make_style(
-		UiTheme.PANEL_DARK, UiTheme.DUNGEON_EDGE.darkened(0.45), 1, 6, 0))
+	stage_frame.add_theme_stylebox_override("panel", _hud_style(HUD_BG, HUD_TEAL, 1, 6, 0))
 	root.add_child(stage_frame)
 	_stage = DungeonStage.new()
 	_stage.name = "StageViewport"
 	stage_frame.add_child(_stage)
+	if not _stage.encounter_reached.is_connected(_on_stage_encounter_reached):
+		_stage.encounter_reached.connect(_on_stage_encounter_reached)
 	_stage.resized.connect(_on_stage_resized)
 
 	# ---- lower band: left action/supply/log console + right branch fork graph ----
@@ -117,8 +134,7 @@ func _ready() -> void:
 	console.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	console.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	console.custom_minimum_size = Vector2(ACTION_CONSOLE_MIN_WIDTH, 0)
-	console.add_theme_stylebox_override("panel", UiTheme.make_style(
-		UiTheme.DUNGEON_SECTION_BG, UiTheme.DUNGEON_EDGE.darkened(0.45), 1, 8, 6))
+	console.add_theme_stylebox_override("panel", _hud_style(HUD_BG, HUD_BRASS, 1, 8, 6))
 	lower.add_child(console)
 	var column := VBoxContainer.new()
 	column.name = "ActionColumn"
@@ -130,7 +146,7 @@ func _ready() -> void:
 	actions.add_theme_constant_override("separation", 3)
 	var advance_btn := UiBuilder.add_button(actions, "前进", Callable(self, "_on_advance"), "primary")
 	advance_btn.name = "AdvanceButton"
-	advance_btn.tooltip_text = "前进到下一节点（消耗补给并推进 1 天）"
+	advance_btn.tooltip_text = "前进到下一节点（消耗节点补给并推进 1 天）"
 	_camp_button = UiBuilder.add_button(actions, "营地", Callable(self, "_on_camp"), "craft")
 	_camp_button.name = "CampButton"
 	_camp_button.tooltip_text = "营地休整"
@@ -211,8 +227,7 @@ func _ready() -> void:
 	minimap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	minimap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	minimap.custom_minimum_size = Vector2(FORK_GRAPH_MIN_WIDTH, 0)
-	minimap.add_theme_stylebox_override("panel", UiTheme.make_style(
-		UiTheme.DUNGEON_SECTION_BG, UiTheme.DUNGEON_EDGE, 1, 8, 6))
+	minimap.add_theme_stylebox_override("panel", _hud_style(HUD_BG, HUD_BRASS, 1, 8, 6))
 	lower.add_child(minimap)
 	var mini_box := VBoxContainer.new()
 	mini_box.add_theme_constant_override("separation", 3)
@@ -220,6 +235,7 @@ func _ready() -> void:
 	_route_info_label = UiBuilder.add_label(mini_box, "", 11, UiTheme.GOLD)
 	_route_info_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_route_info_label.clip_text = true
+	_route_info_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_route_picker = HBoxContainer.new()
 	_route_picker.name = "RoutePicker"
 	_route_picker.add_theme_constant_override("separation", 3)
@@ -228,6 +244,7 @@ func _ready() -> void:
 	_corridor_label.name = "NodePreview"
 	_corridor_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_corridor_label.clip_text = true
+	_corridor_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_route_box = HBoxContainer.new()
 	_route_box.name = "NodeMapRow"
 	_route_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -237,6 +254,7 @@ func _ready() -> void:
 	_graph_links_label.name = "GraphLinks"
 	_graph_links_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_graph_links_label.clip_text = true
+	_graph_links_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
 	reset_march_feedback()
 	refresh()
@@ -247,6 +265,23 @@ func _on_stage_resized() -> void:
 	if session == null or _stage == null:
 		return
 	_stage.refresh_stage(session.roster, session.dungeon_nodes, session.current_node, _encounter_cue())
+
+
+## V4-37: the stage only reports that the party walked onto a hostile encounter
+## point; every business transition still goes through the committed march step.
+## Stale, out-of-range and skip-ahead reports are ignored, and a step that could
+## not commit re-anchors the stage instead of leaving the party parked forward.
+func _on_stage_encounter_reached(node_index: int) -> void:
+	if session == null or _advancing or not is_visible_in_tree():
+		return
+	if node_index < 0 or node_index >= session.dungeon_nodes.size():
+		return
+	if node_index != session.current_node + 1:
+		return
+	var before_node := session.current_node
+	_on_advance()
+	if session != null and session.current_node == before_node and _stage != null:
+		_stage.refresh_stage(session.roster, session.dungeon_nodes, session.current_node, _encounter_cue())
 
 
 ## Active town follows the town node underfoot first, then stationed town id.
@@ -449,9 +484,9 @@ func _on_use_item(item_id: StringName) -> void:
 	refresh()
 
 
-## O-01: visual route cards with current/visited/upcoming accents.
-## V4-13: cards carry kind icons and node omens; the next node card is clickable
-## to march the party forward.
+## O-01: flat visual route cards with current/visited/upcoming accents.
+## V4-13: cards carry kind icons and node omens; every card stays clickable so
+## the next node marches the party forward and any other node previews it.
 const NODE_ICONS: Dictionary = {
 	&"town": "⌂", &"battle": "⚔", &"crossroad": "⑂", &"camp": "🔥",
 	&"treasure": "◈", &"shrine": "✚", &"boss": "☠", &"exit": "➤",
@@ -568,7 +603,7 @@ func _graph_links_text() -> String:
 ## Open cave detour that is still off-route: the graph can only forecast the
 ## lane until `take_cave_detour()` splices the branch nodes into the node list.
 func _pending_branch_forecast() -> Dictionary:
-	if session == null or bool(session.side_branch_taken):
+	if session == null or bool(session.side_branch_taken) or _main_road_chosen:
 		return {}
 	var cross := _crossroad_index()
 	if cross < 0 or cross < session.current_node:
@@ -627,37 +662,23 @@ func _refresh_route_cards() -> void:
 		var links_text := _graph_links_text()
 		var forecast := _pending_branch_forecast()
 		if not forecast.is_empty():
-			links_text += "\n" + str(forecast["summary"])
+			links_text += " " + str(forecast.get("summary", ""))
 		_graph_links_label.text = links_text
-	var branch_indices := _branch_indices()
-	var columns := _graph_columns()
-	for i in range(columns.size()):
-		if i > 0:
+		_graph_links_label.tooltip_text = links_text
+	for index in range(session.dungeon_nodes.size()):
+		if index > 0:
 			var link := Label.new()
-			link.name = "NodeLink_%d" % (i - 1)
+			link.name = "NodeLink_%d" % (index - 1)
 			link.text = "→"
-			link.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			link.custom_minimum_size = Vector2(12, 0)
-			link.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			link.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			link.autowrap_mode = TextServer.AUTOWRAP_OFF
 			link.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			UiTheme.style_label(link, 11, UiTheme.MUTED)
+			link.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			UiTheme.style_label(link, 11, HUD_BRASS)
 			_route_box.add_child(link)
-		var indices: Array = columns[i]
-		var lane := VBoxContainer.new()
-		lane.name = "GraphColumn_%d" % i
-		lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lane.add_theme_constant_override("separation", 2)
-		_route_box.add_child(lane)
-		if not indices.is_empty() and branch_indices.has(indices[0]):
-			var lane_tag := Label.new()
-			lane_tag.name = "BranchLaneTag"
-			lane_tag.text = "支线"
-			lane_tag.autowrap_mode = TextServer.AUTOWRAP_OFF
-			lane_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			UiTheme.style_label(lane_tag, 9, UiTheme.CYAN)
-			lane.add_child(lane_tag)
-		for node_index in indices:
-			lane.add_child(_make_node_card(int(node_index)))
+		_route_box.add_child(_make_node_card(index))
 
 
 func _make_node_card(index: int) -> Button:
@@ -666,7 +687,6 @@ func _make_node_card(index: int) -> Button:
 	var is_current := index == session.current_node
 	var is_visited := index < session.current_node
 	var is_next := index == next_node
-	var accent := UiTheme.GOLD if is_current else (UiTheme.MUTED if is_visited else UiTheme.CYAN)
 	var kind := StringName(str(node.get("kind", "")))
 	var icon := str(NODE_ICONS.get(kind, "·"))
 	var toll := RouteTemplates.node_supplies_cost(node)
@@ -697,30 +717,37 @@ func _make_node_card(index: int) -> Button:
 	if icon_tex != null:
 		card.icon = icon_tex
 		card.expand_icon = true
-		card.add_theme_constant_override("icon_max_width", 12)
+	# V4-37: the flat node cap is 24px whatever the icon source; NEAREST keeps
+	# the pixel outline crisp at that small size.
+	card.add_theme_constant_override("icon_max_width", 24)
+	card.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var short_word := String(str(node["label"])).substr(0, mini(2, String(str(node["label"])).length()))
 	card.text = "%s%s%d·%s" % [
 		"▶" if is_current else ("✓" if is_visited else ""),
 		"" if icon_tex != null else icon, index + 1, short_word,
 	]
 	card.tooltip_text = "%d·%s\n%s" % [index + 1, str(node["label"]), card.tooltip_text]
-	card.disabled = not is_next
-	card.add_theme_stylebox_override("normal", UiTheme.make_style(
-		UiTheme.PANEL_ALT if is_current else UiTheme.PANEL_DARK,
-		accent, 2 if is_current else 1, 7, 2
-	))
-	card.add_theme_stylebox_override("hover", UiTheme.make_style(
-		UiTheme.PANEL_ALT, accent, 2, 7, 2
-	))
-	card.add_theme_stylebox_override("pressed", UiTheme.make_style(
-		UiTheme.PANEL_ALT, accent, 2, 7, 2
-	))
-	card.add_theme_stylebox_override("disabled", UiTheme.make_style(
-		UiTheme.PANEL_ALT if is_current else UiTheme.PANEL_DARK,
-		accent, 2 if is_current else 1, 7, 2
-	))
-	card.add_theme_color_override("font_color", accent)
-	card.add_theme_color_override("font_disabled_color", accent)
+	# V4-37: every card stays clickable so a click can preview a far node and
+	# explain the only-next-node rule; the arrows must never steal focus.
+	card.disabled = false
+	card.focus_mode = Control.FOCUS_NONE
+	var border_col := HUD_BRASS if is_current or is_next else HUD_TEAL
+	if not (is_current or is_next) and index == _inspected_node_index:
+		border_col = HUD_AMBER
+	var bg_col := HUD_TEAL if is_current else HUD_BG
+	var bw := 2 if is_current or is_next or index == _inspected_node_index else 1
+	var font_col := HUD_BRASS.lightened(0.35)
+	if is_current:
+		font_col = HUD_BRASS
+	elif is_next:
+		font_col = HUD_AMBER
+	card.add_theme_stylebox_override("normal", _hud_style(bg_col, border_col, bw, 7, 2))
+	card.add_theme_stylebox_override("hover", _hud_style(HUD_TEAL, border_col, 2, 7, 2))
+	card.add_theme_stylebox_override("pressed", _hud_style(HUD_BG, border_col, 2, 7, 2))
+	card.add_theme_stylebox_override("focus", _hud_style(bg_col, border_col, bw, 7, 2))
+	card.add_theme_stylebox_override("disabled", _hud_style(bg_col, border_col, bw, 7, 2))
+	card.add_theme_color_override("font_color", font_col)
+	card.add_theme_color_override("font_disabled_color", font_col)
 	card.add_theme_font_size_override("font_size", 11)
 	card.pressed.connect(Callable(self, "_on_route_card_pressed").bind(index))
 	_node_cards[index] = card
@@ -839,6 +866,10 @@ func reset_march_feedback() -> void:
 	_parallax_steps = 0
 	_pause_bubble_count = 0
 	_pause_bubble_text = ""
+	_advancing = false
+	if _stage != null and session != null and session.current_node >= 0 \
+			and int(_stage.stage_state().get("node_count", -1)) == session.dungeon_nodes.size():
+		_stage.move_to_waypoint(maxi(session.current_node, 0), true)
 
 
 func _trigger_pause_bubble(reason: String) -> void:
@@ -866,10 +897,18 @@ func _play_party_move(card: Control) -> void:
 	tw.tween_property(card, "modulate", Color.WHITE, 0.35)
 
 
+## V4-37: one committed march step. Re-entrancy is guarded here so the advance
+## button and the stage `encounter_reached` signal can never interleave.
 func _on_advance() -> void:
+	if _advancing or session == null:
+		return
+	_advancing = true
+	_perform_advance()
+	_advancing = false
+
+
+func _perform_advance() -> void:
 	session.expedition_active = true
-	var step := session.light_system.advance_step(true)
-	session.set_supplies(int(step["supplies"]))
 	GameState.advance_days(1)
 	# V4-13: march-flash the card we are leaving.
 	var departed_card := _node_cards.get(session.current_node) as Control
@@ -879,9 +918,7 @@ func _on_advance() -> void:
 		_stage.move_to_waypoint(session.current_node)
 	if departed_card != null:
 		_play_party_move(departed_card)
-	session.log_event("前进至节点 %d，光照 %d（%s）。" % [
-		session.current_node + 1, int(step["light"]), str(step["modifiers"]["tier"])
-	])
+	session.log_event("前进至节点 %d。" % [session.current_node + 1])
 
 	if session.current_node >= session.dungeon_nodes.size():
 		session.expedition_active = false
@@ -950,13 +987,13 @@ func _on_advance() -> void:
 			navigate.emit(&"battle")
 			return
 		&"camp":
-			# O-04: low light raises the encounter rate; stepping into the camp node
-			# can trigger an ambush battle before the party gets to rest.
+			# V4-02: stepping into the camp node can trigger a data-driven ambush
+			# battle before the party gets to rest.
 			if _roll_ambush(AMBUSH_BASE_CHANCE):
 				session.pending_boss_id = &""
 				session.pending_encounter_id = AMBUSH_ENCOUNTER_ID
 				session.battle_session_active = false
-				session.log_event("昏暗光线下在营地附近遭遇伏击（遇敌 ×%.2f）！" % float(session.light_system.get_modifiers()["encounter_rate_mult"]))
+				session.log_event("队伍在营地附近遭遇伏击！")
 				_refresh_all(false)
 				navigate.emit(&"battle")
 				return
@@ -997,12 +1034,13 @@ func _on_advance() -> void:
 	_refresh_all(false)
 
 
-## O-04: rolls an ambush against the light-scaled encounter chance (read-only on AT/board).
+## V4-02: rolls the camp-node ambush against the plain base chance (read-only on
+## AT/board); the dungeon UI no longer scales it with any light tier.
 func _roll_ambush(base_chance: float) -> bool:
 	if _rng == null:
 		_rng = RandomNumberGenerator.new()
 		_rng.randomize()
-	return _rng.randf() < session.light_system.get_encounter_chance(base_chance)
+	return _rng.randf() < base_chance
 
 
 ## Deterministic seeding hook for headless tests only.
