@@ -267,6 +267,27 @@ func _test_live_town_map() -> void:
 	_assert_true(gate_badge != null and not gate_badge.visible,
 		"V4-24 gate badge stays hidden without a matching state")
 
+	# ---- V4-25R straight-line routing: one waypoint to the door, no plaza detour ----
+	if walker != null:
+		var start_pt := map.building_door(&"church")
+		var target_pt := map.building_door(&"gate")
+		walker.stop()
+		walker.position = start_pt
+		walker.speed_scale = 1.0
+		map.walk_to_building(&"gate")
+		var route: PackedVector2Array = walker.current_path()
+		_assert_eq(route.size(), 1, "V4-25R route is a single straight-line waypoint")
+		_assert_true(route.size() == 1 and route[0].distance_to(target_pt) < 0.01,
+			"V4-25R waypoint is the gate door itself")
+		await process_frame
+		await process_frame
+		var dir := (target_pt - start_pt).normalized()
+		var rel := walker.position - start_pt
+		var off_line := absf(rel.x * dir.y - rel.y * dir.x)
+		_assert_true(rel.dot(dir) > 0.0 and off_line < 1.0,
+			"V4-25R walker stays on the straight line to the door (off=%.2f)" % off_line)
+		walker.stop()
+
 	# ---- click-to-walk interaction reaches the door and opens the panel ----
 	town.call("_open_building_panel", &"guild")
 	await process_frame

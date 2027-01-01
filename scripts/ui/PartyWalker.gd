@@ -70,6 +70,11 @@ func stop() -> void:
 	_stop_walking()
 
 
+## Remaining waypoints of the active route (test/diagnostic hook).
+func current_path() -> PackedVector2Array:
+	return _path.duplicate()
+
+
 func _stop_walking() -> void:
 	if is_walking:
 		is_walking = false

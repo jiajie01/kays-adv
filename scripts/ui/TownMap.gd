@@ -183,7 +183,8 @@ func highlight_building(building_id: StringName, on: bool) -> void:
 	frame.add_theme_stylebox_override("panel", dup)
 
 
-## Walk the leader along the plaza road to the building door.
+## V4-25R: walk the leader straight to the building door from wherever it
+## currently stands (single waypoint, no plaza detour / no corner cutting).
 func walk_to_building(building_id: StringName) -> void:
 	if _walker == null:
 		return
@@ -191,13 +192,7 @@ func walk_to_building(building_id: StringName) -> void:
 	if node.is_empty():
 		return
 	var door := _to_local(node["door"] as Vector2)
-	var plaza := _to_local(PLAZA_POINT)
-	var path := PackedVector2Array()
-	# Route through the plaza road unless the leader already stands near it.
-	if position.distance_to(plaza) > 8.0 and door.distance_to(plaza) > 8.0:
-		path.append(plaza)
-	path.append(door)
-	_walker.walk_path(path)
+	_walker.walk_path(PackedVector2Array([door]))
 
 
 func building_door(building_id: StringName) -> Vector2:
