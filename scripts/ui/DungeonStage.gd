@@ -38,6 +38,15 @@ const ENEMY_FILES: Dictionary = {
 	&"battle": "goblin.png",
 	&"boss": "boss_warden.png",
 }
+## V4-38: every encounter archetype paints its own enemy sheet; the skirmisher
+## has no bespoke art yet and shares the baseline goblin frame.
+const ARCHETYPE_FILES: Dictionary = {
+	"shield": "goblin_shield.png",
+	"ranged": "goblin_slinger.png",
+	"caster": "goblin_warlock.png",
+	"bruiser": "goblin_brute.png",
+	"skirmisher": "goblin.png",
+}
 const MINION_FILES: Array[String] = ["goblin_slinger.png", "goblin_shield.png"]
 
 ## --- scroll geometry (world pixels) ---
@@ -1272,14 +1281,24 @@ func _update_encounter_visuals() -> void:
 	else:
 		_encounter_group.visible = true
 		var hostile := _has_hostile_ahead()
-		var kind := _node_kind(_node_at(next))
-		var file := str(ENEMY_FILES.get(kind, "goblin.png"))
-		if _encounter_silhouette != null and is_instance_valid(_encounter_silhouette):
-			_encounter_silhouette.texture = _enemy_frame(file)
+		var node := _node_at(next)
+		var kind := _node_kind(node)
+		var silhouettes: Array[TextureRect] = [
+			_encounter_silhouette, _encounter_minion_left, _encounter_minion_right,
+		]
+		var files := _silhouette_files(kind, node)
+		for slot in range(silhouettes.size()):
+			var slot_rect := silhouettes[slot]
+			if slot_rect == null or not is_instance_valid(slot_rect):
+				continue
+			var file := "" if slot >= files.size() else files[slot]
+			slot_rect.visible = not file.is_empty()
+			if not file.is_empty():
+				slot_rect.texture = _enemy_frame(file)
 		var tint := SILHOUETTE_FOG
 		if hostile:
 			tint = SILHOUETTE_HIGHLIGHT if _encounter_highlight() else SILHOUETTE_ON
-		for rect in [_encounter_silhouette, _encounter_minion_left, _encounter_minion_right]:
+		for rect in silhouettes:
 			var silhouette := rect as TextureRect
 			if silhouette != null and is_instance_valid(silhouette):
 				silhouette.modulate = tint
@@ -1288,6 +1307,43 @@ func _update_encounter_visuals() -> void:
 	if _encounter_hint != null and is_instance_valid(_encounter_hint):
 		_encounter_hint.text = _encounter_text
 		_encounter_hint.add_theme_color_override("font_color", HINT_COLOR)
+
+
+## V4-38: the three cue slots read as the encounter's own line-up. Battle nodes
+## with an `encounter_id` take the encounter table's unit archetypes; bosses and
+## every other kind keep the kind plate plus the legacy minion pair.
+func _silhouette_files(kind: StringName, node: Dictionary) -> Array[String]:
+	var out: Array[String] = [
+		str(ENEMY_FILES.get(kind, "goblin.png")),
+		MINION_FILES[0],
+		MINION_FILES[1],
+	]
+	if kind != &"battle":
+		return out
+	var encounter_id := StringName(str(node.get("encounter_id", "")))
+	if encounter_id == &"":
+		return out
+	var units := _encounter_units(encounter_id)
+	for slot in range(out.size()):
+		if slot >= units.size():
+			out[slot] = ""
+		else:
+			out[slot] = str(ARCHETYPE_FILES.get(_unit_archetype(units[slot]), "goblin.png"))
+	return out
+
+
+func _encounter_units(encounter_id: StringName) -> Array:
+	var encounter := EncounterTable.get_encounter(encounter_id)
+	var units: Variant = encounter.get("units", [])
+	if units is Array:
+		return units as Array
+	return []
+
+
+func _unit_archetype(unit: Variant) -> String:
+	if unit is Dictionary:
+		return str((unit as Dictionary).get("archetype", ""))
+	return ""
 
 
 func _enemy_frame(file: String) -> Texture2D:

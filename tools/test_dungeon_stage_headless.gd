@@ -40,6 +40,8 @@ func _run_all_tests() -> void:
 	await _test_degenerate_routes()
 	_test_endpoint_clamp()
 	_test_scroll_rest_spacing()
+	_test_resize_during_glide_keeps_motion()
+	_test_encounter_silhouette_roster()
 
 	print("=== Dungeon Stage Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -1783,4 +1785,176 @@ func _test_scroll_rest_spacing() -> void:
 		for index in range(1, rests.size()):
 			_assert_true(absf((rests[index] - rests[index - 1]) - DungeonStage.NODE_SPACING) < 0.01,
 				"route %s rest step %d->%d equals one NODE_SPACING" % [route_name, index - 1, index])
+	stage.queue_free()
+
+
+## ---------- 11. resize during a waypoint glide ----------
+
+
+## Entering a crossroad toggles the side rows, which changes the stage height
+## while the party is still gliding in. That glide has to finish: no snap onto
+## the rest, no cancelled animation, exact landing.
+func _test_resize_during_glide_keeps_motion() -> void:
+	var session := GameSession.new()
+	session.set_route(&"twin_city_road", true)
+	var stage := _make_stage(STAGE_SIZE)
+	stage.setup(session.roster, session.dungeon_nodes, 1, "岔路空地")
+	var start := float(stage.stage_state()["scroll_x"])
+	stage.move_to_waypoint(2, false)
+	var launched := stage.stage_state()
+	_assert_true(bool(launched["animating"]), "move_to_waypoint launches a non-immediate glide")
+	var target := float(launched["target_scroll_x"])
+	_assert_true(absf(target - start) > DungeonStage.NODE_SPACING * 0.5,
+		"the crossroad glide spans most of one NODE_SPACING")
+	stage.advance_scroll(0.1)
+	var mid := stage.stage_state()
+	_assert_true(bool(mid["animating"]), "the glide is still running mid-flight")
+	_assert_true(absf(float(mid["scroll_x"]) - start) > 0.5, "the glide left its start point")
+	_assert_true(absf(float(mid["scroll_x"]) - target) > 0.5, "the glide has not reached its target yet")
+
+	# A height-only resize keeps the node rest where it was, so the landing can
+	# be compared against the target and the recomputed rest alike.
+	stage.size = Vector2(STAGE_SIZE.x, 260.0)
+	var resized := stage.stage_state()
+	_assert_true(bool(resized["animating"]), "a mid-glide resize leaves the glide running")
+	_assert_true(absf(float(resized["scroll_x"]) - float(mid["scroll_x"])) < 0.001,
+		"a mid-glide resize never snaps the scroll")
+	_assert_true(absf(float(resized["scroll_x"]) - float(resized["scroll_rest"])) > 0.5,
+		"the resized stage still sits short of the new rest")
+	_assert_true(absf(float(resized["scroll_rest"]) - float(mid["scroll_rest"])) < 0.01,
+		"the height-only resize keeps the node rest unchanged")
+
+	# The text-only refresh a mid-glide map handler performs is equally harmless.
+	stage.set_encounter_text("岔路空地·已开放")
+	var after_text := stage.stage_state()
+	_assert_true(bool(after_text["animating"]), "set_encounter_text leaves the glide running")
+	_assert_true(absf(float(after_text["scroll_x"]) - float(resized["scroll_x"])) < 0.001,
+		"set_encounter_text never moves the scroll")
+	_assert_eq(str(after_text["encounter_text"]), "岔路空地·已开放", "set_encounter_text updates the cue text")
+
+	var frames := 0
+	while bool(stage.stage_state()["animating"]) and frames < 200:
+		stage.advance_scroll(0.05)
+		frames += 1
+	var landed := stage.stage_state()
+	_assert_false(bool(landed["animating"]), "the resized glide settles")
+	_assert_true(frames > 0 and frames < 200, "the resized glide took a finite number of frames")
+	_assert_eq(int(landed["waypoint_index"]), 2, "the glide lands on the committed waypoint")
+	_assert_true(absf(float(landed["scroll_x"]) - float(landed["target_scroll_x"])) < 0.01,
+		"the resized glide lands exactly on its own target")
+	_assert_true(absf(float(landed["scroll_x"]) - float(landed["scroll_rest"])) < 0.01,
+		"the resized glide lands on the node rest")
+	_assert_true(float(landed["scroll_x"]) >= float(landed["scroll_min"]) - 0.01
+			and float(landed["scroll_x"]) <= float(landed["scroll_max"]) + 0.01,
+		"the landed scroll stays inside the resized window")
+	stage.queue_free()
+
+
+## ---------- 12. encounter silhouette roster ----------
+
+
+## The three cue slots read as the next encounter's real line-up: two tanks in
+## the shield outpost, a pair of slingers on the crag path, the cult's casters,
+## the patrol's brute, and only the legacy fallbacks for a boss or a calm node.
+func _test_encounter_silhouette_roster() -> void:
+	var session := GameSession.new()
+	var stage := _make_stage(STAGE_SIZE)
+	var cases: Array[Dictionary] = [
+		{
+			"eid": "shield_outpost",
+			"frames": ["goblin_shield.png", "goblin_shield.png", "goblin_slinger.png"],
+		},
+		{
+			"eid": "crag_skirmishers",
+			"frames": ["goblin_slinger.png", "goblin.png", "goblin_slinger.png"],
+		},
+		{
+			"eid": "abyss_cult",
+			"frames": ["goblin_shield.png", "goblin_warlock.png", "goblin_warlock.png"],
+		},
+		{
+			"eid": "goblin_patrol",
+			"frames": ["goblin.png", "goblin_shield.png", "goblin_brute.png"],
+		},
+	]
+	var group := stage.find_child("EncounterGroup", true, false) as Control
+	_assert_true(group != null, "stage owns an EncounterGroup for the roster probe")
+	if group != null:
+		_assert_eq(group.get_child_count(), ENEMY_NAMES.size(),
+			"the encounter cue keeps exactly three named silhouette slots")
+	for entry in cases:
+		var eid := str(entry["eid"])
+		var expected := entry["frames"] as Array
+		var nodes: Array[Dictionary] = [
+			{"kind": &"camp", "label": "战前营地", "bg_key": "bg_forest_1"},
+			{"kind": &"battle", "label": "林间遭遇", "bg_key": "bg_forest_2", "encounter_id": eid},
+			{"kind": &"treasure", "label": "密室", "bg_key": "bg_ruins_2"},
+		]
+		stage.refresh_stage(session.roster, nodes, 0, "前方遇敌")
+		var state := stage.stage_state()
+		_assert_true(bool(state["encounter_hostile"]), "%s ahead reports a hostile encounter" % eid)
+		_assert_eq(int(state["next_node_index"]), 1, "%s cue points at the battle node" % eid)
+		for slot in range(ENEMY_NAMES.size()):
+			var rect := stage.find_child(ENEMY_NAMES[slot], true, false) as TextureRect
+			_assert_true(rect != null and rect.visible, "%s slot %d stays visible" % [eid, slot])
+			if rect == null:
+				continue
+			var atlas := rect.texture as AtlasTexture
+			_assert_true(atlas != null, "%s slot %d keeps the cropped enemy frame" % [eid, slot])
+			if atlas == null or atlas.atlas == null:
+				_assert_eq("", str(expected[slot]), "%s slot %d paints %s" % [eid, slot, str(expected[slot])])
+				continue
+			_assert_eq(atlas.atlas.resource_path.get_file(), str(expected[slot]),
+				"%s slot %d paints %s" % [eid, slot, str(expected[slot])])
+		for enemy_name in ENEMY_NAMES:
+			var rect := stage.find_child(enemy_name, true, false) as TextureRect
+			if rect != null:
+				_assert_eq(rect.modulate, Color(0.14, 0.20, 0.24, 0.92),
+					"%s %s starts on the dark ON tint" % [eid, enemy_name])
+		stage.step_direction(1)
+		stage.step_direction(1)
+		var lit := stage.stage_state()
+		_assert_true(bool(lit["encounter_highlight"]), "%s reaches the highlight band" % eid)
+		for enemy_name in ENEMY_NAMES:
+			var rect := stage.find_child(enemy_name, true, false) as TextureRect
+			if rect != null:
+				_assert_eq(rect.modulate, Color(0.95, 0.62, 0.22, 1.0),
+					"%s %s highlights with the whole group" % [eid, enemy_name])
+
+	# Boss: no encounter id, so the warden keeps the legacy minion pair.
+	var boss_nodes: Array[Dictionary] = [
+		{"kind": &"camp", "label": "战前营地", "bg_key": "bg_forest_1"},
+		{"kind": &"boss", "label": "终末守望者", "bg_key": "bg_cave_2"},
+	]
+	stage.refresh_stage(session.roster, boss_nodes, 0, "战前·恢复点")
+	var boss_frames: Array[String] = ["boss_warden.png", "goblin_slinger.png", "goblin_shield.png"]
+	for slot in range(ENEMY_NAMES.size()):
+		var rect := stage.find_child(ENEMY_NAMES[slot], true, false) as TextureRect
+		if rect == null:
+			_assert_eq("missing", str(boss_frames[slot]), "boss slot %d is reachable" % slot)
+			continue
+		var atlas := rect.texture as AtlasTexture
+		if atlas == null or atlas.atlas == null:
+			_assert_eq("", str(boss_frames[slot]), "boss slot %d paints %s" % [slot, str(boss_frames[slot])])
+			continue
+		_assert_eq(atlas.atlas.resource_path.get_file(), str(boss_frames[slot]),
+			"boss slot %d paints %s" % [slot, str(boss_frames[slot])])
+
+	# Calm node: baseline goblin art, all three slots on the fog outline.
+	var calm_nodes: Array[Dictionary] = [
+		{"kind": &"camp", "label": "营地", "bg_key": "bg_forest_1"},
+		{"kind": &"treasure", "label": "密室", "bg_key": "bg_ruins_2"},
+	]
+	stage.refresh_stage(session.roster, calm_nodes, 0, "")
+	var calm_state := stage.stage_state()
+	_assert_false(bool(calm_state["encounter_hostile"]), "a treasure node ahead reports no hostile encounter")
+	var calm_main := stage.find_child("EncounterSilhouette", true, false) as TextureRect
+	_assert_true(calm_main != null and calm_main.texture is AtlasTexture, "the calm cue keeps an enemy frame")
+	if calm_main != null and calm_main.texture is AtlasTexture:
+		_assert_eq((calm_main.texture as AtlasTexture).atlas.resource_path.get_file(), "goblin.png",
+			"a calm node paints the baseline goblin frame")
+	for enemy_name in ENEMY_NAMES:
+		var rect := stage.find_child(enemy_name, true, false) as TextureRect
+		if rect != null:
+			_assert_true(rect.modulate.a < 0.5, "%s drops to the low-contrast fog outline" % enemy_name)
 	stage.queue_free()

@@ -304,8 +304,15 @@ func _ready() -> void:
 
 
 ## Re-anchor the scroll stage whenever its panel changes size (first layout pass).
+## A resize that lands mid-glide (the crossroad side rows appear while the party
+## is still gliding in) must not re-bind the stage: `refresh_stage` cancels the
+## animation and snaps the scroll onto the new rest, so a running glide only gets
+## its cue text refreshed and keeps gliding to the waypoint it committed.
 func _on_stage_resized() -> void:
 	if session == null or _stage == null:
+		return
+	if bool(_stage.stage_state().get("animating", false)):
+		_stage.set_encounter_text(_encounter_cue())
 		return
 	_stage.refresh_stage(session.roster, session.dungeon_nodes, session.current_node, _encounter_cue())
 

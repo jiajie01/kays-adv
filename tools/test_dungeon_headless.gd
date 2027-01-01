@@ -24,6 +24,7 @@ func _run_all_tests() -> void:
 	await _test_dungeon_sideview_minimap_v432()
 	await _test_dungeon_v437_hud_and_link()
 	await _test_dungeon_inner_hud_palette()
+	await _test_map_resize_during_glide()
 	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
 
 	print("=== Dungeon Headless Self-Test Summary ===")
@@ -1265,5 +1266,64 @@ func _test_dungeon_inner_hud_palette() -> void:
 				"V4-37 node card %s %s stays in the HUD palette (got %s)" % [
 					str(card.name), state, str(tint)])
 
+	map_ctrl.queue_free()
+	await process_frame
+
+
+## Entering a crossroad toggles the side rows, which resizes the horizontal
+## stage. The map handler wired to that resize must keep the waypoint glide
+## running instead of re-binding the stage onto the new rest.
+func _test_map_resize_during_glide() -> void:
+	var ui_session := GameSession.new()
+	ui_session.set_route(&"twin_city_road", true)
+	ui_session.expedition_active = true
+	ui_session.current_node = 2
+	var map_ctrl: Control = load("res://scripts/ui/DungeonMap.gd").new()
+	map_ctrl.set("session", ui_session)
+	root.add_child(map_ctrl)
+	map_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_ctrl.size = Vector2(1280, 720)
+	await process_frame
+	await process_frame
+	await process_frame
+	var choice_row := map_ctrl.get("_side_choice_row") as HBoxContainer
+	_assert_true(choice_row != null and choice_row.visible,
+		"the resize probe runs on the crossroad with the side rows open")
+	var stage := map_ctrl.get("_stage") as DungeonStage
+	_assert_true(stage != null, "DungeonMap exposes the scroll stage for the glide probe")
+	if stage == null:
+		map_ctrl.queue_free()
+		await process_frame
+		return
+	var start := float(stage.stage_state()["scroll_x"])
+	stage.move_to_waypoint(3, false)
+	var launched := stage.stage_state()
+	_assert_true(bool(launched["animating"]), "the map survey glide starts animating")
+	stage.advance_scroll(0.1)
+	var mid := stage.stage_state()
+	_assert_true(bool(mid["animating"]), "the map glide is still running mid-flight")
+	var mid_scroll := float(mid["scroll_x"])
+	# Real trigger: the side rows change the stage height while the party glides.
+	var view_height := maxf(120.0, stage.size.y - 40.0)
+	stage.size = Vector2(stage.size.x, view_height)
+	var resized := stage.stage_state()
+	_assert_true(bool(resized["animating"]),
+		"a crossroad resize mid-glide keeps the waypoint animation running")
+	_assert_true(absf(float(resized["scroll_x"]) - mid_scroll) < 0.001,
+		"a crossroad resize mid-glide never snaps the scroll onto the rest")
+	_assert_true(absf(mid_scroll - float(resized["scroll_rest"])) > 0.5,
+		"the resize probe really fired mid-glide, short of the node rest")
+	var frames := 0
+	while bool(stage.stage_state()["animating"]) and frames < 200:
+		stage.advance_scroll(0.05)
+		frames += 1
+	var landed := stage.stage_state()
+	_assert_false(bool(landed["animating"]), "the map glide settles after the resize")
+	_assert_true(frames > 0, "the map glide needed real frames after the resize")
+	_assert_true(absf(float(landed["scroll_x"]) - float(landed["target_scroll_x"])) < 0.01,
+		"the map glide lands on its committed target")
+	_assert_true(absf(float(landed["scroll_x"]) - float(landed["scroll_rest"])) < 0.01,
+		"the map glide lands on the node rest")
+	_assert_true(start != mid_scroll, "the glide really moved before the resize")
 	map_ctrl.queue_free()
 	await process_frame
