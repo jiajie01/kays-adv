@@ -821,6 +821,8 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_true(not map_ctrl.has_method("_on_torch"), "V4-37 torch action removed from DungeonMap")
 
 	# V4-21: choosing the cave detour splices the branch into the route.
+	var stage_before: Dictionary = map_ctrl.call("stage_state")
+	var strip_before: Array = (stage_before.get("strip_keys", []) as Array).duplicate()
 	map_ctrl.call("_on_cave_detour_chosen")
 	await process_frame
 	_assert_true(ui_session.side_branch_taken, "RouteV2 cave detour choice sets side_branch_taken")
@@ -838,9 +840,21 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_eq(ui_session.current_node, 3, "RouteV2 cave_gate battle node is index 3 after splice")
 	_assert_eq(StringName(str(ui_session.pending_encounter_id)), &"goblin_patrol",
 		"RouteV2 cave_gate routes goblin_patrol")
+	var stage_ctrl := map_ctrl.get("_stage") as DungeonStage
+	_assert_true(stage_ctrl != null, "RouteV2 DungeonMap owns a live DungeonStage")
+	if stage_ctrl != null:
+		stage_ctrl.advance_scroll(5.0)
 	var st_cave: Dictionary = map_ctrl.call("stage_state")
-	_assert_true((st_cave.get("strip_keys", []) as Array).has("bg_cave"), "RouteV2 cave branch joins stage scroll strip keys")
-	_assert_true((st_cave.get("strip_keys", []) as Array).has("bg_cave") or str(st_cave.get("mid_bg_key", "")).begins_with("bg_"), "RouteV2 cave stage mid layer renders dungeon background plate")
+	_assert_eq(int(st_cave.get("node_count", -1)), ui_session.dungeon_nodes.size(),
+		"RouteV2 cave branch rebuilds the stage strip for all 8 nodes")
+	_assert_eq(int(st_cave.get("waypoint_index", -2)), ui_session.current_node,
+		"RouteV2 stage waypoint follows the party into the cave branch")
+	_assert_true(not bool(st_cave.get("animating", true))
+			and absf(float(st_cave.get("scroll_x", 0.0)) - float(st_cave.get("scroll_rest", -1.0))) < 0.5,
+		"RouteV2 stage glide settles on the cave_gate rest position")
+	var strip_after: Array = st_cave.get("strip_keys", []) as Array
+	_assert_true(strip_before != strip_after and strip_after.count("bg_cave") > strip_before.count("bg_cave"),
+		"RouteV2 cave branch adds a cave plate to the stage strip")
 	_assert_eq(RouteTemplates.node_bg_key(ui_session.dungeon_nodes[3]), "bg_cave", "RouteV2 cave_gate node carries bg_cave key")
 	map_ctrl.call("_on_route_card_pressed", 4)
 	await process_frame
@@ -874,7 +888,7 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 		"RouteV2 returning/refreshing at city_b keeps header and info consistent with city_b")
 	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "RouteV2 city_b arrival layout fits 1280x720")
 
-	# Explicit reset & route switch reset counters and banner transform.
+	# Explicit reset & route switch reset counters and stage scroll.
 	map_ctrl.call("reset_march_feedback")
 	state = map_ctrl.call("march_feedback_state")
 	_assert_eq(int(state.get("parallax_steps", -1)), 0, "RouteV2 reset_march_feedback clears parallax steps")
@@ -1080,9 +1094,15 @@ func _test_dungeon_v437_hud_and_link() -> void:
 	_assert_eq(int(ui_session.light_system.light), light0, "V4-37 advance never changes light value")
 	_assert_eq(bool(ui_session.light_system.torch_lit), torch0, "V4-37 advance never toggles torch state")
 	_assert_eq(nav_targets.count(&"battle"), 1, "V4-37 node 0 routes to battle once")
-	_assert_true(str(ui_session.event_log.back()).find("光照") == -1
-			and " ".join(ui_session.event_log).contains("前进至节点 1。"),
-		"V4-37 march log omits light text")
+	var march_entries: Array[String] = []
+	for entry in ui_session.event_log:
+		if str(entry).contains("前进至节点"):
+			march_entries.append(str(entry))
+	_assert_eq(march_entries.size(), 1, "V4-37 one dedicated march log entry per committed step")
+	var march_log := " ".join(march_entries)
+	_assert_true(march_log.find("光照") == -1, "V4-37 the march log entry carries no light text")
+	_assert_true(" ".join(ui_session.event_log).contains("前进至节点 1。"),
+		"V4-37 march log announces the reached node")
 	stage_ctrl.call("advance_scroll", 5.0)
 	var st_land: Dictionary = map_ctrl.call("stage_state")
 	_assert_true(not bool(st_land["animating"])
@@ -1107,7 +1127,7 @@ func _test_dungeon_v437_hud_and_link() -> void:
 	_assert_eq(nav_targets.count(&"battle"), 2, "V4-37 encounter path emits battle navigation exactly once")
 	_assert_eq(ui_session.get_supplies(), 5, "V4-37 encounter advance spends no torch supply")
 
-	# 3) 重复/越界/跳格信号被忽略；隐藏时不触发推进。
+	# 3) 重复/越界/跳格信号被忽略；隐藏、重入与恢复可见后都不误推进。
 	stage_ctrl.emit_signal("encounter_reached", 2)
 	stage_ctrl.emit_signal("encounter_reached", 99)
 	stage_ctrl.emit_signal("encounter_reached", -1)
@@ -1119,6 +1139,15 @@ func _test_dungeon_v437_hud_and_link() -> void:
 	await process_frame
 	_assert_eq(ui_session.current_node, 2, "V4-37 hidden DungeonMap ignores encounter signal")
 	map_ctrl.visible = true
+	await process_frame
+	map_ctrl.set("_advancing", true)
+	stage_ctrl.emit_signal("encounter_reached", 3)
+	await process_frame
+	_assert_eq(ui_session.current_node, 2, "V4-37 re-entrant encounter signal is ignored while a step commits")
+	map_ctrl.set("_advancing", false)
+	stage_ctrl.emit_signal("encounter_reached", 3)
+	await process_frame
+	_assert_eq(ui_session.current_node, 3, "V4-37 restored visibility accepts the next-node encounter signal")
 	_assert_eq(root.get_child_count(), root_children, "V4-37 integration adds zero top-level scene nodes")
 	_assert_eq(map_ctrl.get_child_count(), map_children, "V4-37 integration keeps DungeonMap child count unchanged")
 	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-37 integration layout fits 1280x720")

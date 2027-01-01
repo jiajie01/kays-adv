@@ -338,9 +338,11 @@ func _test_live_ui() -> void:
 		"V4-37 dungeon owns the horizontal scroll stage backdrop")
 	_assert_true(dungeon.has_method("_node_bg_texture") and dungeon.has_method("_node_icon_texture"),
 		"R-04 dungeon exposes bg/icon resolvers")
-	_assert_eq(int((dungeon.call("stage_state"))["waypoint_index"]), -1,
+	var st_predepart := dungeon.call("stage_state") as Dictionary
+	_assert_eq(int(st_predepart["waypoint_index"]), -1,
 		"V4-37 pre-expedition stage waypoint stays before node 0 (-1)")
-	_assert_true(_dungeon_stage_mid_valid(dungeon), "V4-37 stage mid plate resolves from scroll strip")
+	_assert_eq(int(st_predepart["node_count"]), 5, "V4-37 pre-expedition stage binds the 5 intercity nodes")
+	_assert_true(_stage_bg_ok(dungeon), "V4-37 pre-expedition stage renders real dungeon background plates")
 	var card0 := route_box.get_child(0) as Button
 	_assert_true(card0 != null and card0.icon != null, "R-04 town card shows a texture icon")
 	var card1 := route_box.get_child(2) as Button
@@ -374,9 +376,19 @@ func _test_live_ui() -> void:
 	var tail := " ".join(session.event_log)
 	_assert_true(tail.contains("整备出发"), "V4-13 departure is logged")
 	_assert_eq(session.get_supplies(), supplies_before, "V4-37 departure costs 0 supplies without torch step")
-	# R-04: the stage mid layer keeps following the current node's background plate.
-	_assert_true(RouteTemplates.node_bg_key(session.current_node_info()) == "bg_town_a" and _dungeon_stage_mid_valid(dungeon),
-		"V4-37 departure node carries bg_town_a and stage mid plate is valid")
+	# R-04 / V4-37: the live stage instance follows the business node, node by node.
+	_assert_eq(RouteTemplates.node_bg_key(session.current_node_info()), "bg_town_a",
+		"V4-37 departure node templates bg_town_a")
+	var stage: DungeonStage = dungeon.get("_stage") as DungeonStage
+	_assert_true(stage != null, "V4-37 dungeon owns a DungeonStage instance")
+	stage.advance_scroll(5.0)
+	var st0 := dungeon.call("stage_state") as Dictionary
+	_assert_eq(int(st0["waypoint_index"]), 0, "V4-37 stage waypoint follows the party to node 0")
+	_assert_eq(int(st0["node_count"]), 5, "V4-37 stage keeps the 5 intercity nodes at node 0")
+	_assert_true(absf(float(st0["scroll_x"]) - float(st0["scroll_rest"])) < 0.5,
+		"V4-37 stage glide settles on the node 0 rest position")
+	_assert_true(_stage_bg_ok(dungeon), "V4-37 node 0 stage renders real dungeon background plates")
+	var rest0 := float(st0["scroll_rest"])
 	# Clicking the current card again is refused.
 	dungeon.call("_on_route_card_pressed", 0)
 	await process_frame
@@ -396,9 +408,18 @@ func _test_live_ui() -> void:
 	_assert_eq(session.get_supplies(), supplies_before - 1, "V4-37 node 1 costs only its 1 supply toll")
 	var omen_tooltip := str((route_box.get_child(2) as Button).tooltip_text)
 	_assert_false(omen_tooltip.is_empty(), "V4-13 upcoming node card carries an omen tooltip")
-	# R-04: the forest leg swaps the stage plates onto the forest placeholder.
-	_assert_true(RouteTemplates.node_bg_key(session.current_node_info()) == "bg_forest_1" and _dungeon_stage_mid_valid(dungeon),
-		"V4-37 forest leg carries bg_forest_1 and stage mid plate is valid")
+	# R-04 / V4-37: the forest leg glides the stage exactly one node spacing further.
+	_assert_eq(RouteTemplates.node_bg_key(session.current_node_info()), "bg_forest_1",
+		"V4-37 forest node templates bg_forest_1")
+	stage.advance_scroll(5.0)
+	var st1 := dungeon.call("stage_state") as Dictionary
+	_assert_eq(int(st1["waypoint_index"]), 1, "V4-37 stage waypoint follows the party to node 1")
+	_assert_eq(int(st1["node_count"]), 5, "V4-37 stage keeps the 5 intercity nodes at node 1")
+	_assert_true(absf(float(st1["scroll_x"]) - float(st1["scroll_rest"])) < 0.5,
+		"V4-37 stage glide settles on the node 1 rest position")
+	_assert_true(absf((float(st1["scroll_rest"]) - rest0) - DungeonStage.NODE_SPACING) <= 1.0,
+		"V4-37 node 1 rest position advances by exactly one NODE_SPACING")
+	_assert_true(_stage_bg_ok(dungeon), "V4-37 node 1 stage renders real dungeon background plates")
 
 	# Crossroad node 2: V4-21 open cave branch announcement + choice row.
 	main.call("show_screen", &"dungeon")
@@ -414,6 +435,7 @@ func _test_live_ui() -> void:
 	_assert_eq(session.dungeon_nodes.size(), 5, "V4-21 route still has 5 nodes before the choice")
 
 	# V4-21: choose the cave detour — splice the branch and march it through.
+	var strip_before := (dungeon.call("stage_state").get("strip_keys", []) as Array).duplicate()
 	dungeon.call("_on_cave_detour_chosen")
 	await process_frame
 	_assert_true(bool(session.get("side_branch_taken")), "V4-21 detour choice sets side_branch_taken")
@@ -423,13 +445,23 @@ func _test_live_ui() -> void:
 	_assert_true(" ".join(session.event_log).contains("队伍转入"), "V4-21 detour decision is logged")
 	session.set_supplies(8)
 
-	# Cave node 3: entrance encounter under the cave banner.
+	# Cave node 3: entrance encounter under the cave plates.
 	dungeon.call("_on_route_card_pressed", 3)
 	await process_frame
 	_assert_eq(session.current_node, 3, "V4-21 click-to-advance reaches cave_gate")
 	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol", "V4-21 cave_gate routes goblin_patrol")
-	_assert_true(RouteTemplates.node_bg_key(session.current_node_info()) == "bg_cave" and (dungeon.call("stage_state").get("strip_keys", []) as Array).has("bg_cave"),
-		"V4-37 cave branch bg_cave joins stage strip keys")
+	_assert_eq(RouteTemplates.node_bg_key(session.current_node_info()), "bg_cave",
+		"V4-37 cave_gate node templates bg_cave")
+	stage.advance_scroll(5.0)
+	var st_cave := dungeon.call("stage_state") as Dictionary
+	_assert_eq(int(st_cave["node_count"]), 8, "V4-21 spliced route rebuilds the 8-node stage strip")
+	_assert_eq(int(st_cave["waypoint_index"]), session.current_node,
+		"V4-37 stage waypoint follows the party into the cave branch")
+	_assert_true(absf(float(st_cave["scroll_x"]) - float(st_cave["scroll_rest"])) < 0.5,
+		"V4-37 stage glide settles on the cave_gate rest position")
+	_assert_true(strip_before != (st_cave["strip_keys"] as Array),
+		"V4-37 cave splice rewrites the stage background strip")
+	_assert_true(_stage_bg_ok(dungeon), "V4-37 cave_gate stage renders real dungeon background plates")
 
 	# Cave node 4: treasure room inside the cave.
 	main.call("show_screen", &"dungeon")
@@ -544,13 +576,26 @@ func _test_lighting_live() -> void:
 	await process_frame
 
 
-func _dungeon_stage_mid_key(dungeon: Control) -> String:
-	var st: Dictionary = dungeon.call("stage_state")
-	return str(st.get("mid_bg_key", ""))
+## V4-37: the stage renders real background plates, so collect the resource paths
+## of every live mid-layer tile instead of re-reading the strip keys the stage was
+## built from (that was a pure template lookup).
+func _stage_visible_bg_paths(dungeon: Control) -> Array[String]:
+	var out: Array[String] = []
+	var mid_rig := dungeon.find_child("MidScrollRig", true, false) as Control
+	if mid_rig == null:
+		return out
+	for child in mid_rig.get_children():
+		var tr := child as TextureRect
+		if tr != null and tr.visible and tr.texture != null:
+			out.append(str(tr.texture.resource_path))
+	return out
 
 
-func _dungeon_stage_mid_valid(dungeon: Control) -> bool:
-	var st: Dictionary = dungeon.call("stage_state")
-	var keys: Array = st.get("strip_keys", [])
-	var mid := str(st.get("mid_bg_key", ""))
-	return not mid.is_empty() and keys.has(mid)
+func _stage_bg_ok(dungeon: Control) -> bool:
+	var paths := _stage_visible_bg_paths(dungeon)
+	if paths.is_empty():
+		return false
+	for path in paths:
+		if not path.begins_with("res://assets/dungeon/backgrounds/"):
+			return false
+	return true

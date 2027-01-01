@@ -543,7 +543,7 @@ func _run_tests() -> void:
 	await process_frame
 	_assert_eq(str(session.last_battle_result.get("light_tier", "")), "dark", "O-04 battle_result carries light_tier dark")
 
-	# ---- Dungeon: light-scaled encounter rate & camp-node ambush ----
+	# ---- Dungeon: flat camp-node ambush chance, no light scaling ----
 	var dungeon: Control = main.get("screens")[&"dungeon"]
 	session.current_node = 0
 	session.light_system.light = 10
@@ -571,7 +571,7 @@ func _run_tests() -> void:
 	dungeon.call("_on_advance")
 	await process_frame
 	_assert_eq(session.current_node, 1, "O-04 advanced into camp node")
-	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "O-04 dark-light ambush interrupts camp node with a battle")
+	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "O-04 ambush interrupts camp node with a battle")
 	_assert_eq(session.pending_boss_id, &"", "O-04 ambush opens a regular battle")
 	_assert_true(str(session.event_log.back()).contains("伏击"), "V4-37 ambush is logged")
 	_assert_true(not str(session.event_log.back()).contains("×"), "V4-37 ambush log carries no light multiplier")

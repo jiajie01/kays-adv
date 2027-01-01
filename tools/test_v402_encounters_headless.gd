@@ -490,7 +490,7 @@ func _test_dungeon_routing() -> void:
 	await process_frame
 	_assert_eq(String(session.pending_encounter_id), "", "V4-02 second retreat clears pending encounter id")
 
-	# Dark-light camp ambush routes to crag_skirmishers.
+	# Camp ambush routes to crag_skirmishers (flat base chance, no light scaling).
 	var probe := RandomNumberGenerator.new()
 	var ambush_seed := -1
 	for s in range(1, 500):
@@ -509,7 +509,7 @@ func _test_dungeon_routing() -> void:
 	dungeon.call("_on_advance")
 	await process_frame
 	_assert_eq(int(session.current_node), 1, "V4-02 ambush test enters camp node")
-	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "V4-02 dark camp ambush opens battle screen")
+	_assert_eq(StringName(main.get("current_screen_id")), &"battle", "V4-02 camp ambush opens battle screen")
 	_assert_eq(session.pending_encounter_id, &"crag_skirmishers", "V4-02 camp ambush arms crag_skirmishers encounter")
 	_assert_eq(StringName(str(battle.get("encounter_id"))), &"crag_skirmishers", "V4-02 ambush battle loads crag_skirmishers")
 	states = battle.get("unit_states")

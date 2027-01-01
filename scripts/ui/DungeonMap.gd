@@ -693,6 +693,8 @@ func _make_node_card(index: int) -> Button:
 	var card := Button.new()
 	card.name = "NodeCard_%d" % index
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# V4-37: keep the flat node-card height instead of letting the graph row stretch it.
+	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	card.custom_minimum_size = Vector2(0, NODE_CARD_MIN_HEIGHT)
 	card.clip_text = true
 	var branch: Dictionary = node.get("side_branch", {})
@@ -1015,11 +1017,11 @@ func _perform_advance() -> void:
 				elif StringName(str(ires["reason"])) == &"already_owned":
 					session.log_event("遗迹护符「%s」已在跨轮回遗物栏中。" % ItemCatalog.item_name(item_id))
 		&"shrine":
-			# V4-08: one-time pre-boss recovery; zero supplies/day, once per cycle.
+			# V4-08: one-time pre-boss recovery; no extra supplies/day, once per cycle.
 			var res := session.claim_shrine_recovery(GameState.get_cycle_state())
 			if bool(res["ok"]):
 				var heal_pct := int(round(float(res["heal_ratio"]) * 100.0))
-				session.log_event("战前恢复点：全队回复 %d%% 最大 HP、降低 %d 压力（不消耗补给与天数）。" % [
+				session.log_event("战前恢复点：全队回复 %d%% 最大 HP、降低 %d 压力（不额外消耗补给与天数）。" % [
 					heal_pct, CampResolver.PRE_BOSS_STRESS_RELIEF
 				])
 				EventBus.shrine_restored.emit(heal_pct)

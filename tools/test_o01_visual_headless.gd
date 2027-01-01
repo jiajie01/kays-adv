@@ -98,7 +98,7 @@ func _run_tests() -> void:
 	if active_line != null:
 		_assert_eq(active_line.get_theme_color("font_color"), UiTheme.GOLD, "O-01 active quest row uses gold accent")
 
-	# Dungeon: route cards + light meter fill the corridor screen.
+	# Dungeon: route cards fill the corridor screen; the light meter is gone.
 	var dungeon: Control = screens[&"dungeon"]
 	var route_box: HBoxContainer = dungeon.get("_route_box")
 	_assert_eq(route_box.get_child_count(), 13,
