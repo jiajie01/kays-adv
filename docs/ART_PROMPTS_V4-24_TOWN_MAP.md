@@ -155,3 +155,20 @@ Negative 同上。
 | `assets/ui/buildings/interior_gate.png` | 城门·驿站 | 960x540 像素风室内/半开放场景，城门驿站门楼内：厚石墙与拱形门洞，门洞外可见土路、木栅栏与远处绿色树冠（明亮晨光），墙边挂着提灯与暗红小旗，值班木桌与路牌架（图形路牌不要字），长木凳与麻袋行李，偶有暖黄灯晕，石灰色与暗红色调，空场景无人物，无文字，深棕描边，平涂，16-bit 像素艺术。 | 960x540 pixel art half-open interior scene, town gate post guard hall: thick stone walls with an arched gateway opening onto a dirt road, wooden palisade and distant green tree crowns in bright morning light, hanging lanterns and small dark-red pennants on the wall, a duty desk and a signpost rack (pictographic signs only, no letters), long wooden bench and burlap travel sacks, warm lantern glow accents, grey stone and dark red palette, empty room without people, no text, dark brown outline, flat cel shading, 16-bit pixel art. |
 
 落盘后：`./run_headless_checks.sh` 的 `project_import` 自动生成 `.import`；`logs/test_v417_town_map.log` 中对应 `interior_<id>.png` 从 `pending assets` 消失；室内左侧占位面板（`InteriorArtPlaceholder`）自动换成 `InteriorIllustration`（`test_v417` 的 `placeholder.visible == not ResourceLoader.exists(path)` 断言自动翻转）。
+
+---
+
+## 9. 城邦B（灰岩城）建筑锚点覆盖表（V4-31）
+
+两城共用 6 个建筑图标与室内立绘契约，但底图地标不同。`scripts/ui/TownMap.gd` 的 `TOWN_ANCHORS[&"city_b"]` 为 `assets/env/town_b_map.png`（1280×720）单独定义归一化坐标；`city_a` 仍用 `BUILDINGS` 默认表，切城自动切换并可逆回退。
+
+| 建筑 | 锚点（图标左上 = 锚点 - 24px） | 门口（小队落点 / 直线寻路终点） | 对应灰岩城地标 |
+|---|---|---|---|
+| `guild` 冒险者公会 | `(0.29, 0.22)` | `(0.37, 0.35)` | 西北石砌围院与中央告示台、石阶 |
+| `church` 教堂·疗养院 | `(0.71, 0.11)` | `(0.64, 0.24)` | 东北高石台与石阶 |
+| `inn` 酒店·酒馆 | `(0.90, 0.17)` | `(0.88, 0.32)` | 东北木栈货台与木梯 |
+| `shop` 商店·锻造坊 | `(0.84, 0.60)` | `(0.78, 0.72)` | 东侧锻造院（铁砧/水井） |
+| `house` 民宅 | `(0.28, 0.72)` | `(0.30, 0.88)` | 西南洗衣晾布小院 |
+| `gate` 城门·驿站 | `(0.13, 0.31)` | `(0.13, 0.47)` | 西侧门楼与横向驿道入口（主角初始站位） |
+
+若替换 `town_b_map.png`，请按新地标同步上表 6 组 `anchor/door`（保持 `door.y > anchor.y` 且锚点间距 > 0.12）；`tools/test_v417_town_map_headless.gd` 校验归一化范围、门口在锚点下方、互不重叠与切城回退。

@@ -80,6 +80,27 @@ func _test_building_defs() -> void:
 			"V4-24 badge paths register %s" % str(badge_id))
 		_assert_true(str(TownMap.BADGE_PATHS[badge_id]).begins_with("res://assets/ui/icons/"),
 			"V4-24 badge %s path under assets/ui/icons/" % str(badge_id))
+
+	# ---- V4-31 per-town anchor overrides (city_b grey citadel) ----
+	_assert_true(TownMap.TOWN_ANCHORS.has(&"city_a") and TownMap.TOWN_ANCHORS.has(&"city_b"),
+		"V4-31 both towns registered in TOWN_ANCHORS")
+	var overrides: Dictionary = TownMap.TOWN_ANCHORS[&"city_b"]
+	_assert_eq(overrides.size(), ids.size(), "V4-31 city_b overrides cover all 6 buildings")
+	var b_anchors: Array[Vector2] = []
+	for id in ids:
+		_assert_true(overrides.has(id), "V4-31 city_b overrides %s" % str(id))
+		var o: Dictionary = overrides[id]
+		var a: Vector2 = o["anchor"]
+		var d: Vector2 = o["door"]
+		_assert_true(a.x > 0.0 and a.x < 1.0 and a.y > 0.0 and a.y < 1.0,
+			"V4-31 city_b %s anchor normalized" % str(id))
+		_assert_true(d.x > 0.0 and d.x < 1.0 and d.y > 0.0 and d.y < 1.0,
+			"V4-31 city_b %s door normalized" % str(id))
+		_assert_true(d.y > a.y, "V4-31 city_b %s door sits below the anchor" % str(id))
+		for other in b_anchors:
+			_assert_true(a.distance_to(other) > 0.12,
+				"V4-31 city_b %s anchor does not overlap another building" % str(id))
+		b_anchors.append(a)
 	for town_id: StringName in [&"city_a", &"city_b"]:
 		_assert_true(str(TownMap.MAP_TEX_PATHS[town_id]).begins_with("res://assets/env/"),
 			"V4-24 town map %s prefers assets/env backdrop" % str(town_id))
@@ -616,6 +637,28 @@ func _test_live_town_map() -> void:
 	var expected_tail_b := "town_b_map.png" if ResourceLoader.exists("res://assets/env/town_b_map.png") else "bg_town_b.png"
 	_assert_true(bg.texture != null and bg.texture.resource_path.ends_with(expected_tail_b),
 		"V4-24 city_b backdrop loads %s" % expected_tail_b)
+
+	# ---- V4-31: city_b anchors swap to the citadel landmarks and revert cleanly ----
+	var b_overrides: Dictionary = TownMap.TOWN_ANCHORS[&"city_b"]
+	for def in TownMap.BUILDINGS:
+		var id: StringName = def["id"]
+		var expected: Vector2 = b_overrides[id]["anchor"]
+		_assert_true(map.building_anchor(id).distance_to(expected) < 0.001,
+			"V4-31 city_b %s anchor applied at runtime" % str(id))
+		var node := map.get_node_or_null("Building_" + str(id)) as Control
+		_assert_true(node != null and node.position.distance_to(
+			Vector2(expected.x * map.size.x, expected.y * map.size.y) - Vector2(24.0, 0.0)) < 1.0,
+			"V4-31 city_b %s icon node follows its override" % str(id))
+	map.reset_party_to_start()
+	await process_frame
+	_assert_true(walker.position.distance_to(map.building_door(&"gate")) < 2.0,
+		"V4-31 city_b party start sits on the west gate tower doorstep")
+	session.current_town_id = &"city_a"
+	town.call("refresh")
+	await process_frame
+	var guild_default: Vector2 = TownMap.BUILDINGS[0]["anchor"]
+	_assert_true(map.building_anchor(&"guild").distance_to(guild_default) < 0.001,
+		"V4-31 switching back to city_a restores the village anchor table")
 
 	main.queue_free()
 	await process_frame

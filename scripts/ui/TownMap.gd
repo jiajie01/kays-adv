@@ -29,6 +29,9 @@ const DESIGN_SIZE: Vector2 = Vector2(1280.0, 720.0)
 
 ## Building anchors/doors/waypoints are normalized (0..1) against the map rect,
 ## so any backdrop resolution or window scaling keeps the same layout.
+## `BUILDINGS` holds the city_a (village) alignment; `TOWN_ANCHORS` supplies
+## per-town anchor/door overrides so city_b's grey citadel landmarks line up
+## with the same six icon contracts (V4-31).
 const BUILDINGS: Array[Dictionary] = [
 	{"id": &"guild", "label": "冒险者公会", "glyph": "公",
 		"desc": "接取/提交委托与当前轮回目标。",
@@ -73,6 +76,23 @@ const BUILDINGS: Array[Dictionary] = [
 		"anchor": Vector2(0.12, 0.60), "door": Vector2(0.12, 0.72),
 		"badge": &""},
 ]
+
+## V4-31: per-town anchor/door overrides keyed by town id -> building id.
+## Coordinates are normalized against town_b_map.png landmarks:
+## guild = NW walled courtyard pedestal, church = NE raised stone dais,
+## inn = NE timber crate deck, shop = E forge yard well/anvil,
+## house = SW laundry courtyard, gate = W gate tower /驿道 entrance.
+const TOWN_ANCHORS: Dictionary = {
+	&"city_a": {},
+	&"city_b": {
+		&"guild": {"anchor": Vector2(0.29, 0.22), "door": Vector2(0.37, 0.35)},
+		&"church": {"anchor": Vector2(0.71, 0.11), "door": Vector2(0.64, 0.24)},
+		&"inn": {"anchor": Vector2(0.90, 0.17), "door": Vector2(0.88, 0.32)},
+		&"shop": {"anchor": Vector2(0.84, 0.60), "door": Vector2(0.78, 0.72)},
+		&"house": {"anchor": Vector2(0.28, 0.72), "door": Vector2(0.30, 0.88)},
+		&"gate": {"anchor": Vector2(0.13, 0.31), "door": Vector2(0.13, 0.47)},
+	},
+}
 
 const PLAZA_POINT := Vector2(0.5, 0.62)
 ## V4-27: the party leader spawns each town visit at the gate station doorstep
@@ -141,6 +161,7 @@ func get_map_background() -> TextureRect:
 ## dedicated town map art -> existing dungeon town backdrop -> flat placeholder.
 func set_town(town_id: StringName) -> void:
 	_current_town = town_id
+	_apply_town_anchors(town_id)
 	if _map_bg == null:
 		return
 	var tex: Texture2D = null
@@ -158,6 +179,29 @@ func set_town(town_id: StringName) -> void:
 
 func map_texture_is_placeholder() -> bool:
 	return _map_texture_missing
+
+
+## V4-31: normalized anchor of a building under the currently stationed town.
+func building_anchor(building_id: StringName) -> Vector2:
+	var node := _building_nodes.get(building_id) as Dictionary
+	if node.is_empty():
+		return Vector2.ZERO
+	return node["anchor"] as Vector2
+
+
+## V4-31: restore baseline anchors, then apply the current town's overrides and
+## refresh icon/walker placement (so switching city_b -> city_a is reversible).
+func _apply_town_anchors(town_id: StringName) -> void:
+	var overrides: Dictionary = TOWN_ANCHORS.get(town_id, {})
+	for def in BUILDINGS:
+		var id: StringName = def["id"]
+		var node := _building_nodes.get(id) as Dictionary
+		if node.is_empty():
+			continue
+		var o: Dictionary = overrides.get(id, {})
+		node["anchor"] = o.get("anchor", def["anchor"])
+		node["door"] = o.get("door", def["door"])
+	_relayout()
 
 
 ## Show/clear the status badge above a building. `badge_id` in
@@ -229,6 +273,8 @@ func building_door(building_id: StringName) -> Vector2:
 	return _to_local(node["door"] as Vector2)
 
 
+## V4-31: both towns share the same six building contracts but place their
+## icons on different landmarks; normalized anchor docs live in TOWN_ANCHORS.
 ## Paths of art files this screen references that are not on disk yet.
 ## `_current_town`'s backdrop is listed first, then every other registered
 ## town map, the 6 building icons, the 6 interior illustrations and the 3
