@@ -59,6 +59,7 @@ func _run_tests() -> void:
 	_test_event_routing()
 	_test_mute_and_settings()
 	await _test_live_ui()
+	await _test_dungeon_mute_button_exposed()
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
 	for msg in _failures:
 		print("  FAIL: %s" % msg)
@@ -348,4 +349,132 @@ func _test_live_ui() -> void:
 		"V4-05 battle skill selection plays ui_click")
 
 	main.queue_free()
+	await process_frame
+
+
+## The dungeon top bar (1248x68 at z=2, opaque) covers the global mute toggle, so
+## the button sits inside the bar and its rect stays clear of the party strip.
+## This probe drives real mouse input at the button centre and at the legacy
+## hot spot.
+func _test_dungeon_mute_button_exposed() -> void:
+	var am := root.get_node_or_null("AudioManager")
+	_assert_true(am != null, "AudioManager autoload reachable for the mute probe")
+	if am == null:
+		return
+	var muted_before := bool(am.call("is_muted"))
+	am.call("set_muted", false)
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	await process_frame
+	await process_frame
+	var btn := main.get_node_or_null("MuteButton") as Button
+	var topbar := main.find_child("DungeonTopBar", true, false) as Control
+	var dungeon: Control = main.get("screens")[&"dungeon"] as Control
+	var strip: Control = null
+	var status_label: Control = null
+	if dungeon != null:
+		strip = dungeon.get("_party_strip") as Control
+		status_label = dungeon.get("_status_label") as Control
+	_assert_true(btn != null and topbar != null and strip != null and status_label != null,
+		"dungeon screen exposes MuteButton, top bar, party strip and status read-out")
+	am.call("set_muted", false)
+	if btn != null and topbar != null and strip != null and status_label != null:
+		var btn_rect := btn.get_global_rect()
+		var top_rect := topbar.get_global_rect()
+		_assert_true(btn.is_visible_in_tree(), "MuteButton stays visible on the dungeon screen")
+		_assert_true(btn_rect.size.x >= 80.0, "MuteButton keeps a readable 80px+ width")
+		_assert_true(top_rect.encloses(btn_rect), "MuteButton sits inside the dungeon top bar frame")
+		_assert_false(btn_rect.intersects(strip.get_global_rect()),
+			"MuteButton never overlaps the party strip")
+		_assert_false(btn_rect.intersects(status_label.get_global_rect()),
+			"MuteButton never overlaps the status read-out")
+		_assert_eq(btn.z_index, 3, "MuteButton draws above the MAP_Z_UI dungeon top bar")
+
+		# The status read-out clips at the bar edge even when the live session
+		# title is far longer than the bar.
+		status_label.text = "悬赏 超长委托标题用于测试 · 第30天 · 当前 深渊回廊极长地点名称占位测试"
+		await process_frame
+		await process_frame
+		_assert_false(btn.get_global_rect().intersects(status_label.get_global_rect()),
+			"an overlong status read-out still stops before the mute button")
+		main.call("show_screen", &"dungeon")
+		await process_frame
+		await process_frame
+
+		# Engine hover pick proves the button is the top-most control under the
+		# pointer.
+		btn_rect = btn.get_global_rect()
+		var center := btn_rect.get_center()
+		var motion := InputEventMouseMotion.new()
+		motion.position = center
+		motion.global_position = center
+		# Headless windows report a 64x64 OS rect against a 1280x720 viewport, so a
+		# global event gets rescaled away; feeding viewport-local coords is the
+		# route that actually reaches the GUI pick.
+		root.push_input(motion, true)
+		await process_frame
+		await process_frame
+		var hovered := root.gui_get_hovered_control()
+		if hovered == null:
+			hovered = btn.get_viewport().gui_get_hovered_control()
+		_assert_eq(hovered, btn, "the mute button centre is the top-most hovered control")
+
+		# Real press/release at the centre toggles the AudioManager twice.
+		am.call("set_muted", false)
+		await _click_at_point(center)
+		_assert_true(bool(am.call("is_muted")), "a real mouse click mutes the audio")
+		_assert_eq(btn.text, "音效: 关", "muted state updates the button caption")
+		await _click_at_point(center)
+		_assert_false(bool(am.call("is_muted")), "a second real click unmutes the audio")
+		_assert_eq(btn.text, "音效: 开", "unmuted state updates the button caption")
+
+		# Legacy hot spot: the old invisible rect must not toggle anything any more.
+		var old_hot := Vector2(1218.0, 65.5)
+		_assert_false(btn.get_global_rect().has_point(old_hot),
+			"the legacy mute hot spot sits outside the new dungeon button rect")
+		am.call("set_muted", false)
+		await _click_at_point(old_hot)
+		_assert_false(bool(am.call("is_muted")),
+			"a click on the legacy hot spot no longer toggles the audio")
+
+		# Leaving the dungeon restores the legacy corner button and its z order.
+		main.call("show_screen", &"town")
+		await process_frame
+		await process_frame
+		_assert_false(btn.visible, "town keeps the global mute button hidden")
+		_assert_true(absf(btn.get_global_rect().position.y - 50.0) < 0.5,
+			"town restores the legacy mute offset")
+		main.call("show_screen", &"camp")
+		await process_frame
+		await process_frame
+		_assert_true(btn.visible, "camp keeps the global mute button visible")
+		_assert_true(absf(btn.get_global_rect().position.y - 50.0) < 0.5,
+			"non-dungeon screens restore the legacy mute offset")
+		_assert_eq(btn.z_index, 0, "non-dungeon screens restore the legacy mute z order")
+
+	main.queue_free()
+	await process_frame
+	am.call("set_muted", muted_before)
+
+
+func _click_at_point(point: Vector2) -> void:
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	press.position = point
+	press.global_position = point
+	press.pressed = true
+	root.push_input(press, true)
+	await process_frame
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.position = point
+	release.global_position = point
+	release.pressed = false
+	root.push_input(release, true)
+	await process_frame
 	await process_frame

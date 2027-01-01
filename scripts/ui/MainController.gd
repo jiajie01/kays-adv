@@ -133,7 +133,51 @@ func _build_mute_button() -> void:
 	btn.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
 	btn.pressed.connect(Callable(self, "_on_mute_toggled"))
 	add_child(btn)
+	UiTheme.style_button(btn, "normal", 12)
+	_apply_mute_button_hud_style(btn)
 	_refresh_mute_button(btn, bool(am.call("is_muted")))
+
+
+## The corner toggle wears the same four-colour dungeon HUD frame as the dungeon
+## bar it sits in.
+func _apply_mute_button_hud_style(btn: Button) -> void:
+	if btn == null:
+		return
+	var bg := Color("#13222A")
+	var teal := Color("#2A4A4F")
+	var brass := Color("#D9A441")
+	var amber := Color("#F29D38")
+	btn.add_theme_stylebox_override("normal", UiTheme.make_style(bg, brass, 1, 6, 4))
+	btn.add_theme_stylebox_override("hover", UiTheme.make_style(teal, brass, 1, 6, 4))
+	btn.add_theme_stylebox_override("pressed", UiTheme.make_style(teal, amber, 1, 6, 4))
+	btn.add_theme_stylebox_override("focus", UiTheme.make_style(bg, brass, 1, 6, 4))
+	btn.add_theme_stylebox_override("disabled", UiTheme.make_style(bg, teal, 1, 6, 4))
+	btn.add_theme_color_override("font_color", brass)
+	btn.add_theme_color_override("font_focus_color", brass)
+	btn.add_theme_color_override("font_hover_color", amber)
+	btn.add_theme_color_override("font_pressed_color", brass)
+	btn.add_theme_color_override("font_disabled_color", teal.lightened(0.45))
+	btn.add_theme_font_size_override("font_size", 12)
+
+
+## The 68px dungeon top bar covers the legacy corner offsets, so the toggle sits
+## in the bar's right end and rides above DungeonMap's MAP_Z_UI.
+func _place_mute_button(btn: Button, in_dungeon: bool) -> void:
+	if btn == null:
+		return
+	if in_dungeon:
+		btn.offset_left = -398.0
+		btn.offset_top = 28.0
+		btn.offset_right = -302.0
+		btn.offset_bottom = 58.0
+		btn.z_index = 3
+		btn.z_as_relative = true
+	else:
+		btn.offset_left = -112.0
+		btn.offset_top = 50.0
+		btn.offset_right = -12.0
+		btn.offset_bottom = 78.0
+		btn.z_index = 0
 
 
 func _on_mute_toggled() -> void:
@@ -197,6 +241,7 @@ func show_screen(id: StringName) -> void:
 	var mute_btn := get_node_or_null("MuteButton") as Button
 	if mute_btn != null:
 		mute_btn.visible = (id != &"town")
+		_place_mute_button(mute_btn, id == &"dungeon")
 	current_screen_id = id
 	var active: Control = screens[id]
 	if id == &"battle" and active.has_method("reset_battle"):

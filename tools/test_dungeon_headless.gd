@@ -23,6 +23,7 @@ func _run_all_tests() -> void:
 	await _test_dungeon_map_march_feedback_v2()
 	await _test_dungeon_sideview_minimap_v432()
 	await _test_dungeon_v437_hud_and_link()
+	await _test_dungeon_inner_hud_palette()
 	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
 
 	print("=== Dungeon Headless Self-Test Summary ===")
@@ -1151,6 +1152,88 @@ func _test_dungeon_v437_hud_and_link() -> void:
 	_assert_eq(root.get_child_count(), root_children, "V4-37 integration adds zero top-level scene nodes")
 	_assert_eq(map_ctrl.get_child_count(), map_children, "V4-37 integration keeps DungeonMap child count unchanged")
 	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-37 integration layout fits 1280x720")
+
+	map_ctrl.queue_free()
+	await process_frame
+
+
+func _color_in_set(color: Color, allowed: Array[Color]) -> bool:
+	for candidate in allowed:
+		if color.is_equal_approx(candidate):
+			return true
+	return false
+
+
+## Every button and label inside the two lower HUD panels stays inside the
+## four-colour dungeon palette. Parameterised `UiBuilder`/`UiTheme` buttons get
+## repainted by the dungeon tone hook, so this probe reads the live styleboxes of
+## visible controls.
+func _test_dungeon_inner_hud_palette() -> void:
+	var ui_session := GameSession.new()
+	ui_session.set_route(&"twin_city_road", true)
+	ui_session.expedition_active = true
+	ui_session.current_node = 2
+	ui_session.side_branch_taken = false
+	var map_ctrl: Control = load("res://scripts/ui/DungeonMap.gd").new()
+	map_ctrl.set("session", ui_session)
+	root.add_child(map_ctrl)
+	map_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_ctrl.size = Vector2(1280, 720)
+	await process_frame
+	await process_frame
+	await process_frame
+	var allowed_bg: Array[Color] = [Color("#13222A"), Color("#2A4A4F")]
+	var allowed_border: Array[Color] = [Color("#2A4A4F"), Color("#D9A441"), Color("#F29D38")]
+	var allowed_font: Array[Color] = [Color("#D9A441"), Color("#F29D38"), Color("#D9A441").lightened(0.35)]
+	var choice_row := map_ctrl.get("_side_choice_row") as HBoxContainer
+	_assert_true(choice_row != null and choice_row.visible,
+		"V4-37 palette probe runs on the open crossroad with the choice row visible")
+	var road_btn: Node = choice_row.get_node_or_null("MainRoadButton") if choice_row != null else null
+	_assert_true(road_btn != null, "V4-37 palette probe sees MainRoadButton")
+	_assert_true(choice_row != null and choice_row.get_node_or_null("CaveDetourButton") != null,
+		"V4-37 palette probe sees CaveDetourButton")
+	var console := map_ctrl.find_child("ActionConsole", true, false) as Control
+	var minimap := map_ctrl.find_child("BranchMiniMap", true, false) as Control
+	_assert_true(console != null and minimap != null, "V4-37 lower HUD panels are reachable")
+
+	var buttons: Array[Button] = []
+	var labels: Array[Label] = []
+	for panel in [console, minimap]:
+		if panel == null:
+			continue
+		for node in panel.find_children("*", "Button", true, false):
+			var btn := node as Button
+			if btn != null and btn.is_visible_in_tree():
+				buttons.append(btn)
+		for node in panel.find_children("*", "Label", true, false):
+			var label := node as Label
+			if label != null and label.is_visible_in_tree():
+				labels.append(label)
+	_assert_true(buttons.size() >= 12, "V4-37 lower HUD exposes at least 12 visible buttons (got %d)" % buttons.size())
+	_assert_true(labels.size() >= 8, "V4-37 lower HUD exposes at least 8 visible labels (got %d)" % labels.size())
+
+	for btn in buttons:
+		var btn_name := str(btn.name)
+		for state in ["normal", "hover", "disabled"]:
+			var box := btn.get_theme_stylebox(state) as StyleBoxFlat
+			_assert_true(box != null, "V4-37 button %s carries a flat %s stylebox" % [btn_name, state])
+			if box == null:
+				continue
+			_assert_true(_color_in_set(box.bg_color, allowed_bg),
+				"V4-37 button %s %s background stays in the HUD palette (got %s)" % [btn_name, state, str(box.bg_color)])
+			_assert_true(_color_in_set(box.border_color, allowed_border),
+				"V4-37 button %s %s border stays in the HUD palette (got %s)" % [btn_name, state, str(box.border_color)])
+		var font_color := btn.get_theme_color("font_color")
+		_assert_true(_color_in_set(font_color, allowed_font),
+			"V4-37 button %s font colour stays in the HUD palette (got %s)" % [btn_name, str(font_color)])
+		var font_disabled := btn.get_theme_color("font_disabled_color")
+		_assert_true(_color_in_set(font_disabled, allowed_font),
+			"V4-37 button %s disabled font colour stays in the HUD palette (got %s)" % [btn_name, str(font_disabled)])
+	for label in labels:
+		var font_color := label.get_theme_color("font_color")
+		_assert_true(_color_in_set(font_color, allowed_font),
+			"V4-37 label %s (%s) font colour stays in the HUD palette (got %s)" % [
+				str(label.name), label.text.left(16), str(font_color)])
 
 	map_ctrl.queue_free()
 	await process_frame

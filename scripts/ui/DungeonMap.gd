@@ -26,7 +26,9 @@ const STAGE_MIN_HEIGHT: float = 240.0
 const LOWER_BAND_MIN_HEIGHT: float = 196.0
 const ACTION_CONSOLE_MIN_WIDTH: float = 430.0
 const FORK_GRAPH_MIN_WIDTH: float = 520.0
-const PARTY_STRIP_RESERVE: float = 272.0
+## The dungeon bar reserves room for the global sound toggle, which sits inside
+## it at the bar's right end.
+const PARTY_STRIP_RESERVE: float = 390.0
 const NODE_CARD_MIN_HEIGHT: float = 26.0
 const MAP_Z_UI: int = 2
 
@@ -77,6 +79,40 @@ func _hud_style(bg: Color, border: Color, border_width: int = 1, radius: int = 6
 	return UiTheme.make_style(bg, border, border_width, radius, margin)
 
 
+## Every interactive control inside the dungeon console paints from the four-colour
+## HUD palette, so no button falls back to the engine's grey plate.
+func _style_hud_button(btn: Button, role: String = "normal") -> void:
+	if btn == null:
+		return
+	var ivory := HUD_BRASS.lightened(0.35)
+	var normal_bg := HUD_BG
+	var normal_edge := HUD_TEAL
+	var hover_bg := HUD_TEAL
+	var hover_edge := HUD_BRASS
+	var pressed_bg := HUD_TEAL
+	var pressed_edge := HUD_BRASS
+	var font := HUD_BRASS
+	var hover_font := HUD_BRASS
+	if role == "primary":
+		normal_edge = HUD_AMBER
+		pressed_bg = HUD_BG
+		pressed_edge = HUD_AMBER
+		hover_font = HUD_AMBER
+	elif role == "accent":
+		normal_edge = HUD_BRASS
+		hover_edge = HUD_AMBER
+	btn.add_theme_stylebox_override("normal", _hud_style(normal_bg, normal_edge, 1, 6, 4))
+	btn.add_theme_stylebox_override("hover", _hud_style(hover_bg, hover_edge, 1, 6, 4))
+	btn.add_theme_stylebox_override("pressed", _hud_style(pressed_bg, pressed_edge, 1, 6, 4))
+	btn.add_theme_stylebox_override("focus", _hud_style(normal_bg, normal_edge, 1, 6, 4))
+	btn.add_theme_stylebox_override("disabled", _hud_style(normal_bg, HUD_TEAL, 1, 6, 4))
+	btn.add_theme_color_override("font_color", font)
+	btn.add_theme_color_override("font_focus_color", font)
+	btn.add_theme_color_override("font_hover_color", hover_font)
+	btn.add_theme_color_override("font_pressed_color", font)
+	btn.add_theme_color_override("font_disabled_color", ivory)
+
+
 func _ready() -> void:
 	var root := UiBuilder.make_root(self, 6)
 
@@ -95,7 +131,7 @@ func _ready() -> void:
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_status_label.clip_text = true
-	UiTheme.style_label(_status_label, 12, UiTheme.TEXT)
+	UiTheme.style_label(_status_label, 12, HUD_BRASS)
 	var strip_reserve := Control.new()
 	strip_reserve.name = "PartyStripReserve"
 	strip_reserve.custom_minimum_size = Vector2(PARTY_STRIP_RESERVE, 24)
@@ -150,14 +186,15 @@ func _ready() -> void:
 	_camp_button = UiBuilder.add_button(actions, "营地", Callable(self, "_on_camp"), "craft")
 	_camp_button.name = "CampButton"
 	_camp_button.tooltip_text = "营地休整"
-	UiBuilder.add_button(actions, "撤退", Callable(self, "_on_retreat"), "danger").tooltip_text = "撤退（损失 20% 本趟收益）"
+	var retreat_btn := UiBuilder.add_button(actions, "撤退", Callable(self, "_on_retreat"), "danger")
+	retreat_btn.tooltip_text = "撤退（损失 20% 本趟收益）"
 	column.add_child(actions)
 
 	var resource_row := HBoxContainer.new()
 	resource_row.name = "SupplyRow"
 	resource_row.add_theme_constant_override("separation", 6)
 	column.add_child(resource_row)
-	_supply_label = UiBuilder.add_label(resource_row, "", 12, UiTheme.GOLD)
+	_supply_label = UiBuilder.add_label(resource_row, "", 12, HUD_BRASS)
 	_supply_label.name = "SupplyLabel"
 	_supply_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_supply_label.custom_minimum_size = Vector2(66, 0)
@@ -176,16 +213,21 @@ func _ready() -> void:
 	_continue_battle_button = UiBuilder.add_button(utility, "继续战斗", Callable(self, "_on_continue_battle"), "craft")
 	_continue_battle_button.name = "ContinueBattleButton"
 	_continue_battle_button.tooltip_text = "返回尚未结束的战斗"
-	UiBuilder.add_button(utility, "返回据点", Callable(self, "_on_back_town"), "normal").tooltip_text = "返回据点"
+	var back_btn := UiBuilder.add_button(utility, "返回据点", Callable(self, "_on_back_town"), "normal")
+	back_btn.tooltip_text = "返回据点"
 	var save_btn := UiBuilder.add_button(utility, "保存", Callable(self, "_on_save_game"), "normal")
 	save_btn.name = "SaveButton"
 	save_btn.tooltip_text = "保存进度"
 	_load_button = UiBuilder.add_button(utility, "读取", Callable(self, "_on_load_game"), "normal")
 	_load_button.name = "LoadButton"
 	_load_button.tooltip_text = "读取进度"
-	for btn in [advance_btn, _camp_button, _continue_battle_button, save_btn, _load_button]:
+	for btn in [advance_btn, _camp_button, retreat_btn, _continue_battle_button, back_btn, save_btn, _load_button]:
 		if btn is Button:
-			btn.add_theme_font_size_override("font_size", 12)
+			var hud_btn := btn as Button
+			hud_btn.add_theme_font_size_override("font_size", 12)
+			# Restyled after add_child so the four-colour HUD palette survives the
+			# dungeon scene tone hook.
+			_style_hud_button(hud_btn, "primary" if hud_btn == advance_btn else "normal")
 
 	_side_preview_row = HBoxContainer.new()
 	_side_preview_row.name = "SideBranchPreviewRow"
@@ -206,6 +248,7 @@ func _ready() -> void:
 	_side_preview_label.clip_text = true
 	_side_preview_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_side_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_side_preview_label.add_theme_color_override("font_color", HUD_BRASS.lightened(0.35))
 	_side_preview_row.add_child(_side_preview_label)
 	# V4-21: choice buttons appear beside the preview on an open crossroad.
 	_side_choice_row = HBoxContainer.new()
@@ -214,7 +257,7 @@ func _ready() -> void:
 	_side_choice_row.visible = false
 	column.add_child(_side_choice_row)
 
-	_log_label = UiBuilder.add_label(column, "", 11, UiTheme.MUTED)
+	_log_label = UiBuilder.add_label(column, "", 11, HUD_BRASS.lightened(0.35))
 	_log_label.name = "ExploreLog"
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_log_label.max_lines_visible = 1
@@ -232,7 +275,7 @@ func _ready() -> void:
 	var mini_box := VBoxContainer.new()
 	mini_box.add_theme_constant_override("separation", 3)
 	minimap.add_child(mini_box)
-	_route_info_label = UiBuilder.add_label(mini_box, "", 11, UiTheme.GOLD)
+	_route_info_label = UiBuilder.add_label(mini_box, "", 11, HUD_BRASS)
 	_route_info_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_route_info_label.clip_text = true
 	_route_info_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -240,7 +283,7 @@ func _ready() -> void:
 	_route_picker.name = "RoutePicker"
 	_route_picker.add_theme_constant_override("separation", 3)
 	mini_box.add_child(_route_picker)
-	_corridor_label = UiBuilder.add_label(mini_box, "", 11, UiTheme.MUTED)
+	_corridor_label = UiBuilder.add_label(mini_box, "", 11, HUD_BRASS.lightened(0.35))
 	_corridor_label.name = "NodePreview"
 	_corridor_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_corridor_label.clip_text = true
@@ -250,7 +293,7 @@ func _ready() -> void:
 	_route_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_route_box.add_theme_constant_override("separation", 2)
 	mini_box.add_child(_route_box)
-	_graph_links_label = UiBuilder.add_label(mini_box, "", 11, UiTheme.CYAN)
+	_graph_links_label = UiBuilder.add_label(mini_box, "", 11, HUD_BRASS)
 	_graph_links_label.name = "GraphLinks"
 	_graph_links_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_graph_links_label.clip_text = true
@@ -385,7 +428,7 @@ func _refresh_supply_row() -> void:
 		return
 	_supply_label.text = "补给 %d" % session.get_supplies()
 	_supply_label.add_theme_color_override("font_color",
-		UiTheme.GOLD if session.get_supplies() > 0 else UiTheme.RED)
+		HUD_BRASS if session.get_supplies() > 0 else HUD_AMBER)
 
 
 func _update_action_state() -> void:
@@ -419,7 +462,7 @@ func _refresh_route_picker() -> void:
 		return
 	UiBuilder.clear_children(_route_picker)
 	var locked := session.expedition_active and session.current_node >= 0
-	var route_prefix := UiBuilder.add_label(_route_picker, "路线：", 12, UiTheme.MUTED)
+	var route_prefix := UiBuilder.add_label(_route_picker, "路线：", 12, HUD_BRASS.lightened(0.35))
 	route_prefix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	route_prefix.custom_minimum_size = Vector2(46, 0)
 	for rid in RouteTemplates.ROUTE_ORDER:
@@ -428,6 +471,7 @@ func _refresh_route_picker() -> void:
 			Callable(self, "_on_select_route").bind(rid), "primary" if rid == session.route_id else "normal")
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.disabled = locked and rid != session.route_id
+		_style_hud_button(btn, "primary" if rid == session.route_id else "normal")
 
 
 func _on_select_route(route_id: StringName) -> void:
@@ -445,12 +489,12 @@ func _refresh_item_box() -> void:
 		return
 	UiBuilder.clear_children(_item_box)
 	var counts := session.inventory_counts()
-	var item_prefix := UiBuilder.add_label(_item_box, "道具：", 12, UiTheme.MUTED)
+	var item_prefix := UiBuilder.add_label(_item_box, "道具：", 12, HUD_BRASS.lightened(0.35))
 	item_prefix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	item_prefix.autowrap_mode = TextServer.AUTOWRAP_OFF
 	item_prefix.custom_minimum_size = Vector2(46, 0)
 	if counts.is_empty():
-		var empty_hint := UiBuilder.add_label(_item_box, "无（密室可获得道具）", 12, UiTheme.MUTED)
+		var empty_hint := UiBuilder.add_label(_item_box, "无（密室可获得道具）", 12, HUD_BRASS.lightened(0.35))
 		empty_hint.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		empty_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
 		return
@@ -464,6 +508,7 @@ func _refresh_item_box() -> void:
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.tooltip_text = str(def.get("description", ""))
 		btn.name = "ItemButton_%s" % String(item_id)
+		_style_hud_button(btn, "normal")
 
 
 func _on_use_item(item_id: StringName) -> void:
@@ -821,6 +866,7 @@ func _refresh_side_choice(branch: Dictionary) -> void:
 	road_btn.add_theme_font_size_override("font_size", 11)
 	road_btn.pressed.connect(_on_main_road_chosen)
 	_side_choice_row.add_child(road_btn)
+	_style_hud_button(road_btn, "normal")
 	var cave_btn := Button.new()
 	cave_btn.name = "CaveDetourButton"
 	cave_btn.text = "洞穴支线（补给%d）" % rec_sup
@@ -828,6 +874,7 @@ func _refresh_side_choice(branch: Dictionary) -> void:
 	cave_btn.add_theme_font_size_override("font_size", 11)
 	cave_btn.pressed.connect(_on_cave_detour_chosen)
 	_side_choice_row.add_child(cave_btn)
+	_style_hud_button(cave_btn, "accent")
 
 
 func _on_main_road_chosen() -> void:

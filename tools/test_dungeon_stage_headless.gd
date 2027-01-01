@@ -39,6 +39,7 @@ func _run_all_tests() -> void:
 	await _test_seamless_recycling()
 	await _test_degenerate_routes()
 	_test_endpoint_clamp()
+	_test_scroll_rest_spacing()
 
 	print("=== Dungeon Stage Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -420,6 +421,36 @@ func _test_strip_keys() -> void:
 			laps = Vector3(row_max, seam, 0.0)
 			_assert_true(seam <= maxf(row_max, 0.002) + 0.0015,
 				"ground strip row %d wraps without a visible seam" % y)
+
+	# The intercity route carries town nodes; their cartoon town placeholder
+	# plates stay out of the scroll strip (before and after the cave-detour
+	# splice).
+	var twin := GameSession.new()
+	twin.set_route(&"twin_city_road", true)
+	_assert_eq(twin.dungeon_nodes.size(), 5, "twin_city_road starts as a 5-node route")
+	stage.refresh_stage(twin.roster, twin.dungeon_nodes, twin.current_node, "")
+	var twin_keys := stage.stage_state()["strip_keys"] as Array
+	_assert_true(twin_keys.size() >= 10, "twin_city_road strip holds at least 10 plates")
+	for key_variant in twin_keys:
+		var twin_key := str(key_variant)
+		_assert_false(twin_key.begins_with("bg_town") or twin_key.contains("lighting"),
+			"twin_city_road strip key %s stays out of town interiors and lighting art" % twin_key)
+		_assert_true(ResourceLoader.exists(BG_DIR + twin_key + ".png"),
+			"twin_city_road strip key %s exists on disk" % twin_key)
+	twin.expedition_active = true
+	twin.current_node = 2
+	var spliced_ok := twin.apply_side_branch_splice()
+	_assert_true(spliced_ok and twin.dungeon_nodes.size() == 8,
+		"twin_city_road crossroad splices the cave branch to 8 nodes")
+	stage.refresh_stage(twin.roster, twin.dungeon_nodes, twin.current_node, "")
+	var spliced_keys := stage.stage_state()["strip_keys"] as Array
+	_assert_true(spliced_keys.size() >= 10, "spliced twin_city_road strip holds at least 10 plates")
+	for key_variant in spliced_keys:
+		var spliced_key := str(key_variant)
+		_assert_false(spliced_key.begins_with("bg_town") or spliced_key.contains("lighting"),
+			"spliced twin_city_road strip key %s stays out of town interiors and lighting art" % spliced_key)
+		_assert_true(ResourceLoader.exists(BG_DIR + spliced_key + ".png"),
+			"spliced twin_city_road strip key %s exists on disk" % spliced_key)
 
 	stage.queue_free()
 
@@ -1709,4 +1740,47 @@ func _test_endpoint_clamp() -> void:
 		"the clamped scroll stays inside the maximum")
 	_assert_false(bool(clamped_right["animating"]), "clamped walking cancels the waypoint animation")
 
+	stage.queue_free()
+
+
+## ---------- 10. camera rest spacing across route shapes ----------
+
+
+## Every route length rests one spacing apart, on its own target, inside its
+## window: `_world_scroll_max()` reaches one full walk range past the last node
+## rest, so the clamp keeps that node's camera rest (and the one before it)
+## intact.
+func _test_scroll_rest_spacing() -> void:
+	var sessions: Array[GameSession] = []
+	var default_session := GameSession.new()
+	sessions.append(default_session)
+	var twin_session := GameSession.new()
+	twin_session.set_route(&"twin_city_road", true)
+	sessions.append(twin_session)
+	var spliced_session := GameSession.new()
+	spliced_session.set_route(&"twin_city_road", true)
+	spliced_session.expedition_active = true
+	spliced_session.current_node = 2
+	var spliced_ok := spliced_session.apply_side_branch_splice()
+	_assert_true(spliced_ok and spliced_session.dungeon_nodes.size() == 8,
+		"twin_city_road splices to 8 nodes for the spacing probe")
+	sessions.append(spliced_session)
+	var stage := _make_stage(STAGE_SIZE)
+	for session in sessions:
+		var route_name := String(session.route_id)
+		var node_count := session.dungeon_nodes.size()
+		stage.setup(session.roster, session.dungeon_nodes, 0, "")
+		var rests: Array[float] = []
+		for index in range(node_count):
+			stage.move_to_waypoint(index, true)
+			var state := stage.stage_state()
+			rests.append(float(state["scroll_rest"]))
+			_assert_true(absf(float(state["scroll_rest"]) - float(state["target_scroll_x"])) < 0.01,
+				"route %s node %d rests exactly on its own target" % [route_name, index])
+			_assert_true(float(state["scroll_min"]) <= float(state["scroll_rest"]) + 0.01
+					and float(state["scroll_rest"]) <= float(state["scroll_max"]) + 0.01,
+				"route %s node %d rest stays inside the scroll window" % [route_name, index])
+		for index in range(1, rests.size()):
+			_assert_true(absf((rests[index] - rests[index - 1]) - DungeonStage.NODE_SPACING) < 0.01,
+				"route %s rest step %d->%d equals one NODE_SPACING" % [route_name, index - 1, index])
 	stage.queue_free()

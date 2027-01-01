@@ -115,6 +115,7 @@ var _mist_overlay: TextureRect = null
 var _party_rig: Control = null
 var _foot_dust: Control = null
 var _encounter_layer: Control = null
+var _encounter_mist: TextureRect = null
 var _encounter_group: Control = null
 var _encounter_silhouette: TextureRect = null
 var _encounter_minion_left: TextureRect = null
@@ -135,6 +136,7 @@ var _dust_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 static var _ground_strip_cache: Texture2D = null
 static var _dust_texture_cache: Texture2D = null
 static var _mist_texture_cache: Texture2D = null
+static var _encounter_mist_texture_cache: Texture2D = null
 static var _fog_texture_cache: Texture2D = null
 
 
@@ -585,6 +587,17 @@ func _build_encounter_layer() -> void:
 	_encounter_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_encounter_layer)
 
+	# A soft cool haze sits under the silhouettes so the enemy group keeps its
+	# shape against the dark forest.
+	_encounter_mist = TextureRect.new()
+	_encounter_mist.name = "EncounterMist"
+	_encounter_mist.texture = _encounter_mist_texture()
+	_encounter_mist.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_encounter_mist.stretch_mode = TextureRect.STRETCH_SCALE
+	_encounter_mist.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_encounter_mist.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_encounter_layer.add_child(_encounter_mist)
+
 	_encounter_group = Control.new()
 	_encounter_group.name = "EncounterGroup"
 	_encounter_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -664,10 +677,15 @@ func _build_strip_keys() -> void:
 func _bg_key_for_node(node: Dictionary) -> String:
 	if node.is_empty():
 		return ""
-	var key := str(node.get("bg_key", node.get("bg", "")))
-	if not key.is_empty() and ResourceLoader.exists(BG_DIR + key + ".png"):
-		return key
-	var mapped := str(KIND_BG_KEYS.get(_node_kind(node), DEFAULT_BG_KEY))
+	var kind := _node_kind(node)
+	var raw_bg := str(node.get("bg_key", node.get("bg", "")))
+	# Town interiors and lighting art stay out of the scrolling biome strip, so
+	# town nodes fall back to their kind plate (bg_crossroad).
+	if kind == &"town" or raw_bg.begins_with("bg_town") or raw_bg.contains("lighting"):
+		raw_bg = ""
+	if not raw_bg.is_empty() and ResourceLoader.exists(BG_DIR + raw_bg + ".png"):
+		return raw_bg
+	var mapped := str(KIND_BG_KEYS.get(kind, DEFAULT_BG_KEY))
 	if not ResourceLoader.exists(BG_DIR + mapped + ".png"):
 		return DEFAULT_BG_KEY
 	return mapped
@@ -751,7 +769,9 @@ func _tile_height(kind: StringName, view: Vector2, baseline: float, tile_y: floa
 		&"far":
 			return view.y
 		&"mid":
-			return clampf(baseline + 6.0, 32.0, view.y)
+			# The hand-drawn mid plates cover the whole stage height, so the forest
+			# wall reaches the bottom frame edge.
+			return view.y
 		_:
 			return maxf(32.0, view.y - tile_y)
 
@@ -1219,6 +1239,14 @@ func _apply_encounter_layout() -> void:
 		_encounter_badge.position = Vector2(
 			clampf(view.x - badge_w - 12.0, 0.0, maxf(0.0, view.x - badge_w)),
 			clampf(12.0, 0.0, maxf(0.0, view.y - badge_h)))
+	if _encounter_mist != null and is_instance_valid(_encounter_mist):
+		var mist_w := minf(view.x, group_w * 1.25 + 24.0)
+		var mist_h := minf(view.y, group_h * 1.55 + 16.0)
+		_encounter_mist.size = Vector2(mist_w, mist_h)
+		var centre := Vector2(group_x + group_w * 0.5, group_y + group_h * 0.5)
+		_encounter_mist.position = Vector2(
+			clampf(centre.x - mist_w * 0.5, 0.0, maxf(0.0, view.x - mist_w)),
+			clampf(centre.y - mist_h * 0.5, 0.0, maxf(0.0, view.y - mist_h)))
 
 
 func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, bounds: Vector2) -> void:
@@ -1255,6 +1283,8 @@ func _update_encounter_visuals() -> void:
 			var silhouette := rect as TextureRect
 			if silhouette != null and is_instance_valid(silhouette):
 				silhouette.modulate = tint
+	if _encounter_mist != null and is_instance_valid(_encounter_mist):
+		_encounter_mist.visible = _encounter_group.visible
 	if _encounter_hint != null and is_instance_valid(_encounter_hint):
 		_encounter_hint.text = _encounter_text
 		_encounter_hint.add_theme_color_override("font_color", HINT_COLOR)
@@ -1321,7 +1351,7 @@ func _encounter_highlight() -> bool:
 		# Mid-glide the scroll sits far off the new anchor, so `_encounter_remaining`
 		# clamps to 0 and would keep the cue lit for the whole flight.
 		return false
-	return _encounter_remaining() <= ENCOUNTER_HIGHLIGHT_RANGE
+	return _encounter_remaining() <= ENCOUNTER_HIGHLIGHT_RANGE + 0.01
 
 
 ## Keeps the encounter latch honest after any scroll update. Disarming depends on
@@ -1349,10 +1379,13 @@ func _anchor_x(index: int) -> float:
 	return WORLD_MARGIN + float(clamped) * NODE_SPACING
 
 
+## The world reaches one full walk range past the last node rest, so the clamp
+## keeps that node's camera rest intact and the waypoint glide travels exactly
+## one NODE_SPACING.
 func _world_scroll_max() -> float:
-	var view := _view_size()
-	var world := _anchor_x(maxi(0, _nodes.size() - 1)) + WALK_RANGE * 2.0 - view.x
-	return maxf(WALK_RANGE * 2.0, world)
+	var lane := _party_lane()
+	var natural_last_rest := _anchor_x(maxi(0, _nodes.size() - 1)) - lane
+	return maxf(WALK_RANGE * 2.0, natural_last_rest + WALK_RANGE)
 
 
 func _camera_rest() -> float:
@@ -1441,6 +1474,20 @@ static func _mist_overlay_texture() -> Texture2D:
 	return _mist_texture_cache
 
 
+## Soft radial haze used as the backing plate of the encounter cue.
+static func _encounter_mist_texture() -> Texture2D:
+	if _encounter_mist_texture_cache != null:
+		return _encounter_mist_texture_cache
+	_encounter_mist_texture_cache = _gradient_texture(64, 64,
+		PackedFloat32Array([0.0, 0.5, 1.0]),
+		PackedColorArray([
+			Color(0.48, 0.66, 0.68, 0.55),
+			Color(0.44, 0.60, 0.64, 0.28),
+			Color(0.40, 0.56, 0.60, 0.0),
+		]), GradientTexture2D.FILL_RADIAL, Vector2(0.5, 0.5), Vector2(1.0, 0.5))
+	return _encounter_mist_texture_cache
+
+
 ## Soft round foot-dust puff: radial gradient with an explicit warm grey centre.
 static func dust_texture() -> Texture2D:
 	if _dust_texture_cache != null:
@@ -1475,24 +1522,24 @@ static func ground_strip_texture() -> Texture2D:
 		var moss := maxf(0.0, sin(TAU * 3.0 * float(x) / float(w) + 1.1)) * 0.045
 		for y in range(h):
 			var t := float(y) / float(maxi(1, h - 1))
-			var c := Color(0.048, 0.066, 0.062, 1.0).lerp(Color(0.142, 0.126, 0.094, 1.0), t)
+			# The strip fades in from a transparent top edge, so the cut against the
+			# mid plates reads as mist.
+			var c := Color(0.13, 0.14, 0.10, 1.0).lerp(Color(0.19, 0.16, 0.11, 1.0), t)
 			var moss_term := moss * (1.0 - t) if y < 9 else 0.0
 			c.r = clampf(c.r + noise + moss_term, 0.0, 1.0)
 			c.g = clampf(c.g + noise + moss_term * 1.4, 0.0, 1.0)
 			c.b = clampf(c.b + noise * 0.8, 0.0, 1.0)
+			c.a = pow(t, 1.35) * 0.66
 			img.set_pixel(x, y, c)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x5F0E57
 	for i in range(30):
 		var lx := rng.randi_range(0, w - 1)
 		var ly := rng.randi_range(0, 6)
-		var col := Color(0.23, 0.19, 0.10, 1.0)
-		if i % 3 == 1:
-			col = Color(0.19, 0.24, 0.15, 1.0)
-		elif i % 3 == 2:
-			col = Color(0.26, 0.16, 0.08, 1.0)
-		_strip_pixel(img, lx, ly, col, w)
-		_strip_pixel(img, lx + 1, ly, col.darkened(0.12), w)
+		# The litter specks only thicken the strip, keeping their colour inside
+		# the fading band.
+		_boost_ground_dot(img, lx, ly, 0.05, w)
+		_boost_ground_dot(img, lx + 1, ly, 0.05, w)
 	_strip_pixel(img, w - 1, 0, img.get_pixel(0, 0), w)
 	_ground_strip_cache = ImageTexture.create_from_image(img)
 	return _ground_strip_cache
@@ -1503,3 +1550,13 @@ static func _strip_pixel(img: Image, x: int, y: int, color: Color, width: int) -
 	if y < 0 or y >= img.get_height():
 		return
 	img.set_pixel(posmod(x, width), y, color)
+
+
+## Thickens a ground speck in place. Only the alpha moves, so the dust reads as
+## part of the same fading band.
+static func _boost_ground_dot(img: Image, x: int, y: int, boost: float, width: int) -> void:
+	if y < 0 or y >= img.get_height():
+		return
+	var pixel := img.get_pixel(posmod(x, width), y)
+	pixel.a = minf(0.95, pixel.a + boost)
+	img.set_pixel(posmod(x, width), y, pixel)
