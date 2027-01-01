@@ -22,6 +22,7 @@ func _run_all_tests() -> void:
 	_test_sidecar_boundary_and_restore_v2()
 	await _test_dungeon_map_march_feedback_v2()
 	await _test_dungeon_sideview_minimap_v432()
+	await _test_dungeon_stage_scroll_v437()
 	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
 
 	print("=== Dungeon Headless Self-Test Summary ===")
@@ -964,3 +965,227 @@ func _test_dungeon_sideview_minimap_v432() -> void:
 
 	map_ctrl.queue_free()
 	await process_frame
+
+
+## V4-37 (Task 1): clipped forest scroll stage component.
+## Covers stage clipping, waypoint/roster reporting, the real keyboard event path
+## (←/→ arrows and A/D) that never mutates session state, endpoint clamping,
+## parallax layers, the forward encounter silhouette and short-route /
+## empty-roster safety.
+func _test_dungeon_stage_scroll_v437() -> void:
+	var ui_session := GameSession.new()
+	ui_session.set_route(&"standard_patrol", true)
+	ui_session.set_supplies(6)
+	var day_before := _current_cycle_day()
+
+	var stage := _make_dungeon_stage(Vector2(1280, 320))
+	stage.setup(ui_session.roster, ui_session.dungeon_nodes, 2, "哥布林巡逻")
+	await process_frame
+
+	_assert_true(stage.clip_contents, "V4-37 stage clips every child inside its own rect")
+	for layer_name in ["FarScrollLayer", "MidScrollLayer", "GroundScrollLayer", "StagePartyLayer", "StageEncounterLayer"]:
+		_assert_true(stage.find_child(layer_name, true, false) != null, "V4-37 stage owns %s" % layer_name)
+	var far_layer := stage.find_child("FarScrollLayer", true, false) as Control
+	var mid_layer := stage.find_child("MidScrollLayer", true, false) as Control
+	var ground_layer := stage.find_child("GroundScrollLayer", true, false) as Control
+	var party_layer := stage.find_child("StagePartyLayer", true, false) as Control
+	var stage_layers: Array[Control] = [far_layer, mid_layer, ground_layer]
+	for layer in stage_layers:
+		_assert_true(layer.size.x > stage.size.x, "V4-37 %s panorama art is wider than the clipped stage" % layer.name)
+		_assert_true(layer.get_child_count() >= 3, "V4-37 %s repeat-tiles the panorama" % layer.name)
+
+	var state := stage.stage_state()
+	_assert_eq(int(state["party_count"]), ui_session.roster.size(), "V4-37 stage state reports the roster party count")
+	_assert_eq(int(state["waypoint_index"]), 2, "V4-37 stage state reports the current waypoint")
+	_assert_eq(int(state["node_count"]), ui_session.dungeon_nodes.size(), "V4-37 stage state reports the route node count")
+	_assert_true(is_equal_approx(float(state["scroll_x"]), float(state["scroll_rest"])),
+		"V4-37 setup anchors the scroll on the current node")
+	_assert_true(_stage_scroll_valid(state), "V4-37 anchored scroll stays inside the stage range")
+	_assert_true(party_layer.get_child_count() == ui_session.roster.size(),
+		"V4-37 party layer holds one standing sprite per roster entry")
+	for child in party_layer.get_children():
+		var sprite := child as PixelUnitSprite
+		_assert_true(sprite != null and sprite.has_unit_sprite(), "V4-37 %s renders the hero sheet" % str(child.name))
+		_assert_true(sprite.anim_state == &"idle", "V4-37 %s stands idle until input arrives" % str(child.name))
+	var feet: Array = state["party_foot_positions"]
+	_assert_eq(feet.size(), ui_session.roster.size(), "V4-37 stage reports one foot point per hero")
+	for foot in feet:
+		_assert_true(is_equal_approx((foot as Vector2).y, float(state["party_baseline_y"])),
+			"V4-37 every hero stands on the same foot baseline")
+
+	var silhouette := stage.find_child("EncounterSilhouette", true, false) as TextureRect
+	var hint := stage.find_child("EncounterHint", true, false) as Label
+	_assert_eq(hint.text, "哥布林巡逻", "V4-37 forward encounter hint shows the supplied encounter text")
+	_assert_false(bool(state["encounter_hostile"]), "V4-37 a treasure ahead keeps the encounter cue non-hostile")
+	_assert_true(silhouette.modulate.a < 0.5, "V4-37 non-hostile ahead fades to the low-contrast fog outline")
+
+	stage.refresh_stage(ui_session.roster, ui_session.dungeon_nodes, 1, "哥布林·巡逻队")
+	await process_frame
+	state = stage.stage_state()
+	_assert_eq(int(state["waypoint_index"]), 1, "V4-37 refresh_stage re-anchors from the session node index")
+	_assert_true(is_equal_approx(float(state["scroll_x"]), float(state["scroll_rest"])),
+		"V4-37 refresh_stage snaps the scroll back onto waypoint 1")
+	_assert_true(bool(state["encounter_hostile"]), "V4-37 a battle ahead reports a hostile encounter")
+	_assert_true(silhouette.texture is AtlasTexture and (silhouette.texture as AtlasTexture).region == Rect2(0, 0, 64, 64),
+		"V4-37 hostile ahead draws the enemy idle frame as a forward silhouette")
+	_assert_true(silhouette.modulate.a >= 0.9, "V4-37 hostile silhouette is fully opaque")
+	_assert_true(hint.text.contains("哥布林"), "V4-37 hostile encounter hint carries the encounter text")
+
+	# --- real keyboard event path: ←/→ and A/D move presentation only ---
+	var scroll_before := float(stage.stage_state()["scroll_x"])
+	var node_before := ui_session.current_node
+	var supplies_before := ui_session.get_supplies()
+	stage.call("_unhandled_key_input", _key_event(KEY_RIGHT, KEY_RIGHT))
+	var right_state := stage.stage_state()
+	_assert_true(float(right_state["scroll_x"]) > scroll_before, "V4-37 → key scrolls the stage rightwards")
+	_assert_eq(int(right_state["party_facing"]), 1, "V4-37 → key faces the party right")
+	_assert_eq(int(right_state["waypoint_index"]), 1, "V4-37 direction input never moves the business waypoint")
+	stage.call("_unhandled_key_input", _key_event(KEY_LEFT, KEY_LEFT))
+	stage.call("_unhandled_key_input", _key_event(KEY_LEFT, KEY_LEFT))
+	var left_state := stage.stage_state()
+	_assert_true(float(left_state["scroll_x"]) < float(right_state["scroll_x"]), "V4-37 ← key scrolls the stage leftwards")
+	_assert_eq(int(left_state["party_facing"]), -1, "V4-37 ← key faces the party left")
+	_assert_eq(int(stage.call("direction_for_key", _key_event(0, KEY_D))), 1, "V4-37 D physical key maps to a rightward step")
+	_assert_eq(int(stage.call("direction_for_key", _key_event(0, KEY_A))), -1, "V4-37 A physical key maps to a leftward step")
+	stage.call("_unhandled_key_input", _key_event(0, KEY_D))
+	_assert_eq(int(stage.stage_state()["party_facing"]), 1, "V4-37 D key turns the party right")
+	_assert_eq(ui_session.current_node, node_before, "V4-37 direction input leaves the session node untouched")
+	_assert_eq(ui_session.get_supplies(), supplies_before, "V4-37 direction input never spends supplies")
+	_assert_eq(_current_cycle_day(), day_before, "V4-37 direction input never advances the day")
+	_assert_false(bool(stage.stage_state()["animating"]), "V4-37 direction input cancels the waypoint animation")
+
+	# --- repeated input at the route start clamps without business side effects ---
+	# Mirror the business commit DungeonMap performs before it re-anchors the stage.
+	ui_session.current_node = 0
+	ui_session.expedition_active = true
+	stage.refresh_stage(ui_session.roster, ui_session.dungeon_nodes, 0, "雾林边缘")
+	await process_frame
+	var start_state := stage.stage_state()
+	_assert_true(is_equal_approx(float(start_state["scroll_x"]), float(start_state["scroll_min"])),
+		"V4-37 the first waypoint anchors at the left stage bound")
+	for _i in range(24):
+		stage.call("_unhandled_key_input", _key_event(KEY_LEFT, KEY_LEFT))
+	var clamped_left := stage.stage_state()
+	_assert_true(is_equal_approx(float(clamped_left["scroll_x"]), float(clamped_left["scroll_min"])),
+		"V4-37 repeated ← at the route start clamps to the stage minimum")
+	for _i in range(24):
+		stage.call("_unhandled_key_input", _key_event(KEY_LEFT, KEY_LEFT))
+	var still_left := stage.stage_state()
+	_assert_true(is_equal_approx(float(still_left["scroll_x"]), float(clamped_left["scroll_x"])),
+		"V4-37 clamped ← keeps the scroll pinned at the same bound")
+	_assert_eq(ui_session.current_node, 0, "V4-37 clamped ← never advances the route")
+	_assert_eq(ui_session.get_supplies(), supplies_before, "V4-37 clamped ← never spends supplies")
+	_assert_eq(_current_cycle_day(), day_before, "V4-37 clamped ← never advances the day")
+	for _i in range(24):
+		stage.call("_unhandled_key_input", _key_event(KEY_RIGHT, KEY_RIGHT))
+	var clamped_right := stage.stage_state()
+	_assert_true(is_equal_approx(float(clamped_right["scroll_x"]), float(clamped_right["scroll_max"])),
+		"V4-37 repeated → clamps at the stage maximum")
+	_assert_eq(int(clamped_right["party_facing"]), 1, "V4-37 clamped → keeps the rightward facing")
+	_assert_true(_stage_scroll_valid(clamped_right), "V4-37 clamped stage still reports a valid scroll window")
+	var offsets: Dictionary = clamped_right["layer_offsets"]
+	_assert_false(is_equal_approx(float(offsets["far"]), float(offsets["ground"])),
+		"V4-37 far layer scrolls slower than the continuous ground strip")
+	_assert_false(is_equal_approx(float(offsets["mid"]), float(offsets["ground"])),
+		"V4-37 mid layer parallax differs from the ground strip")
+	var stage_local := Rect2(Vector2.ZERO, stage.size)
+	for child in party_layer.get_children():
+		var sprite := child as Control
+		_assert_true(stage_local.encloses(Rect2(sprite.position, sprite.size)),
+			"V4-37 %s stays inside the clipped stage after clamping" % str(sprite.name))
+
+	# --- waypoint animation after a committed business step ---
+	stage.move_to_waypoint(3)
+	await process_frame
+	var animating_state := stage.stage_state()
+	_assert_true(bool(animating_state["animating"]), "V4-37 move_to_waypoint animates towards the node anchor")
+	_assert_eq(int(animating_state["waypoint_index"]), 3, "V4-37 move_to_waypoint commits the new waypoint")
+	_assert_true(float(animating_state["scroll_x"]) != float(clamped_right["scroll_x"]),
+		"V4-37 the waypoint animation actually moves the scroll")
+	var scroll_before_cue := float(stage.stage_state()["scroll_x"])
+	stage.set_encounter_text("雾中伏兵")
+	_assert_eq(hint.text, "雾中伏兵", "V4-37 set_encounter_text refreshes the forward cue")
+	_assert_true(is_equal_approx(float(stage.stage_state()["scroll_x"]), scroll_before_cue),
+		"V4-37 set_encounter_text leaves the scroll untouched")
+	stage.advance_scroll(5.0)
+	var settled := stage.stage_state()
+	_assert_false(bool(settled["animating"]), "V4-37 advance_scroll settles the waypoint animation deterministically")
+	_assert_true(is_equal_approx(float(settled["scroll_x"]), float(settled["scroll_rest"])),
+		"V4-37 settled scroll sits on the arrived node anchor")
+	_assert_true(is_equal_approx(float(settled["scroll_x"]), float(settled["target_scroll_x"])),
+		"V4-37 settled scroll equals the animation target")
+	var mid_tiles := mid_layer.get_child(0) as TextureRect
+	_assert_true(str(mid_tiles.texture.resource_path).contains("bg_"),
+		"V4-37 mid scenery plate follows the arrived node bg_key")
+
+	# --- short routes and malformed roster entries stay in bounds ---
+	var short_nodes: Array[Dictionary] = [{"kind": &"battle", "label": "独行遭遇", "bg_key": "bg_cave"}]
+	stage.setup([], short_nodes, 0, "")
+	await process_frame
+	var short_state := stage.stage_state()
+	_assert_eq(int(short_state["party_count"]), 0, "V4-37 empty roster renders no party sprites")
+	_assert_eq(int(short_state["waypoint_index"]), 0, "V4-37 empty roster still anchors the single-node route")
+	_assert_true(_stage_scroll_valid(short_state), "V4-37 single-node route reports a valid scroll window")
+	_assert_eq(party_layer.get_child_count(), 0, "V4-37 empty roster leaves the party layer empty")
+	_assert_eq(hint.text, "", "V4-37 empty encounter text clears the forward cue")
+
+	var mixed_roster: Array = [{"id": &""}, {"id": &"hero_1", "name": "凯"}, {"role": &"striker"}]
+	stage.setup(mixed_roster, short_nodes, 0, "雾中敌影")
+	await process_frame
+	var mixed_state := stage.stage_state()
+	_assert_eq(int(mixed_state["party_count"]), 1, "V4-37 roster entries without an id are skipped")
+	_assert_eq(party_layer.get_child_count(), 1, "V4-37 only the identified hero gets a standing sprite")
+	_assert_eq(hint.text, "雾中敌影", "V4-37 short route keeps the supplied forward cue")
+	_assert_false(bool(mixed_state["encounter_hostile"]),
+		"V4-37 a single-node route has no hostile node ahead")
+	var short_scroll_before := float(mixed_state["scroll_x"])
+	for _i in range(10):
+		stage.call("_unhandled_key_input", _key_event(KEY_RIGHT, KEY_RIGHT))
+	var short_scroll_after := stage.stage_state()
+	_assert_true(float(short_scroll_after["scroll_x"]) > short_scroll_before,
+		"V4-37 short route still walks the stage scroll")
+	_assert_true(_stage_scroll_valid(short_scroll_after), "V4-37 short route scroll stays inside its own bounds")
+	for child in party_layer.get_children():
+		var sprite := child as Control
+		_assert_true(stage_local.encloses(Rect2(sprite.position, sprite.size)),
+			"V4-37 short-route hero sprite stays inside the stage")
+	_assert_eq(_current_cycle_day(), day_before,
+		"V4-37 short-route scrolling never advances the day")
+
+	stage.queue_free()
+	await process_frame
+
+
+func _make_dungeon_stage(stage_size: Vector2) -> DungeonStage:
+	var stage := DungeonStage.new()
+	root.add_child(stage)
+	stage.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	stage.size = stage_size
+	return stage
+
+
+func _key_event(keycode: int, physical_keycode: int = 0) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = keycode
+	ev.physical_keycode = physical_keycode
+	ev.pressed = true
+	return ev
+
+
+func _stage_scroll_valid(state: Dictionary) -> bool:
+	var scroll := float(state.get("scroll_x", 0.0))
+	var lo := float(state.get("scroll_min", 0.0))
+	var hi := float(state.get("scroll_max", 0.0))
+	return is_finite(scroll) and is_finite(lo) and is_finite(hi) and lo <= scroll and scroll <= hi
+
+
+## Autoload singletons are not compile-time identifiers in `--script` runs; resolve
+## the active cycle day the same way the other dungeon tests reach GameState.
+func _current_cycle_day() -> int:
+	var gs: Node = root.get_node_or_null("GameState")
+	if gs == null:
+		return -1
+	var st := gs.call("get_cycle_state") as CycleStateData
+	if st == null:
+		return -1
+	return int(st.current_day)
