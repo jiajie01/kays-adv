@@ -380,11 +380,22 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **通栏样式与挂载位置**：`UiTheme.make_town_nav_bar()` 返回 `TownNavBar`（`Panel`，高 60px，`clip_contents=true`，`z_index=20`），由 `TownHubHud.build_header(host)` 直接挂到 `TownHub` 根节点，使用 `PRESET_TOP_WIDE` 铺满宽度、贴屏幕顶边 `y=0`，不再缩在背景板 16px 内边距里。样式 = `town_nav_frame_box()` 暗金 2px 描边 + 内层 `NavGradient`（`GradientTexture2D`，`TOWN_NAV_TOP → TOWN_NAV_BOTTOM` 竖向暖木微渐变）。内容区 `MarginContainer.margin_top` 调为 `60 + 8 = 68`，主区地图与室内视图从顶栏下方开始排布。
 - **三段式分区**（`TownNavSections` HBox，左右各由弹性 spacer 配平）：
   - 左段 `TownNameplate`：`TownNameLabel`（`城邦 · 据点`，15 号 GOLD）+ `summary_label`（`第 N 轮回 · 第 M 天`，10 号 MUTED）；铭牌 `custom_minimum_size.x = 132` 保证 CJK 字形不被压扁。
-  - 中段 `TownNavCenter`：共享一张统一底色底板（`town_resource_bar_box()`），内部横排 4 个资源胶囊（`ResourcePills` 的 `gold_pill/rep_pill/legacy_pill/supply_pill`，字段与文本格式不变）+ 竖分隔线 + `QuickNav` 轻量按钮 `NavMapButton`（地图）/ `NavQuestButton`（委托）/ `NavFitButton`（整备）/ `NavMenuButton`（菜单 ▾/▴）。回调：地图 = 在室内时离开回地图，否则 `refresh()`；委托 = 直接进入公会 `guild`；整备 = 直接进入整备所 `shop`；菜单 = 复用底部「更多」折叠菜单 `toggle_more()`（存读档仍在该菜单内）。
+  - 中段 `TownNavCenter`：共享一张统一底色底板（`town_resource_bar_box()`），内部横排 4 个资源胶囊（`ResourcePills` 的 `gold_pill/rep_pill/legacy_pill/supply_pill`，字段与文本格式不变）+ 竖分隔线 + `QuickNav` 轻量按钮 `NavMapButton`（地图）/ `NavQuestButton`（委托）/ `NavFitButton`（整备）/ `NavMenuButton`（菜单 ▾/▴）。回调：地图 = 在室内时离开回地图，否则 `refresh()`；委托 = 直接进入公会 `guild`；整备 = 直接进入整备所 `shop`；菜单 = 打开顶栏右下方的溢出菜单下拉面板 `toggle_more()`（V4-30 起，存读档/轮回结算/菜单内音效均在该下拉内，见 2.21）。
   - 右段 `TownPortraitRow`：凯（`TownPortraitHero1`）与溟月（`TownPortraitMingyue`）两个 44×44 头像框 + 紧凑音效开关 `TownNavSoundButton`（`♪ 开`/`♪ 关`，与菜单内 `TownSoundButton` 和全局 `MuteButton` 同步）+ 齿轮 `TownNavGearButton`（`≡`，同菜单回调）。
 - **严禁立绘溢出的实现**：城镇不再挂载 64px 高的 `PartySpriteStrip`（旧实现把精灵台挂在顶栏上沿外，脚底贴在顶栏底边）；营地 / 迷宫 / 转职界面保持原样。头像框使用普通 `Panel`（而非 `PanelContainer`，后者会强制子控件铺满尺寸导致手动裁剪失效）+ `clip_contents=true`；内部 `PortraitArt` 用半身立绘 `assets/battle/halfbody/hero_1.png`（按 `job_id` 选 `hero_1_mage.png` / `hero_1_archer.png`）与 `hero_2.png`，固定放大偏移到头部/肩部构图，再被 44×44 框精确裁切。成员缺失或阵亡仅压暗（`modulate.a=0.52`），不消失也不改变框位。
 - **移除项与城邦切换**：删除 `TownBgPreview` 缩略图与 `AvatarReserve` 空白占位；城邦切换由 `_sync_town_map_backdrop()` 只调 `_town_map.set_town(...)`，换地图主底图 `assets/env/town_a_map.png` / `town_b_map.png` 并同步铭牌标题。
 - **门禁**：`test_o01_visual` 111→112、`test_v417_town_map` 202→225（新增通栏高度/贴顶/三段存在/无缩略图/头像裁剪与包含/快捷跳转/音效同步等 23 条），`test_v413_intercity` 与 `test_v416_town_market` 同步改读铭牌标题与地图主底图。26 步门禁全绿（`combined_exit_code=0`，总断言 **4805**，0 `SCRIPT ERROR`）。`scripts/combat/`、`data/`、`scenes/town/TownHub.tscn`（头部纯代码构建，场景无需改）与双轨存档零改动。
+
+### 2.21 城邦溢出菜单下拉化（V4-30）
+
+- **问题**：V4-29 顶栏的「菜单」按钮与右侧 `≡` 齿轮复用了底部 `TownDock` 里的 `MoreButton` / `more_box` 显隐——点顶栏按钮，菜单却在屏幕最底部展开，且底部还留着一个重复的「更多 ▾」入口。
+- **现在的结构**：`more_box` 改为 `VBoxContainer`（`MoreMenu`），放进 `TownMoreDropdown`（`PanelContainer`，`UiTheme.town_dropdown_box()` 暖木深底 + 暗金 2px 描边，`z_index=40`，高于顶栏 20），挂在 `TownHub` 下锚定右上角（左偏移 -180、右偏移 -12，顶边 `60+3=63`px），宽 168px，正好贴在齿轮正下方并右对齐。内容竖排 4 项：`保存进度`（`SaveButton`）→ `读取进度`（`LoadButton`）→ `轮回结算` → `音效：开`（`TownSoundButton`，与顶栏 `♪ 开` 及全局 `MuteButton` 联动）。底部 `MoreButton` 移除，底部主操作坞只保留「推进一天 / 转职·天赋 / 出城 / 返回迷宫」。
+- **开关与收起契约**：
+  - 顶栏 `菜单 ▾/▴`（`NavMenuButton`）与 `≡`（`TownNavGearButton`）都调 `toggle_more()` → `_set_more_open()`，同步切换面板、内部列和所有按钮的 `visible`（沿用布局检查器按控件自身 `visible` 判定的约定），并切换「菜单 ▾ / 菜单 ▴」文案。初始化走 `_set_more_open(false)`，保证背景框一并隐藏。
+  - `TownHub._input` 监听鼠标左键：落在下拉框矩形或 `NavMenuButton` / `TownNavGearButton` 矩形内的点击不拦截（避免「先被外部点击关掉、紧接着 `toggle_more` 又开回来」的抖动）；其它区域点击调用 `close_more()` 但不 `set_input_as_handled()`，让底下的建筑/按钮正常收到这次点击。
+  - Esc（`ui_cancel`）在 `_unhandled_input` 里优先收起下拉并 `set_input_as_handled()`；菜单开着时按一次 Esc 只关菜单，不会顺便退出室内视图或取消「是否进入」提示。
+  - `_on_save_game` / `_on_load_game` 发出信号前先 `close_more()`，存读档后自动收起菜单。
+- **门禁**：`test_v417_town_map` 225→**241 断言**，26 步门禁全绿（`combined_exit_code=0`，总断言 **4819**，0 `SCRIPT ERROR`）。`scripts/combat/`、`data/`、`.tscn` 与双轨存档零改动。
 
 ---
 
