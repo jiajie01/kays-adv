@@ -86,3 +86,4 @@
 - 2027-01-01 | V4-22 | 0d83c0d | 0 | 跨机器运行脚本与门禁自举（详见 V0.4 台账 V4-22）：`tools/find_godot.sh` 自动发现任意 Godot 4.x（GODOT_BIN → PATH → 常见安装目录），三个入口脚本不再写死本机路径；门禁新增 `project_import` 前置导入（新克隆缺 `.godot` 缓存自举）；`test_v407` hitstop 墙钟脆弱断言修复；25 步门禁全绿总断言 4584，`scripts/combat/` 零改动
 - 2027-01-01 | V4-23 | 043f143 | 0 | TownHub 布局与视觉层级重构（详见 V0.4 台账 V4-23）：顶栏拆分/委托板折叠/主动作坞次级菜单，`UiTheme` 增量胶囊与气泡样式，4 处测试契约同步；25 步门禁全绿总断言 4584，`scripts/combat/` 与存档双轨零改动
 - 2027-01-01 | V4-24 | 0aa5bb1 | 0 | TownHub 地图化重构（详见 V0.4 台账 V4-24）：`TownMap.gd` 地图底图 + 6 建筑锚点 + 状态徽章，`PartyWalker.gd` 小队沿路点行走敲门停顿，`TownHub.gd`/`TownHub.tscn` 接管（缺失美术资产 11 项显式 `res://` 占位）；新增第 26 步门禁 `test_v417_town_map` 136 断言（bit 16777216），`test_o01_visual`/`test_ui_playthrough` 契约同步；26 步门禁全绿总断言 4721，`scripts/combat/`、`GameSession.gd`、`SaveManager.gd` 零改动
+- 2027-01-01 | V4-24P | 827034b | 0 | V4-24 补充收口：城邦界面隐藏全局 `MuteButton` 消除右上角遮挡（离城恢复，音效开关保留在「更多」菜单并同步），`test_v417` 136→142 断言；26 步门禁全绿总断言 4727，`scripts/combat/` 与存档双轨零改动
