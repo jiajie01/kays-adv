@@ -284,7 +284,7 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **`scripts/ui/BattlePreviewController.gd`**（`class_name BattlePreviewController extends RefCounted`）：承载 AT 悬停预览与网格目标预览（`hovered_skill_index` / `last_hovered_skill_index` / `hovered_cell` / `hover_at_tags` / `preview_aoe_cells` / `preview_arrow` / `preview_wall_damage` / `preview_destination`）及 `refresh_at_bar()`、`compute_hover_at_tags()`、`build_preview_queue()`、`apply_target_preview()`、`preview_displacement()`、`preview_qualifies_knock()`、`estimate_moved_tiles()`、`static dir_glyph()`。仅通过宿主 `Object.get()` / `callv()` 读取棋盘、AT 队列、单位快照与技能规格；预览在 `ATQueue` 克隆上推演，绝不写回 `GridBoard` / 真实 `ATQueue` / `unit_states`。
 - **`scripts/ui/BattleFXLayer.gd`**（`class_name BattleFXLayer extends Control`）：通过 `set_script()` 挂到 `BattleScene.tscn` 原有的 `FxLayer` 节点（节点名、全屏 anchors、`z_index=20` 与鼠标穿透不变），承载 `on_combat_event()`、`trigger_hitstop()`、`run_hitstop_batch()`、`start_shake()`、`flash_target_cell()`、`spawn_float_text()`、`spawn_banner()`、`cancel_transients()` 及对应计数/状态（damage / interrupt / hitstop / shake / crit / back_attack / flash / paused tweens）。震屏 tween 作用于宿主的原始 `position` 并在结束时复位（不硬编码零）。
 - **兼容契约**：`BattleScene` 实现 `_get()` / `_set()` 将全部既有下划线预览/FX 属性透明代理到两个子模块，并保留 `_on_combat_event()`、`_apply_target_preview()`、`_current_preview_skill_index()`、`_spawn_float_text()` 等薄转发方法；`EventBus` 连接与所有既有测试调用方式不变，`test_p1_feedback`（27 断言）与 `test_p0_wiring_feedback`（136 断言）逐项通过。
-- **门禁与验证**：新增 `tools/test_v407_refactor_headless.gd`（**112 断言**）接入 `run_headless_checks.sh` 第 19 步（bit `262144`）：校验模块职责与零战斗数学调用、瘦身后行数区间、live `FxLayer` 节点复用与全屏覆盖、`_get`/`_set` 双向代理、悬停预览只读性（棋盘占用/AT 队列/单位快照前后不变）、顿帧冻结飘字与闪白释放、震屏结束、暴击/背击/打断飘字与对称横幅、`reset_battle()` 清理残留 FX 节点。19 步门禁全绿（**2726 断言**，`combined_exit_code=0`，0 SCRIPT ERROR），实机 `--path` 截图与 V4-06 一致无回归。
+- **门禁与验证**：新增 `tools/test_v407_refactor_headless.gd`（**112 断言**）接入 `run_headless_checks.sh` 第 19 步（bit `262144`）：校验模块职责与零战斗数学调用、live `FxLayer` 节点复用与全屏覆盖、`_get`/`_set` 双向代理、悬停预览只读性（棋盘占用/AT 队列/单位快照前后不变）、顿帧冻结飘字与闪白释放、震屏结束、暴击/背击/打断飘字与对称横幅、`reset_battle()` 清理残留 FX 节点。19 步门禁全绿（**2726 断言**，`combined_exit_code=0`，0 SCRIPT ERROR），实机 `--path` 截图与 V4-06 一致无回归。
 
 ### 2.12 多路线迷宫模板、Boss 前恢复点与基础道具（V4-08）
 
@@ -334,7 +334,7 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 
 ### 2.15 战斗交互体验重构：布局重排、统一战斗主题、悬停预览强化与飘字分型（V4-12）
 
-- **不改核心数学**：本批只改表现层 `scripts/ui/`，`scripts/combat/`、`data/` 与 `.tscn` 零改动；`BattleScene.gd` 仍为 1375 行（委托层须保持 1100..1450 行）。
+- **不改核心数学**：本批只改表现层 `scripts/ui/`，`scripts/combat/`、`data/` 与 `.tscn` 零改动；`BattleScene.gd` 仍为 1375 行（V4-28 起该文件的守门口径改为职责断言，不再锁行数区间）。
 - **布局重排**（依据实测 1280×720 探针）：顶部单行薄 HUD `top_panel`（`BattleBanner` 16 号 GOLD 左 + `ActorStatus` 12 号 MUTED 右对齐，文案保留「当前行动：… · 补给 N · 光照 bright/dark（暴击 … / 敌压 ×…）」）→ 单行薄 AT 时间轴 `ATBar`（`PanelContainer`，`summary_label` + 槽位 chip + 右对齐 `highlight_label`，实测高 30px）→ 预览提示行 `PreviewHint`（18px）→ 中央放大 7×3 网格（单元格 `SIZE_EXPAND_FILL`，实测每格 174×126/127px、网格总高约 379px）→ `command_panel`（技能 4 按钮行 + 指令按钮行）→ 底部 `lower`（左「小队态势 / 敌方情报」`make_battle_section` + `_roster_box` 5 行精简行，右战斗记录默认折叠：`_log_label.visible=false`、`▸ 战斗记录` 开关 `_on_toggle_log` 切换 `▾/▸`，展开只显示提示 + 最近 6 行）。当前行动高亮：`_refresh_dashboard` 活跃行 `▶` + 名字 GOLD / 数值 TEXT、非活跃行 MUTED；活跃格金边 3px；`ATBar.setup(order, names, tags, round, active_uid)` 活跃槽 `active` meta + GOLD 槽框。
 - **统一战斗 StyleBoxFlat**：`UiTheme` 新增色板 `BATTLE_PANEL`(0.086,0.114,0.176,0.88) / `BATTLE_PANEL_ALT` / `BATTLE_PANEL_DEEP` / `BATTLE_EDGE` / `BATTLE_EDGE_SOFT` 与 `battle_box()`、`battle_panel_box()`、`battle_slot_box(accent, emphasis)`、`style_battle_button(button, kind, font_size)`（normal/hover/pressed/disabled/focus 五态半透明深蓝灰底 + 1px 细描边，`kind ∈ normal/primary/danger/craft/ally`）、`make_battle_section(parent, title, accent)`。`BattleScene` 所有战斗按钮（普通攻击/3 技能/S 技/防御/暂离/撤退/日志开关）走 `style_battle_button`；顶栏、AT 面板、AT 槽位、指令栏、态势分区走 `battle_panel_box`/`battle_slot_box`/`make_battle_section`，不再调用 `UiTheme.panel_box`。
 - **悬停预览强化**：技能按钮文案在 CP 不足/补给不足时追加 `（CP 不足 x/y）` / `（补给不足 x/y）` 且 `tooltip_text = 无法施放：…`（S 技同理），按钮 `disabled` 逻辑不变。`BattlePreviewController` 新增 `preview_range_cells`（整片可达范围）与 `_apply_skill_range_preview()`：只读遍历 7×3 非 WALL 格合并 `board.get_aoe_cells()` 得 `range_set`，对每格 `UnitView.apply_range_preview(true)` 画青色细高亮（不占 ◎ 前缀）；`push_distance != 0` 时对范围内存活非己单位调 `preview_displacement` 画 `dir_glyph` 箭头 + 落点青色 `preview_is_destination` + 撞墙估算 `round(atk × COLLISION_DAMAGE_RATIO)`。`skill_hover_hint(index)` 输出「技能预览：名（CP n / 推/拉格数）· 悬停目标格查看精确范围/推拉与 AT 影响」并追加补给不足/应急降格/透支强开/CP 不足原因；`refresh_at_bar` 把受影响 AT 槽位 tag 传入 `ATBar.setup`，`preview_at_tooltip` 追加补给不足提示。格子悬停仍走 `apply_target_preview` 精确 AoE `◎` 环、背击 ×1.25、推拉箭头/落点/撞墙预估并在 `desc` 追加补给降格/透支/不足文案；unhover 清除范围高亮、`preview_range_cells` 与提示。
@@ -366,6 +366,14 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **V4-16 双城市集差异、城邦背景与侧车购买账本**：`ItemCatalog.MARKET_STOCK` 定义城 A（便携干粮、战地包扎）与城 B（商队口粮、清心薰香、城邦宴会、星砂护符）差异化商品与限购次数，`market_item_def`/`buy_market_offer` 提供统一购买与效果结算入口；`GameSession.market_purchases` 记录本轮已购次数（Cycle Local，轮回重置清空），并由 `SaveManager` 侧车读写；`TownHub` 头部行内嵌 `TownBgPreview`（城 A/B 切换 `bg_town_a/b.png`）并保留左侧标题，下方新增单行市集按钮栏，日志区压缩内联以保持 1280×720 内零越界；新增 `tools/test_v416_town_market_headless.gd`（**131 断言**）作为门禁第 24 步（bit `8388608`）。
 - **V4-17 模拟器修正与第 3 人提案**：`tools/balance_sim.gd` 矩阵 `avgHp` 改为胜局存活 HP 均值百分比（`(100.0 * sum_surv_hp / wins) if wins > 0 else 0.0`）；新增 `docs/THIRD_COMPANION_PROPOSAL.md`（仅提案文档，未实装第 3 同伴；实装需同步调整锁定双人队伍的现有测试与 `scaling_for(3)`）。
 - **视觉复查与门禁**：真机 1280×720 截图复查确认认错立绘切换与「·认错」标签、城邦标题左对齐+背景缩略图居中排布、Boss 战无残留横幅、缺 CP 角标完整落在按钮内部；`run_headless_checks.sh` 扩展为 **24 步门禁**，全绿（`combined_exit_code=0`，0 `SCRIPT ERROR`），23 个测试日志总断言 **4356**（另有 `import_skills` 校验通过），资产校验 `PASS=25 WARN=8 FAIL=0`。`scripts/combat/` 与核心技能数值保持零改动。
+
+### 2.19 技术债收口：委托目录单一源、`TownHub.gd` 模块拆分与职责断言（V4-28）
+
+- **委托目录单一源（消除双写）**：新增 `scripts/resources/QuestCatalog.gd`（`class_name QuestCatalog extends RefCounted`），把原先写在 `GameSession._init_quest_templates()` 里的 10 个 `QuestData` 全量迁入 `build_templates()`（逐字段一致），并派生 `quest_ids()`（`PackedStringArray`，供路由校验/测试比对，不再手抄 id 列表）、`has_quest()` 与 `find_template()`。`GameSession._init_quest_templates()` 退化为一行 `QuestCatalog.build_templates()`；`scripts/dungeon/RouteTemplates.gd` 删除手抄的 `KNOWN_QUEST_IDS` 常量，改调 `QuestCatalog.has_quest(qid)`。新增委托只需改 `QuestCatalog` 一处，`data/` 模板与存档键不变。
+- **`TownHub.gd` 拆分为四个文件（节点名与调用契约零变化）**：沿用 V4-07 `BattleScene` 的委托层写法，`TownHub.gd` 由 **1283 行 / 54 函数**瘦身为 ~516 行的薄委托层，只保留屏幕状态（地图/楼层/门停顿/选中建筑）、地图行走状态机、室内外可见性与全部按钮回调；表现层拆入 `scripts/ui/TownHubHud.gd`（`class_name TownHubHud`，顶栏行 + 资源胶囊 + `TownBgPreview` + 队伍精灵条 + 日志条 + `TownDock` 主按钮与「更多」折叠菜单，含 `toggle_more()`/`toggle_sound()`）、`scripts/ui/TownHubInterior.gd`（`class_name TownHubInterior`，「是否进入」提示卡 + 建筑室内外壳与立绘/占位 + 递归 `set_panel_visible()`）、`scripts/ui/TownHubPanels.gd`（`class_name TownHubPanels`，6 个功能面板与 `refresh_quest_board`/`refresh_facilities`/`refresh_church`/`refresh_inn`/`refresh_house`/`refresh_gate`/`refresh_market`）。三个模块只持 Presentation，不触碰 `data/` 与 `scripts/combat/`。
+- **兼容契约**：`TownHub` 实现 `_get()` 将旧下划线字段（`_quest_box` / `_market_title_label` / `_interior_panel` / `_enter_prompt` 等）透明代理到三个模块；模块各自提供 `get_legacy(name)` 并在**每次查询时重建映射**，因此 `refresh()` 中重建的节点（市集标题、折叠开关状态）不会读到过期引用。节点名（`TownDock` / `TownSoundButton` / `TownBgPreview` / `InnRestButton` / `EnterPrompt` / `InteriorArtFrame` 等）、meta 键（`building_id` / `asset_path` / `offer_id`）与外部调用（`MainController` 只调 `refresh()` 与 `set("session", …)`）全部不变。
+- **行数契约改为职责断言**：`tools/test_v407_refactor_headless.gd` 删除 `BattleScene.gd` 的 1100..1450 行硬区间，改为按职责断言——`BattleScene` 源码不含 `create_tween(` / `preview_order(`，`BattleFXLayer` 含 `create_tween(`，`BattlePreviewController` 含 `preview_order(`；文件再增长时不会再因为「多写两行」触发门禁红灯，而职责越界仍会立刻失败。
+- **门禁**：`test_v407` 214→**217 断言**（−1 行数断言 +4 职责断言），`test_dungeon` 270→**272 断言**（`QuestCatalog` id 与模板数一致性、全覆盖、`has_quest` 正/负例；`test_v416_town_market` 保持 131 断言）。26 步门禁全绿（`combined_exit_code=0`，0 `SCRIPT ERROR`，总断言 **4777**）。`scripts/combat/`、`data/`、`.tscn` 与存档双轨零改动。
 
 ---
 
@@ -413,14 +421,14 @@ res://
 ├── data/skills/mvp_skills.json     # 技能静态配置源（由脚本批量导成 .tres）
 ├── data/encounters/encounters.json # V4-02 普通遭遇配置表（敌人 + 地形）
 ├── scripts/
-│   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd
+│   ├── resources/                  # QuestData.gd / CycleStateData.gd / SkillData.gd / QuestCatalog.gd（委托模板单一源）
 │   ├── combat/                     # ATQueue.gd / GridBoard.gd / CombatResolver.gd / EncounterTable.gd / PartyFormation.gd / EnemyIntentSystem.gd（纯 RefCounted）
 │   ├── dungeon/                    # LightSystem.gd / CampResolver.gd / RouteTemplates.gd / ItemCatalog.gd（纯 RefCounted）
-│   └── ui/                         # GameSession.gd / BattleScene.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / UiTheme.gd / UnitView.gd / ATBar.gd / DungeonMap.gd / CampView.gd
+│   └── ui/                         # GameSession.gd / BattleScene.gd、TownHub.gd（瘦身为委托层）/ BattlePreviewController.gd / BattleFXLayer.gd / TownHubHud.gd / TownHubInterior.gd / TownHubPanels.gd / UiTheme.gd / UnitView.gd / ATBar.gd / DungeonMap.gd / CampView.gd
 ├── scenes/                         # 按“大循环层”隔离：main / town / dungeon / battle / cycle
 ├── tools/                          # import_skills.gd / balance_sim.gd / test_combat_headless.gd / test_v408_route_items_headless.gd / test_v409_full_cycle_headless.gd / test_v410_headless.gd / test_v413_intercity_headless.gd
 ├── docs/                           # DESIGN_DOC.md / CHARACTER_MINGYUE.md / WORKBUDDY_TASK_LEDGER.md
-├── run_headless_checks.sh          # 一键无头门禁（24 步；位掩码见脚本尾部说明）
+├── run_headless_checks.sh          # 一键无头门禁（26 步；位掩码见脚本尾部说明）
 └── run_game.sh / run_game.cmd      # 一键启动真机窗口（Git Bash / Windows 双击；GODOT_BIN 可覆盖）
 ```
 
