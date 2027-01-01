@@ -2,113 +2,174 @@ class_name DungeonStage
 extends Control
 
 ## V4-37 (dungeon forest scroll): clipped, layered side-scrolling exploration stage.
-## Presentation only — reads roster / route nodes / current node and renders
-## layered forest plates, a continuous ground strip, standing party sprites and
-## the forward encounter silhouette. Directional input (←/→ and A/D) moves the
-## presentation scroll only: it never touches the session node, day, supplies or
-## route graph. `DungeonMap` owns every business transition and calls
-## `move_to_waypoint()` once it has committed one.
+## Presentation only — reads roster / route nodes / current node and renders a
+## seamless multi-layer scroll of forest / ruins / cave / swamp plates, a
+## continuing ground strip, standing party sprites with foot dust and the forward
+## encounter silhouette. Directional input (←/→ and A/D) moves the *presentation*
+## scroll only: it never touches the session node, day, supplies or route graph.
+## `DungeonMap` owns every business transition, listens to `encounter_reached` and
+## calls `move_to_waypoint()` once it has committed one.
+
+## The only business signal this stage emits: the forward hostile encounter point
+## was reached by presentation scrolling.
+signal encounter_reached(node_index: int)
 
 ## --- art hooks (existing dungeon art only; every load fails soft) ---
 const BG_DIR: String = "res://assets/dungeon/backgrounds/"
 const ENEMY_DIR: String = "res://assets/battle/enemies/"
 const FRAME_RECT: Rect2 = Rect2(0, 0, 64, 64)
+const DEFAULT_BG_KEY: String = "bg_forest_1"
+const FAR_PLATE_KEY: String = "bg_forest_4"
 ## Kind -> plate used when a route node carries no explicit bg_key (seed 0 keeps
 ## the bare RouteTemplates nodes, whose scenery key is empty).
 const KIND_BG_KEYS: Dictionary = {
-	&"town": "bg_town_a", &"battle": "bg_forest_1", &"crossroad": "bg_crossroad",
+	&"town": "bg_crossroad", &"battle": "bg_forest_1", &"crossroad": "bg_crossroad",
 	&"camp": "bg_forest_2", &"treasure": "bg_ruins_1", &"shrine": "bg_ruins_2",
 	&"boss": "bg_cave", &"exit": "bg_forest_4",
 }
+## Fixed biome loop mixed into every route strip so the scroll always carries
+## forest + ruins + cave + swamp plates, whatever the current route looks like.
+const BIOME_CYCLE: Array[String] = [
+	"bg_forest_1", "bg_forest_3", "bg_ruins_1", "bg_swamp_1", "bg_forest_2",
+	"bg_cave", "bg_cave_2", "bg_ruins_2", "bg_crossroad", "bg_forest_4",
+]
 const HOSTILE_KINDS: Array[StringName] = [&"battle", &"boss"]
 const ENEMY_FILES: Dictionary = {
 	&"battle": "goblin.png",
 	&"boss": "boss_warden.png",
 }
+const MINION_FILES: Array[String] = ["goblin_slinger.png", "goblin_shield.png"]
 
-## --- scroll geometry ---
-const MIN_VIEW_SIZE: Vector2 = Vector2(480.0, 240.0)
+## --- scroll geometry (world pixels) ---
+const MIN_VIEW_SIZE: Vector2 = Vector2(64.0, 64.0)
 ## World distance between two route node anchors; the camera converges on them.
 const NODE_SPACING: float = 420.0
-const WORLD_MARGIN: float = 160.0
+const WORLD_MARGIN: float = 520.0
 ## Presentation scroll travelled by one ←/→ (A/D) press, and how far the party
 ## may walk away from the node anchor before the stage clamps it.
 const WALK_STEP: float = 40.0
 const WALK_RANGE: float = 220.0
-const PARTY_LANE_RATIO: float = 0.30
-const PARTY_DRIFT: float = 0.35
+## Forward distance from the node anchor that marks the hostile encounter point,
+## plus the distance at which the enemy silhouettes start to glow.
+const ENCOUNTER_TRIGGER_DISTANCE: float = 200.0
+const ENCOUNTER_HIGHLIGHT_RANGE: float = 120.0
+const SCROLL_SPEED: float = 240.0
 const SCROLL_SETTLE_SPEED: float = 520.0
 const WALK_HOLD: float = 0.18
+const PARTY_LANE_RATIO: float = 0.28
+const PARTY_DRIFT: float = 0.22
 
-## --- layer composition (two differently scrolling plates + continuing ground) ---
-const PLATE_ASPECT: float = 4.0
-const FAR_TILE_MIN_WIDTH: float = 480.0
-const GROUND_TILE_MIN_WIDTH: float = 192.0
-const MID_HEIGHT_RATIO: float = 0.88
-const GROUND_HEIGHT_RATIO: float = 0.24
+## --- layer composition ---
 const FAR_PARALLAX: float = 0.25
 const MID_PARALLAX: float = 0.55
 const GROUND_PARALLAX: float = 1.0
-const FAR_TINT: Color = Color(0.30, 0.36, 0.44, 0.92)
-const MID_TINT: Color = Color(0.76, 0.82, 0.88, 1.0)
+const FAR_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
+const MID_TINT: Color = Color(0.74, 0.80, 0.86, 1.0)
 const GROUND_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
-const SILHOUETTE_ON: Color = Color(0.16, 0.18, 0.23, 0.95)
+const BACKDROP_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
+const MIST_ALPHA: float = 0.16
+
+## --- encounter cue ---
+const SILHOUETTE_ON: Color = Color(0.14, 0.20, 0.24, 0.92)
+const SILHOUETTE_HIGHLIGHT: Color = Color(0.95, 0.62, 0.22, 1.0)
 const SILHOUETTE_FOG: Color = Color(0.20, 0.24, 0.30, 0.34)
+const HINT_COLOR: Color = Color("#D9A441")
+const BADGE_BG: Color = Color("#13222A")
+const BADGE_BORDER: Color = Color("#D9A441")
 
 ## --- party standing sprites ---
 const SPRITE_SCALE: float = 2.0
 const SPRITE_PITCH: float = 84.0
-const PARTY_BASELINE_RATIO: float = 0.80
-const WALK_STATE: StringName = &"run"
+const PARTY_BASELINE_RATIO: float = 0.78
+const RUN_STATE: StringName = &"run"
 const IDLE_STATE: StringName = &"idle"
+
+## --- foot dust ---
+const DUST_POOL: int = 16
+const DUST_LIFETIME: float = 0.38
+const DUST_INTERVAL: float = 0.06
+const DUST_SIZE: Vector2 = Vector2(14.0, 10.0)
+const DUST_COLOR: Color = Color(0.68, 0.62, 0.50, 0.55)
+
+## Any tile whose `world_slot` still equals this sentinel has never been drawn.
+const SLOT_SENTINEL: int = -2147483648
 
 var _roster: Array = []
 var _nodes: Array[Dictionary] = []
 var _encounter_text: String = ""
-## Presentation-only state exposed by `stage_state()`.
+var _strip_keys: Array[String] = []
 var _waypoint_index: int = -1
 var _party_facing: int = 1
+var _party_state: StringName = IDLE_STATE
 var _scroll_x: float = 0.0
 var _target_scroll_x: float = 0.0
 var _animating: bool = false
 var _walk_hold: float = 0.0
-var _mid_bg_key: String = ""
-var _far_bg_key: String = ""
 var _encounter_hostile: bool = false
-var _layout_signature: String = ""
+var _encounter_latched: bool = false
+var _held_dirs: Dictionary = {}
 
-var _far_layer: Control = null
-var _mid_layer: Control = null
-var _ground_layer: Control = null
-var _party_layer: Control = null
+var _base_backdrop: TextureRect = null
+var _rig_nodes: Dictionary = {}
+var _mist_overlay: TextureRect = null
+var _party_rig: Control = null
+var _foot_dust: Control = null
 var _encounter_layer: Control = null
-var _fog_overlay: TextureRect = null
+var _encounter_group: Control = null
 var _encounter_silhouette: TextureRect = null
+var _encounter_minion_left: TextureRect = null
+var _encounter_minion_right: TextureRect = null
+var _encounter_badge: PanelContainer = null
 var _encounter_hint: Label = null
 var _party_sprites: Array[PixelUnitSprite] = []
+var _plate_cache: Dictionary = {}
+var _enemy_cache: Dictionary = {}
+var _dust_particles: Array[TextureRect] = []
+var _dust_life: PackedFloat32Array = PackedFloat32Array()
+var _dust_velocity: Array[Vector2] = []
+var _dust_clock: float = 0.0
+var _dust_cursor: int = 0
+var _dust_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 static var _ground_strip_cache: Texture2D = null
+static var _dust_texture_cache: Texture2D = null
+static var _mist_texture_cache: Texture2D = null
+static var _fog_texture_cache: Texture2D = null
 
 
 func _ready() -> void:
 	_build_skeleton()
+	_dust_rng.seed = 0x44554455
 	_apply_presentation()
 
 
 func _process(delta: float) -> void:
-	if _walk_hold > 0.0:
-		_walk_hold = maxf(0.0, _walk_hold - delta)
-		if _walk_hold <= 0.0:
-			_play_party_state(IDLE_STATE, true)
 	if _animating:
 		advance_scroll(delta)
+		return
+	if is_visible_in_tree() and not _held_dirs.is_empty():
+		var net := _net_held_direction()
+		if net != 0:
+			advance_directional_scroll(net, delta)
+	_tick_effects(delta)
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_RESIZED or what == NOTIFICATION_VISIBILITY_CHANGED:
-		if _far_layer == null:
-			return
-		_apply_presentation()
+	match what:
+		NOTIFICATION_RESIZED:
+			if _party_rig == null or not is_instance_valid(_party_rig):
+				return
+			_apply_presentation()
+		NOTIFICATION_VISIBILITY_CHANGED:
+			if _rig_nodes.is_empty():
+				return
+			if not is_visible_in_tree():
+				_release_held_dirs()
+			_apply_presentation()
+		NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			if _rig_nodes.is_empty():
+				return
+			_release_held_dirs()
 
 
 ## ---------- public interface ----------
@@ -116,60 +177,59 @@ func _notification(what: int) -> void:
 
 ## Bind the stage to a freshly entered exploration state; snaps to `current_node`.
 func setup(roster: Array, nodes: Array[Dictionary], current_node: int, encounter_text: String) -> void:
-	_apply_state(roster, nodes, current_node, encounter_text)
-	_party_facing = 1
-	_apply_party_facing()
-	_snap_to_waypoint()
-	_play_party_state(IDLE_STATE, true)
+	_bind_state(roster, nodes, current_node, encounter_text)
 
 
 ## Re-anchor from session state after a route change, battle return or splice.
+## The party always re-enters facing right so setup/refresh stay consistent.
 func refresh_stage(roster: Array, nodes: Array[Dictionary], current_node: int, encounter_text: String) -> void:
-	_apply_state(roster, nodes, current_node, encounter_text)
-	_apply_party_facing()
-	_snap_to_waypoint()
-	_play_party_state(IDLE_STATE, true)
+	_bind_state(roster, nodes, current_node, encounter_text)
 
 
-## Update the forward cue while the stage animates; the encounter text belongs
-## to the caller, so a business step can refresh it without re-anchoring.
+## Update the forward cue without touching the scroll, waypoint or anchor.
 func set_encounter_text(text: String) -> void:
 	_encounter_text = text
 	_refresh_encounter()
 
 
 ## Animate the scroll onto the node anchor after the business step committed.
+## Never swaps whole background plates: only the target scroll moves, and the
+## edge tiles recycle themselves as the layers slide.
 func move_to_waypoint(index: int, immediate: bool = false) -> void:
-	if _nodes.is_empty():
-		return
-	_waypoint_index = clampi(index, 0, _nodes.size() - 1)
-	_refresh_scenery()
+	_build_skeleton()
+	_waypoint_index = clampi(index, 0, maxi(0, _nodes.size() - 1))
+	_encounter_latched = false
 	_refresh_encounter()
 	_target_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
 	_walk_hold = WALK_HOLD
-	_play_party_state(WALK_STATE, true)
+	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
 	if immediate or not is_inside_tree():
 		_scroll_x = _target_scroll_x
 		_animating = false
 	else:
+		_scroll_x = clampf(_scroll_x, _scroll_min(), _scroll_max())
 		_animating = true
 	_apply_presentation()
 
 
 ## Deterministic stepper for the waypoint animation (also driven by `_process`).
+## The settle itself never emits `encounter_reached`: it converges onto the node
+## anchor, which sits below the encounter trigger distance by construction.
 func advance_scroll(delta: float) -> void:
-	if not _animating or delta <= 0.0:
+	if delta <= 0.0:
 		return
-	var step := SCROLL_SETTLE_SPEED * delta
-	var gap := _target_scroll_x - _scroll_x
-	if absf(gap) <= step:
-		_scroll_x = _target_scroll_x
-		_animating = false
-		_walk_hold = 0.0
-		_play_party_state(IDLE_STATE, true)
-	else:
-		_scroll_x += signf(gap) * step
-	_apply_presentation()
+	if _animating:
+		var step := SCROLL_SETTLE_SPEED * delta
+		var gap := _target_scroll_x - _scroll_x
+		if absf(gap) <= step:
+			_scroll_x = _target_scroll_x
+			_animating = false
+			_walk_hold = 0.0
+			_set_party_state(IDLE_STATE, _party_state != IDLE_STATE)
+		else:
+			_scroll_x += signf(gap) * step
+		_apply_presentation()
+	_tick_effects(delta)
 
 
 ## Presentation-only directional step (-1 left, +1 right). Returns false for 0.
@@ -179,24 +239,48 @@ func step_direction(direction: int) -> bool:
 	_animating = false
 	_party_facing = 1 if direction > 0 else -1
 	_apply_party_facing()
-	_scroll_x = clampf(_scroll_x + float(direction) * WALK_STEP, _scroll_min(), _scroll_max())
+	var before := _scroll_x
+	_scroll_x = clampf(_scroll_x + float(signi(direction)) * WALK_STEP, _scroll_min(), _scroll_max())
+	var moved := _scroll_x - before
 	_walk_hold = WALK_HOLD
-	_play_party_state(WALK_STATE, true)
+	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
+	if absf(moved) > 0.01:
+		_dust_clock = 0.0
+		_spawn_dust(2)
+		if direction > 0:
+			_check_encounter_trigger()
+	_apply_presentation()
+	return true
+
+
+## Held-key continuous scroll: same facing / walk state / dust / encounter rules
+## as `step_direction`, with speed-proportional displacement.
+func advance_directional_scroll(direction: int, delta: float) -> bool:
+	if direction == 0:
+		return false
+	var dir := 1 if direction > 0 else -1
+	_animating = false
+	_party_facing = dir
+	_apply_party_facing()
+	var before := _scroll_x
+	_scroll_x = clampf(_scroll_x + float(dir) * SCROLL_SPEED * maxf(0.0, delta), _scroll_min(), _scroll_max())
+	var moved := _scroll_x - before
+	_walk_hold = WALK_HOLD
+	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
+	if absf(moved) > 0.01 and dir > 0:
+		_check_encounter_trigger()
 	_apply_presentation()
 	return true
 
 
 func stage_state() -> Dictionary:
 	var view := _view_size()
-	var offsets: Dictionary = {
-		"far": _layer_offset(_far_layer, FAR_PARALLAX),
-		"mid": _layer_offset(_mid_layer, MID_PARALLAX),
-		"ground": _layer_offset(_ground_layer, GROUND_PARALLAX),
-	}
 	var feet: Array[Vector2] = []
 	for sprite in _party_sprites:
 		if is_instance_valid(sprite):
-			feet.append(sprite.position + foot_local())
+			# PartyStageRig sits at (0,0) inside GroundScrollRig, so sprite-local
+			# foot points already are stage-local coordinates.
+			feet.append(sprite.position + sprite.get_foot_anchor())
 	return {
 		"scroll_x": _scroll_x,
 		"scroll_min": _scroll_min(),
@@ -208,31 +292,99 @@ func stage_state() -> Dictionary:
 		"party_facing": _party_facing,
 		"party_count": _party_sprites.size(),
 		"node_count": _nodes.size(),
+		"next_node_index": _next_node_index(),
 		"view_size": view,
-		"layer_offsets": offsets,
+		"layer_offsets": {
+			"far": _layer_offset(&"far"),
+			"mid": _layer_offset(&"mid"),
+			"ground": _layer_offset(&"ground"),
+		},
 		"party_foot_positions": feet,
 		"party_baseline_y": _party_baseline(view),
 		"encounter_text": _encounter_text,
-		"encounter_hostile": _encounter_hostile,
-		"next_node_index": _next_node_index(),
+		"encounter_hostile": _has_hostile_ahead(),
+		"encounter_highlight": _encounter_highlight(),
+		"encounter_remaining": _encounter_remaining(),
+		"dust_active": _dust_active(),
+		"mid_bg_key": _mid_center_key(),
+		"strip_keys": _strip_keys,
+		"party_state": String(_party_state),
 	}
 
 
-## ---------- stage-local keyboard input (presentation only) ----------
+## ---------- keyboard input (presentation only) ----------
+
+
+func _input(event: InputEvent) -> void:
+	if not _can_accept_input():
+		return
+	if not _handle_direction_event(event):
+		return
+	var viewport := get_viewport()
+	if viewport != null:
+		# Stop the GUI focus navigation from eating ←/→ (and from re-dispatching
+		# the same key into `_unhandled_key_input`, which would step twice).
+		viewport.set_input_as_handled()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not is_visible_in_tree():
+	if not _can_accept_input():
 		return
-	var key_event := event as InputEventKey
-	if key_event == null or not key_event.pressed or key_event.echo:
-		return
-	var direction := direction_for_key(key_event)
-	if not step_direction(direction):
+	if not _handle_direction_event(event):
 		return
 	var viewport := get_viewport()
 	if viewport != null:
 		viewport.set_input_as_handled()
+
+
+func _can_accept_input() -> bool:
+	if not is_inside_tree() or not is_visible_in_tree():
+		return false
+	var viewport := get_viewport()
+	if viewport == null:
+		return false
+	var focus := viewport.gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit:
+		return false
+	return true
+
+
+## Maps the event onto a directional walk; returns true when it was consumed.
+func _handle_direction_event(event: InputEvent) -> bool:
+	var key_event := event as InputEventKey
+	if key_event != null:
+		var direction := direction_for_key(key_event)
+		if direction == 0:
+			if key_event.is_action(&"ui_left"):
+				direction = -1
+			elif key_event.is_action(&"ui_right"):
+				direction = 1
+		if direction == 0:
+			return false
+		var hold_key := "k:%d" % _key_identity(key_event)
+		if key_event.pressed and not key_event.echo:
+			_held_dirs[hold_key] = direction
+			step_direction(direction)
+		elif not key_event.pressed:
+			_held_dirs.erase(hold_key)
+		return true
+	var action_event := event as InputEventAction
+	if action_event != null:
+		var action_dir := 0
+		if action_event.action == &"ui_left":
+			action_dir = -1
+		elif action_event.action == &"ui_right":
+			action_dir = 1
+		if action_dir == 0:
+			return false
+		var action_key := "a:%s" % String(action_event.action)
+		if action_event.pressed:
+			_held_dirs[action_key] = action_dir
+			step_direction(action_dir)
+		else:
+			_held_dirs.erase(action_key)
+		return true
+	return false
 
 
 ## Shared key -> direction table (←/→ arrows plus A/D).
@@ -246,27 +398,53 @@ static func direction_for_key(event: InputEventKey) -> int:
 	return 0
 
 
+func _key_identity(event: InputEventKey) -> int:
+	return int(event.physical_keycode) if int(event.physical_keycode) != 0 else int(event.keycode)
+
+
+func _net_held_direction() -> int:
+	var sum := 0
+	for key in _held_dirs:
+		sum += int(_held_dirs[key])
+	if sum > 0:
+		return 1
+	if sum < 0:
+		return -1
+	return 0
+
+
+func _release_held_dirs() -> void:
+	_held_dirs.clear()
+	if _party_state != IDLE_STATE:
+		_set_party_state(IDLE_STATE, true)
+
+
 ## ---------- state binding ----------
 
 
-func _apply_state(roster: Array, nodes: Array[Dictionary], current_node: int, encounter_text: String) -> void:
+func _bind_state(roster: Array, nodes: Array[Dictionary], current_node: int, encounter_text: String) -> void:
 	_build_skeleton()
+	_dust_rng.seed = 0x44554455
 	_roster = roster.duplicate()
 	_nodes = nodes.duplicate()
 	_waypoint_index = -1 if _nodes.is_empty() else clampi(current_node, -1, _nodes.size() - 1)
 	_encounter_text = encounter_text
-	_far_bg_key = _far_key_for_nodes()
-	_refresh_scenery()
+	_encounter_latched = false
+	_held_dirs.clear()
+	var previous_strip := _strip_keys
+	_build_strip_keys()
+	if previous_strip != _strip_keys:
+		_invalidate_plate_slots()
 	_rebuild_party()
 	_refresh_encounter()
-	_apply_presentation()
-
-
-func _snap_to_waypoint() -> void:
-	_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
-	_target_scroll_x = _scroll_x
+	_party_facing = 1
+	_apply_party_facing()
 	_animating = false
 	_walk_hold = 0.0
+	_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
+	_target_scroll_x = _scroll_x
+	_clear_dust()
+	_set_party_state(IDLE_STATE, true)
 	_apply_presentation()
 
 
@@ -274,256 +452,504 @@ func _snap_to_waypoint() -> void:
 
 
 func _build_skeleton() -> void:
-	if _far_layer != null and is_instance_valid(_far_layer):
+	_sync_root_flags()
+	if _base_backdrop != null and is_instance_valid(_base_backdrop):
 		return
-	clip_contents = true
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var base := ColorRect.new()
-	base.name = "StageBase"
-	base.color = Color(0.035, 0.055, 0.085, 1.0)
-	base.set_anchors_preset(Control.PRESET_FULL_RECT)
-	base.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(base)
-	_far_layer = _make_layer(&"FarScrollLayer")
-	_mid_layer = _make_layer(&"MidScrollLayer")
-	_ground_layer = _make_layer(&"GroundScrollLayer")
-	_fog_overlay = TextureRect.new()
-	_fog_overlay.name = "StageDepthFog"
-	_fog_overlay.texture = _fog_texture()
-	_fog_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_fog_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_fog_overlay.stretch_mode = TextureRect.STRETCH_SCALE
-	_fog_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_fog_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_fog_overlay)
-	_party_layer = _make_layer(&"StagePartyLayer")
-	_encounter_layer = _make_layer(&"StageEncounterLayer")
-	_build_encounter_children()
+	var view := _view_size()
+	_base_backdrop = TextureRect.new()
+	_base_backdrop.name = "StageBaseBackdrop"
+	_base_backdrop.texture = _backdrop_texture()
+	_base_backdrop.modulate = BACKDROP_TINT
+	_base_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_base_backdrop.stretch_mode = TextureRect.STRETCH_SCALE
+	_base_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_base_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_base_backdrop.position = Vector2.ZERO
+	_base_backdrop.size = view
+	add_child(_base_backdrop)
 
-
-func _make_layer(layer_name: StringName) -> Control:
-	var layer := Control.new()
-	layer.name = String(layer_name)
-	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(layer)
-	return layer
-
-
-func _build_encounter_children() -> void:
-	if _encounter_layer == null:
-		return
-	_encounter_silhouette = TextureRect.new()
-	_encounter_silhouette.name = "EncounterSilhouette"
-	_encounter_silhouette.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_encounter_silhouette.offset_left = -88.0
-	_encounter_silhouette.offset_top = 18.0
-	_encounter_silhouette.offset_right = -18.0
-	_encounter_silhouette.offset_bottom = 94.0
-	_encounter_silhouette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_encounter_silhouette.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_encounter_silhouette.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_encounter_silhouette.modulate = SILHOUETTE_ON
-	_encounter_silhouette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_encounter_layer.add_child(_encounter_silhouette)
-	_encounter_hint = Label.new()
-	_encounter_hint.name = "EncounterHint"
-	_encounter_hint.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_encounter_hint.offset_left = -260.0
-	_encounter_hint.offset_top = 98.0
-	_encounter_hint.offset_right = -18.0
-	_encounter_hint.offset_bottom = 124.0
-	_encounter_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_encounter_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_encounter_hint.clip_text = true
-	_encounter_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	_encounter_hint.add_theme_constant_override("outline_size", 3)
-	_encounter_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_encounter_layer.add_child(_encounter_hint)
+	_build_rig(&"far", "FarScrollRig", FAR_PARALLAX)
+	_build_rig(&"mid", "MidScrollRig", MID_PARALLAX)
+	_build_mist_overlay()
+	_build_rig(&"ground", "GroundScrollRig", GROUND_PARALLAX)
+	_build_party_rig()
+	_build_encounter_layer()
 	_refresh_encounter()
 
 
-## ---------- scenery layers ----------
+func _sync_root_flags() -> void:
+	clip_contents = true
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 
-func _refresh_scenery() -> void:
-	_mid_bg_key = _bg_key_for_node(_node_at(maxi(_waypoint_index, 0)))
-	if _mid_bg_key.is_empty():
-		_mid_bg_key = _far_bg_key
-	_apply_presentation()
+func _build_rig(kind: StringName, rig_name: String, rate: float) -> void:
+	var rig := Control.new()
+	rig.name = rig_name
+	rig.position = Vector2.ZERO
+	rig.size = _view_size()
+	rig.clip_contents = true
+	rig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rig.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	rig.set_meta("parallax_rate", rate)
+	rig.set_meta("tile_serial", 0)
+	add_child(rig)
+	_rig_nodes[kind] = rig
 
 
-func _far_key_for_nodes() -> String:
-	var key := _bg_key_for_node(_node_at(0))
-	if key.is_empty() or not ResourceLoader.exists(BG_DIR + key + ".png"):
-		return "bg_forest_1"
-	return key
+func _build_mist_overlay() -> void:
+	_mist_overlay = TextureRect.new()
+	_mist_overlay.name = "StageMistOverlay"
+	_mist_overlay.texture = _mist_overlay_texture()
+	_mist_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_mist_overlay.stretch_mode = TextureRect.STRETCH_SCALE
+	_mist_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_mist_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mist_overlay.modulate = Color(1.0, 1.0, 1.0, MIST_ALPHA)
+	_mist_overlay.position = Vector2.ZERO
+	_mist_overlay.size = _view_size()
+	add_child(_mist_overlay)
+
+
+func _build_party_rig() -> void:
+	var ground := _rig_nodes.get(&"ground") as Control
+	_party_rig = Control.new()
+	_party_rig.name = "PartyStageRig"
+	_party_rig.position = Vector2.ZERO
+	_party_rig.size = _view_size()
+	_party_rig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ground != null:
+		ground.add_child(_party_rig)
+	else:
+		add_child(_party_rig)
+	_foot_dust = Control.new()
+	_foot_dust.name = "FootDustLayer"
+	_foot_dust.position = Vector2.ZERO
+	_foot_dust.size = _view_size()
+	_foot_dust.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_party_rig.add_child(_foot_dust)
+	_build_dust_pool()
+
+
+func _build_dust_pool() -> void:
+	_dust_particles.clear()
+	_dust_velocity.clear()
+	_dust_life = PackedFloat32Array()
+	_dust_life.resize(DUST_POOL)
+	_dust_life.fill(0.0)
+	var tex := dust_texture()
+	for i in range(DUST_POOL):
+		var particle := TextureRect.new()
+		particle.name = "Dust_%d" % i
+		particle.texture = tex
+		particle.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		particle.stretch_mode = TextureRect.STRETCH_SCALE
+		particle.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		particle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		particle.size = DUST_SIZE
+		particle.position = Vector2.ZERO
+		particle.visible = false
+		particle.modulate = Color(DUST_COLOR.r, DUST_COLOR.g, DUST_COLOR.b, 0.0)
+		_foot_dust.add_child(particle)
+		_dust_particles.append(particle)
+		_dust_velocity.append(Vector2.ZERO)
+	_dust_cursor = 0
+
+
+func _build_encounter_layer() -> void:
+	var view := _view_size()
+	_encounter_layer = Control.new()
+	_encounter_layer.name = "StageEncounterLayer"
+	_encounter_layer.position = Vector2.ZERO
+	_encounter_layer.size = view
+	_encounter_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_encounter_layer)
+
+	_encounter_group = Control.new()
+	_encounter_group.name = "EncounterGroup"
+	_encounter_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_encounter_layer.add_child(_encounter_group)
+
+	_encounter_silhouette = _make_silhouette("EncounterSilhouette", str(ENEMY_FILES[&"battle"]))
+	_encounter_minion_left = _make_silhouette("EncounterMinionLeft", MINION_FILES[0])
+	_encounter_minion_right = _make_silhouette("EncounterMinionRight", MINION_FILES[1])
+	_encounter_group.add_child(_encounter_silhouette)
+	_encounter_group.add_child(_encounter_minion_left)
+	_encounter_group.add_child(_encounter_minion_right)
+
+	_encounter_badge = PanelContainer.new()
+	_encounter_badge.name = "EncounterBadge"
+	_encounter_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = BADGE_BG
+	style.border_color = BADGE_BORDER
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 6.0
+	style.content_margin_right = 6.0
+	style.content_margin_top = 3.0
+	style.content_margin_bottom = 3.0
+	_encounter_badge.add_theme_stylebox_override("panel", style)
+	_encounter_layer.add_child(_encounter_badge)
+
+	_encounter_hint = Label.new()
+	_encounter_hint.name = "EncounterHint"
+	_encounter_hint.text = _encounter_text
+	_encounter_hint.add_theme_font_size_override("font_size", 12)
+	_encounter_hint.add_theme_color_override("font_color", HINT_COLOR)
+	_encounter_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_encounter_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_encounter_hint.clip_text = true
+	_encounter_hint.max_lines_visible = 1
+	_encounter_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_encounter_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_encounter_badge.add_child(_encounter_hint)
+
+
+func _make_silhouette(node_name: String, file: String) -> TextureRect:
+	var rect := TextureRect.new()
+	rect.name = node_name
+	rect.texture = _enemy_frame(file)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.modulate = SILHOUETTE_ON
+	return rect
+
+
+## ---------- scenery strips ----------
+
+
+## Route scene keys interleaved with the fixed biome loop: the strip always spans
+## forest, ruins, cave and swamp plates, so scrolling never repeats one plate.
+func _build_strip_keys() -> void:
+	var route_keys: Array[String] = []
+	for node in _nodes:
+		var key := _bg_key_for_node(node)
+		if not key.is_empty() and not route_keys.has(key):
+			route_keys.append(key)
+	var out: Array[String] = []
+	var count := maxi(route_keys.size(), BIOME_CYCLE.size())
+	for i in range(count):
+		if i < route_keys.size():
+			out.append(route_keys[i])
+		out.append(BIOME_CYCLE[i % BIOME_CYCLE.size()])
+	for key in BIOME_CYCLE:
+		if not out.has(key):
+			out.append(key)
+	_strip_keys = out
 
 
 func _bg_key_for_node(node: Dictionary) -> String:
 	if node.is_empty():
 		return ""
 	var key := str(node.get("bg_key", node.get("bg", "")))
-	if key.is_empty():
-		key = str(KIND_BG_KEYS.get(StringName(str(node.get("type", node.get("kind", "")))), ""))
-	return key
+	if not key.is_empty() and ResourceLoader.exists(BG_DIR + key + ".png"):
+		return key
+	var mapped := str(KIND_BG_KEYS.get(_node_kind(node), DEFAULT_BG_KEY))
+	if not ResourceLoader.exists(BG_DIR + mapped + ".png"):
+		return DEFAULT_BG_KEY
+	return mapped
 
 
-func _layout_layers() -> void:
-	if _far_layer == null or not is_instance_valid(_far_layer):
+## Pure function of the world slot: identical slots must always resolve to the
+## same plate, so the strip loops seamlessly in both directions.
+func _plate_key_for_slot(slot: int) -> String:
+	if _strip_keys.is_empty():
+		return DEFAULT_BG_KEY
+	return _strip_keys[posmod(slot, _strip_keys.size())]
+
+
+func _texture_for_slot(kind: StringName, slot: int) -> Texture2D:
+	match kind:
+		&"ground":
+			return ground_strip_texture()
+		&"far":
+			return _plate_texture(FAR_PLATE_KEY)
+		_:
+			return _plate_texture(_plate_key_for_slot(slot))
+
+
+func _slot_plate_key(kind: StringName, slot: int) -> String:
+	match kind:
+		&"ground":
+			return "ground_strip"
+		&"far":
+			return FAR_PLATE_KEY
+		_:
+			return _plate_key_for_slot(slot)
+
+
+func _plate_texture(key: String) -> Texture2D:
+	if _plate_cache.has(key):
+		return _plate_cache[key] as Texture2D
+	var texture: Texture2D = null
+	var path := BG_DIR + key + ".png"
+	if not key.is_empty() and ResourceLoader.exists(path):
+		texture = load(path) as Texture2D
+	if texture == null:
+		texture = _fog_texture()
+	_plate_cache[key] = texture
+	return texture
+
+
+func _backdrop_texture() -> Texture2D:
+	var path := BG_DIR + DEFAULT_BG_KEY + ".png"
+	if ResourceLoader.exists(path):
+		var texture := load(path) as Texture2D
+		if texture != null:
+			return texture
+	return _fog_texture()
+
+
+## ---------- parallax tile pool ----------
+
+
+func _tile_width(kind: StringName, view: Vector2) -> float:
+	match kind:
+		&"far":
+			return maxf(360.0, view.x * 0.5)
+		&"mid":
+			return maxf(360.0, view.x * 0.6)
+		_:
+			return maxf(180.0, view.x * 0.22)
+
+
+func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
+	match kind:
+		&"far":
+			return 0.0
+		&"mid":
+			return 0.0
+		_:
+			return maxf(0.0, baseline - 4.0)
+
+
+func _tile_height(kind: StringName, view: Vector2, baseline: float, tile_y: float) -> float:
+	match kind:
+		&"far":
+			return view.y
+		&"mid":
+			return clampf(baseline + 6.0, 32.0, view.y)
+		_:
+			return maxf(32.0, view.y - tile_y)
+
+
+func _rig_tint(kind: StringName) -> Color:
+	match kind:
+		&"far":
+			return FAR_TINT
+		&"mid":
+			return MID_TINT
+		_:
+			return GROUND_TINT
+
+
+## Fixed pool + off-screen recycling. The pool only grows/shrinks when the view
+## size changes the required tile count; scrolling never rebuilds the layer.
+## Tiles whose world slot is still inside the desired window keep their texture
+## and simply slide; only tiles leaving the window pick up a new plate, and they
+## do so while both their old and new rects sit outside the viewport.
+func _layout_rig(kind: StringName, rig: Control, rate: float) -> void:
+	if rig == null or not is_instance_valid(rig):
 		return
 	var view := _view_size()
-	var signature := "%.1f|%.1f|%s|%s" % [view.x, view.y, _far_bg_key, _mid_bg_key]
-	if signature == _layout_signature:
-		return
-	_layout_signature = signature
-	var mid_h := view.y * MID_HEIGHT_RATIO
-	var plate_w := maxf(FAR_TILE_MIN_WIDTH, mid_h * PLATE_ASPECT)
-	var ground_h := maxf(32.0, view.y * GROUND_HEIGHT_RATIO)
-	var ground_w := maxf(GROUND_TILE_MIN_WIDTH, view.x / 6.0)
-	_fill_layer(_far_layer, _plate_texture(_far_bg_key), plate_w, view.y, 0.0, FAR_TINT)
-	_fill_layer(_mid_layer, _plate_texture(_mid_bg_key), plate_w, mid_h, view.y - mid_h, MID_TINT)
-	_fill_layer(_ground_layer, ground_strip_texture(), ground_w, ground_h,
-		view.y - ground_h + 2.0, GROUND_TINT)
+	var tile_w := _tile_width(kind, view)
+	var baseline := _party_baseline(view)
+	var tile_y := _tile_y(kind, view, baseline)
+	var tile_h := _tile_height(kind, view, baseline, tile_y)
+	var cam := _scroll_x * rate
+	var min_slot := int(floor(cam / tile_w)) - 1
+	var max_slot := int(ceil((cam + view.x) / tile_w)) + 1
+	var pool := int(ceil(view.x / tile_w)) + 4
+	_ensure_tile_pool(rig, pool, tile_w, tile_h, tile_y)
+
+	var kept: Array = []
+	var claimed: Dictionary = {}
+	for child in rig.get_children():
+		var tile := child as TextureRect
+		if tile == null:
+			continue
+		var slot := int(tile.get_meta("world_slot", SLOT_SENTINEL))
+		if slot >= min_slot and slot <= max_slot and not claimed.has(slot):
+			claimed[slot] = tile
+			kept.append(tile)
+
+	var free_slots: Array[int] = []
+	for slot in range(min_slot, max_slot + 1):
+		if not claimed.has(slot):
+			free_slots.append(slot)
+	free_slots.sort()
+
+	var free_tiles: Array = []
+	for child in rig.get_children():
+		var tile := child as TextureRect
+		if tile == null:
+			continue
+		if not kept.has(tile):
+			free_tiles.append(tile)
+	free_tiles.sort_custom(_sort_tiles_by_x)
+
+	var last_cam := float(rig.get_meta("last_cam", cam))
+	var forward := cam >= last_cam
+	var pairs := mini(free_tiles.size(), free_slots.size())
+	for i in range(pairs):
+		var target := free_slots[i]
+		if forward:
+			# Tiles sliding out on the left travel to the right-most free slots,
+			# tiles sliding out on the right travel to the left-most ones.
+			target = free_slots[free_slots.size() - 1 - i]
+		_place_tile(kind, free_tiles[i] as TextureRect, target, tile_w, tile_h, tile_y, cam)
+	for i in range(pairs, free_tiles.size()):
+		# Pool slack stays parked just left of the window, outside the viewport.
+		_place_tile(kind, free_tiles[i] as TextureRect, min_slot - 1 - (i - pairs), tile_w, tile_h, tile_y, cam)
+
+	for child in kept:
+		var tile := child as TextureRect
+		var slot := int(tile.get_meta("world_slot", SLOT_SENTINEL))
+		_slide_tile(kind, tile, slot, tile_w, tile_h, tile_y, cam)
+	rig.set_meta("last_cam", cam)
 
 
-func _fill_layer(layer: Control, texture: Texture2D, tile_w: float, tile_h: float,
-		y: float, tint: Color) -> void:
-	if layer == null:
-		return
-	var view := _view_size()
-	var count := int(ceil(view.x / maxf(1.0, tile_w))) + 2
-	layer.set_meta("tile_width", tile_w)
-	layer.set_meta("tile_height", tile_h)
-	layer.set_meta("rest_y", y)
-	layer.size = Vector2(count * tile_w, tile_h)
-	layer.position = Vector2(0.0, y)
-	_drop_children(layer)
-	for i in range(count):
+func _ensure_tile_pool(rig: Control, pool: int, tile_w: float, tile_h: float, tile_y: float) -> void:
+	var current := _tile_count(rig)
+	while current < pool:
+		var serial := int(rig.get_meta("tile_serial", 0))
 		var tile := TextureRect.new()
-		tile.name = "Tile_%d" % i
-		tile.texture = texture
+		tile.name = "Tile_%d" % serial
+		rig.set_meta("tile_serial", serial + 1)
+		tile.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		tile.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tile.stretch_mode = TextureRect.STRETCH_SCALE
-		tile.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-		tile.modulate = tint
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tile.position = Vector2(i * tile_w, 0.0)
+		tile.set_meta("world_slot", SLOT_SENTINEL)
+		tile.position = Vector2(-100000.0, tile_y)
 		tile.size = Vector2(tile_w, tile_h)
-		layer.add_child(tile)
+		tile.modulate = Color(1.0, 1.0, 1.0, 0.0)
+		rig.add_child(tile)
+		var party := rig.get_node_or_null("PartyStageRig")
+		if party != null:
+			rig.move_child(tile, party.get_index())
+		current += 1
+	while current > pool:
+		var victim: Node = null
+		for child in rig.get_children():
+			if child is TextureRect:
+				victim = child
+		if victim == null:
+			break
+		rig.remove_child(victim)
+		victim.queue_free()
+		current -= 1
+
+
+func _tile_count(rig: Control) -> int:
+	var count := 0
+	for child in rig.get_children():
+		if child is TextureRect:
+			count += 1
+	return count
+
+
+## A route change rebuilds the strip; the live tiles must forget their slots so
+## the next layout re-tints/re-textures them against the new plate sequence.
+func _invalidate_plate_slots() -> void:
+	for kind in _rig_nodes:
+		var rig := _rig_nodes[kind] as Control
+		if rig == null or not is_instance_valid(rig):
+			continue
+		for child in rig.get_children():
+			var tile := child as TextureRect
+			if tile != null:
+				tile.set_meta("world_slot", SLOT_SENTINEL)
+		# A route change is a re-anchor, so the recycling direction restarts flat.
+		rig.set_meta("last_cam", _scroll_x * float(rig.get_meta("parallax_rate", 1.0)))
+
+
+func _sort_tiles_by_x(a: Variant, b: Variant) -> bool:
+	var left := a as Control
+	var right := b as Control
+	if left == null or right == null:
+		return false
+	return left.position.x < right.position.x
+
+
+func _place_tile(kind: StringName, tile: TextureRect, slot: int, tile_w: float,
+		tile_h: float, tile_y: float, cam: float) -> void:
+	if tile == null:
+		return
+	var previous := int(tile.get_meta("world_slot", SLOT_SENTINEL))
+	tile.set_meta("world_slot", slot)
+	if previous != slot:
+		tile.texture = _texture_for_slot(kind, slot)
+		tile.set_meta("plate_key", _slot_plate_key(kind, slot))
+	_slide_tile(kind, tile, slot, tile_w, tile_h, tile_y, cam)
+
+
+func _slide_tile(kind: StringName, tile: TextureRect, slot: int, tile_w: float,
+		tile_h: float, tile_y: float, cam: float) -> void:
+	# +1px width hides LINEAR sampling seams between neighbouring tiles; the rig
+	# clip_contents crops the overhang.
+	tile.position = Vector2(float(slot) * tile_w - cam, tile_y)
+	tile.size = Vector2(tile_w + 1.0, tile_h)
+	tile.modulate = _rig_tint(kind)
 
 
 func _apply_presentation() -> void:
-	_layout_layers()
-	_apply_scroll_offsets()
+	if _base_backdrop == null or not is_instance_valid(_base_backdrop):
+		_build_skeleton()
+	var view := _view_size()
+	_base_backdrop.position = Vector2.ZERO
+	_base_backdrop.size = view
+	for kind in [&"far", &"mid", &"ground"]:
+		var rig := _rig_nodes.get(kind) as Control
+		if rig == null or not is_instance_valid(rig):
+			continue
+		rig.position = Vector2.ZERO
+		rig.size = view
+		_layout_rig(kind, rig, float(rig.get_meta("parallax_rate", 1.0)))
+	if _mist_overlay != null and is_instance_valid(_mist_overlay):
+		_mist_overlay.position = Vector2.ZERO
+		_mist_overlay.size = view
 	_apply_party_layout()
 	_apply_encounter_layout()
+	_update_encounter_visuals()
 
 
-func _apply_scroll_offsets() -> void:
-	_apply_layer_offset(_far_layer, FAR_PARALLAX)
-	_apply_layer_offset(_mid_layer, MID_PARALLAX)
-	_apply_layer_offset(_ground_layer, GROUND_PARALLAX)
-
-
-func _apply_layer_offset(layer: Control, rate: float) -> void:
-	if layer == null or not is_instance_valid(layer):
-		return
-	var tile_w := float(layer.get_meta("tile_width", 0.0))
-	if tile_w <= 0.0:
-		return
-	var rest_y := float(layer.get_meta("rest_y", 0.0))
-	layer.position = Vector2(-_layer_offset(layer, rate), rest_y)
-
-
-func _layer_offset(layer: Control, rate: float) -> float:
-	if layer == null or not is_instance_valid(layer):
+func _layer_offset(kind: StringName) -> float:
+	var rig := _rig_nodes.get(kind) as Control
+	if rig == null or not is_instance_valid(rig):
 		return 0.0
-	var tile_w := float(layer.get_meta("tile_width", 0.0))
+	var rate := float(rig.get_meta("parallax_rate", 1.0))
+	var tile_w := _tile_width(kind, _view_size())
 	if tile_w <= 0.0:
 		return 0.0
 	return fposmod(_scroll_x * rate, tile_w)
 
 
-func _plate_texture(key: String) -> Texture2D:
-	var path := BG_DIR + key + ".png"
-	if key.is_empty() or not ResourceLoader.exists(path):
-		return _mist_texture()
-	var tex := load(path) as Texture2D
-	if tex == null:
-		return _mist_texture()
-	return tex
-
-
-static func _mist_texture() -> Texture2D:
-	var gradient := Gradient.new()
-	gradient.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
-	gradient.colors = PackedColorArray([
-		Color(0.075, 0.10, 0.14, 1.0),
-		Color(0.10, 0.135, 0.175, 1.0),
-		Color(0.055, 0.075, 0.10, 1.0),
-	])
-	var tex := GradientTexture2D.new()
-	tex.gradient = gradient
-	tex.width = 64
-	tex.height = 32
-	tex.fill_from = Vector2(0, 0)
-	tex.fill_to = Vector2(0, 1)
-	return tex
-
-
-static func _fog_texture() -> Texture2D:
-	var gradient := Gradient.new()
-	gradient.offsets = PackedFloat32Array([0.0, 0.30, 0.70, 1.0])
-	gradient.colors = PackedColorArray([
-		Color(0.03, 0.05, 0.08, 0.55),
-		Color(0.03, 0.05, 0.08, 0.05),
-		Color(0.03, 0.05, 0.08, 0.10),
-		Color(0.03, 0.05, 0.08, 0.40),
-	])
-	var tex := GradientTexture2D.new()
-	tex.gradient = gradient
-	tex.width = 4
-	tex.height = 96
-	tex.fill_from = Vector2(0, 0)
-	tex.fill_to = Vector2(0, 1)
-	return tex
-
-
-## Continuous mud/moss ground strip: deterministic speckle, tiles seamlessly
-## across the stage without any new art asset.
-static func ground_strip_texture() -> Texture2D:
-	if _ground_strip_cache != null:
-		return _ground_strip_cache
-	var w := 96
-	var h := 24
-	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 0x5F0E57
-	for x in range(w):
-		var moss := rng.randf_range(-0.01, 0.09)
-		for y in range(h):
-			var t := float(y) / float(maxi(1, h - 1))
-			var c := Color(0.052, 0.070, 0.066, 1.0).lerp(Color(0.135, 0.122, 0.092, 1.0), t)
-			var speck := rng.randf_range(-0.028, 0.028)
-			c.r = clampf(c.r + speck, 0.0, 1.0)
-			c.g = clampf(c.g + speck + moss * 0.7, 0.0, 1.0)
-			c.b = clampf(c.b + speck, 0.0, 1.0)
-			img.set_pixel(x, y, c)
-	for i in range(24):
-		var lx := rng.randi_range(0, w - 1)
-		var ly := rng.randi_range(0, 5)
-		img.set_pixel(lx, ly, Color(0.21, 0.20, 0.12, 1.0) if i % 2 == 0 else Color(0.24, 0.16, 0.09, 1.0))
-	_ground_strip_cache = ImageTexture.create_from_image(img)
-	return _ground_strip_cache
+func _mid_center_key() -> String:
+	var mid := _rig_nodes.get(&"mid") as Control
+	var center := _view_size().x * 0.5
+	if mid != null and is_instance_valid(mid):
+		for child in mid.get_children():
+			var tile := child as TextureRect
+			if tile == null:
+				continue
+			if tile.position.x <= center and tile.position.x + tile.size.x >= center:
+				var key := str(tile.get_meta("plate_key", ""))
+				if not key.is_empty():
+					return key
+	return _plate_key_for_slot(0)
 
 
 ## ---------- party sprites ----------
 
 
 func _rebuild_party() -> void:
-	if _party_layer == null or not is_instance_valid(_party_layer):
+	if _party_rig == null or not is_instance_valid(_party_rig):
 		return
-	_drop_children(_party_layer)
+	_drop_party_sprites()
 	_party_sprites.clear()
 	for hero in _roster:
 		if not (hero is Dictionary):
@@ -538,50 +964,75 @@ func _rebuild_party() -> void:
 		sprite.pixel_scale = SPRITE_SCALE
 		sprite.custom_minimum_size = sprite_size()
 		sprite.size = sprite_size()
-		_party_layer.add_child(sprite)
+		_party_rig.add_child(sprite)
 		sprite.set_foot_anchor(foot_local())
 		sprite.set_unit(uid, bool(entry.get("is_player", true)),
 			StringName(str(entry.get("job_id", ""))), &"", bool(entry.get("apology", false)))
-		sprite.play_state(IDLE_STATE, true)
+		sprite.play_state(_party_state if _party_state != &"" else IDLE_STATE, true)
 		_party_sprites.append(sprite)
 	_apply_party_facing()
 
 
+func _drop_party_sprites() -> void:
+	if _party_rig == null or not is_instance_valid(_party_rig):
+		return
+	for child in _party_rig.get_children():
+		if child is PixelUnitSprite:
+			_party_rig.remove_child(child)
+			child.queue_free()
+
+
+## Foot anchors stay on one baseline; every sprite rect is clamped fully inside
+## the clipped stage rect so nothing can leak over the HUD frame.
 func _apply_party_layout() -> void:
-	if _party_layer == null or not is_instance_valid(_party_layer):
+	if _party_rig == null or not is_instance_valid(_party_rig):
 		return
 	var view := _view_size()
-	_party_layer.size = view
-	_party_layer.position = Vector2.ZERO
-	var sprite_extent := sprite_size()
+	_party_rig.position = Vector2.ZERO
+	_party_rig.size = view
+	if _foot_dust != null and is_instance_valid(_foot_dust):
+		_foot_dust.position = Vector2.ZERO
+		_foot_dust.size = view
+	var extent := sprite_size()
 	var foot := foot_local()
-	var half_w := sprite_extent.x * 0.5
+	var half_w := extent.x * 0.5
 	var baseline := _party_baseline(view)
 	var lane := _party_lane()
 	var drift := (_scroll_x - _camera_rest()) * PARTY_DRIFT
-	var row_span := maxf(0.0, float(_party_sprites.size() - 1)) * SPRITE_PITCH
-	var first_x := clampf(lane + drift, half_w, maxf(half_w, view.x - half_w - row_span))
+	var span := float(maxi(0, _party_sprites.size() - 1)) * SPRITE_PITCH
+	var first_x := clampf(lane + drift, half_w, maxf(half_w, view.x - half_w - span))
 	for i in range(_party_sprites.size()):
 		var sprite := _party_sprites[i]
 		if not is_instance_valid(sprite):
 			continue
-		if sprite.size != sprite_extent:
-			sprite.size = sprite_extent
+		if sprite.size != extent:
+			sprite.size = extent
 			sprite.set_foot_anchor(foot)
 		var foot_point := Vector2(first_x + float(i) * SPRITE_PITCH, baseline)
 		var origin := foot_point - foot
-		origin.x = clampf(origin.x, 0.0, maxf(0.0, view.x - sprite_extent.x))
-		origin.y = clampf(origin.y, 0.0, maxf(0.0, view.y - sprite_extent.y))
+		origin.x = clampf(origin.x, 0.0, maxf(0.0, view.x - extent.x))
+		origin.y = clampf(origin.y, 0.0, maxf(0.0, view.y - extent.y))
 		sprite.position = origin
 
 
 func _party_baseline(view: Vector2) -> float:
 	var foot := foot_local()
-	var bottom := maxf(foot.y, view.y - 4.0)
-	return clampf(view.y * PARTY_BASELINE_RATIO, foot.y, bottom)
+	var extent := sprite_size()
+	var lower := foot.y + 2.0
+	var upper := view.y - (extent.y - foot.y) - 2.0
+	if upper <= lower:
+		return lower
+	return clampf(view.y * PARTY_BASELINE_RATIO, lower, upper)
 
 
-func _play_party_state(state: StringName, force_restart: bool) -> void:
+func _party_lane() -> float:
+	var view := _view_size()
+	var half_w := sprite_size().x * 0.5
+	return clampf(view.x * PARTY_LANE_RATIO, half_w + 6.0, maxf(half_w + 6.0, view.x - half_w - 6.0))
+
+
+func _set_party_state(state: StringName, force_restart: bool) -> void:
+	_party_state = state
 	for sprite in _party_sprites:
 		if is_instance_valid(sprite):
 			sprite.play_state(state, force_restart)
@@ -593,49 +1044,197 @@ func _apply_party_facing() -> void:
 			sprite.set_flip(_party_facing < 0)
 
 
-## ---------- encounter silhouette ----------
+## ---------- foot dust ----------
+
+
+func _tick_effects(delta: float) -> void:
+	if delta > 0.0 and _walk_hold > 0.0:
+		_walk_hold = maxf(0.0, _walk_hold - delta)
+		if _walk_hold <= 0.0 and not _animating and _held_dirs.is_empty() and _party_state != IDLE_STATE:
+			_set_party_state(IDLE_STATE, true)
+	var moving := _walk_hold > 0.0 or _animating or not _held_dirs.is_empty()
+	if moving and delta > 0.0:
+		_dust_clock -= delta
+		var budget := 0
+		while _dust_clock <= 0.0 and budget < 8:
+			_spawn_dust(2)
+			_dust_clock += DUST_INTERVAL
+			budget += 1
+		if _dust_clock <= 0.0:
+			_dust_clock = DUST_INTERVAL
+	else:
+		_dust_clock = 0.0
+	_advance_dust(delta)
+
+
+func _spawn_dust(count: int) -> void:
+	if _dust_particles.is_empty():
+		return
+	var view := _view_size()
+	var anchor := _dust_anchor()
+	var base := anchor + Vector2(-float(_party_facing) * 12.0, -3.0)
+	for i in range(count):
+		var index := _dust_cursor
+		_dust_cursor = (_dust_cursor + 1) % _dust_particles.size()
+		var particle := _dust_particles[index]
+		if not is_instance_valid(particle):
+			continue
+		var jitter := Vector2(_dust_rng.randf_range(-10.0, 10.0), _dust_rng.randf_range(-2.0, 2.0))
+		var position := base + jitter
+		particle.size = DUST_SIZE
+		position.x = clampf(position.x, 2.0, maxf(2.0, view.x - DUST_SIZE.x - 2.0))
+		position.y = clampf(position.y, 0.0, maxf(0.0, view.y - DUST_SIZE.y - 1.0))
+		particle.position = position
+		particle.visible = true
+		particle.modulate = DUST_COLOR
+		_dust_life[index] = DUST_LIFETIME
+		_dust_velocity[index] = Vector2(-float(_party_facing) * 26.0, -7.0)
+
+
+func _advance_dust(delta: float) -> void:
+	var view := _view_size()
+	for i in range(_dust_particles.size()):
+		if _dust_life[i] <= 0.0:
+			continue
+		var particle := _dust_particles[i]
+		if not is_instance_valid(particle):
+			_dust_life[i] = 0.0
+			continue
+		_dust_life[i] = maxf(0.0, _dust_life[i] - delta)
+		var age := 1.0 - _dust_life[i] / DUST_LIFETIME
+		particle.position += _dust_velocity[i] * delta
+		particle.size = DUST_SIZE * (1.0 + age * 0.6)
+		var alpha := DUST_COLOR.a * maxf(0.0, 1.0 - age)
+		particle.modulate = Color(DUST_COLOR.r, DUST_COLOR.g, DUST_COLOR.b, alpha)
+		particle.position.x = clampf(particle.position.x, 0.0, maxf(0.0, view.x - particle.size.x))
+		particle.position.y = clampf(particle.position.y, 0.0, maxf(0.0, view.y - particle.size.y))
+		particle.visible = _dust_life[i] > 0.0 and alpha > 0.01
+
+
+func _clear_dust() -> void:
+	_dust_clock = 0.0
+	for i in range(_dust_life.size()):
+		_dust_life[i] = 0.0
+	for particle in _dust_particles:
+		if is_instance_valid(particle):
+			particle.visible = false
+			particle.modulate = Color(DUST_COLOR.r, DUST_COLOR.g, DUST_COLOR.b, 0.0)
+
+
+func _dust_active() -> int:
+	var active := 0
+	for particle in _dust_particles:
+		if is_instance_valid(particle) and particle.visible and particle.modulate.a > 0.01:
+			active += 1
+	return active
+
+
+func _dust_anchor() -> Vector2:
+	if not _party_sprites.is_empty():
+		var sprite := _party_sprites[0]
+		if is_instance_valid(sprite):
+			return sprite.position + sprite.get_foot_anchor()
+	var view := _view_size()
+	return Vector2(_party_lane(), _party_baseline(view))
+
+
+## ---------- encounter cue ----------
 
 
 func _apply_encounter_layout() -> void:
 	if _encounter_layer == null or not is_instance_valid(_encounter_layer):
 		return
-	_encounter_layer.size = _view_size()
+	var view := _view_size()
 	_encounter_layer.position = Vector2.ZERO
+	_encounter_layer.size = view
+	var group_w := minf(196.0, view.x * 0.5)
+	var group_h := minf(112.0, maxf(48.0, view.y * 0.6))
+	var group_x := maxf(0.0, view.x - group_w - 20.0)
+	var group_y := clampf(view.y * 0.32, 0.0, maxf(0.0, view.y - group_h - 4.0))
+	if _encounter_group != null and is_instance_valid(_encounter_group):
+		_encounter_group.position = Vector2(group_x, group_y)
+		_encounter_group.size = Vector2(group_w, group_h)
+		var main_size := minf(96.0, minf(group_w * 0.55, group_h))
+		var minion_size := main_size * 0.68
+		_place_silhouette(_encounter_silhouette, Vector2(group_w - main_size, group_h - main_size),
+			Vector2(main_size, main_size), Vector2(group_w, group_h))
+		_place_silhouette(_encounter_minion_left,
+			Vector2(maxf(0.0, group_w - main_size - minion_size * 0.7), group_h - minion_size + 4.0),
+			Vector2(minion_size, minion_size), Vector2(group_w, group_h))
+		_place_silhouette(_encounter_minion_right,
+			Vector2(maxf(0.0, group_w - minion_size), group_h - minion_size * 0.8),
+			Vector2(minion_size, minion_size), Vector2(group_w, group_h))
+	if _encounter_badge != null and is_instance_valid(_encounter_badge):
+		var badge_w := minf(300.0, view.x * 0.32)
+		var badge_h := 26.0
+		if _encounter_hint != null and is_instance_valid(_encounter_hint):
+			_encounter_hint.custom_minimum_size = Vector2(maxf(0.0, badge_w - 12.0), 16.0)
+		_encounter_badge.size = Vector2(badge_w, badge_h)
+		_encounter_badge.position = Vector2(maxf(0.0, view.x - badge_w - 12.0), 12.0)
+
+
+func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, bounds: Vector2) -> void:
+	if rect == null or not is_instance_valid(rect):
+		return
+	rect.size = Vector2(minf(size.x, bounds.x), minf(size.y, bounds.y))
+	rect.position = Vector2(
+		clampf(position.x, 0.0, maxf(0.0, bounds.x - rect.size.x)),
+		clampf(position.y, 0.0, maxf(0.0, bounds.y - rect.size.y)))
 
 
 func _refresh_encounter() -> void:
-	if _encounter_hint == null or _encounter_silhouette == null:
+	_encounter_hostile = _has_hostile_ahead()
+	_update_encounter_visuals()
+
+
+func _update_encounter_visuals() -> void:
+	if _encounter_group == null or not is_instance_valid(_encounter_group):
 		return
-	var next_node := _node_at(_next_node_index())
-	var kind := StringName(str(next_node.get("type", next_node.get("kind", ""))))
-	_encounter_hostile = HOSTILE_KINDS.has(kind)
+	var next := _next_node_index()
+	if next < 0:
+		_encounter_group.visible = false
+	else:
+		_encounter_group.visible = true
+		var hostile := _has_hostile_ahead()
+		var kind := _node_kind(_node_at(next))
+		var file := str(ENEMY_FILES.get(kind, "goblin.png"))
+		if _encounter_silhouette != null and is_instance_valid(_encounter_silhouette):
+			_encounter_silhouette.texture = _enemy_frame(file)
+		var tint := SILHOUETTE_FOG
+		if hostile:
+			tint = SILHOUETTE_HIGHLIGHT if _encounter_highlight() else SILHOUETTE_ON
+		for rect in [_encounter_silhouette, _encounter_minion_left, _encounter_minion_right]:
+			var silhouette := rect as TextureRect
+			if silhouette != null and is_instance_valid(silhouette):
+				silhouette.modulate = tint
+	if _encounter_hint != null and is_instance_valid(_encounter_hint):
+		_encounter_hint.text = _encounter_text
+		_encounter_hint.add_theme_color_override("font_color", HINT_COLOR)
+
+
+func _enemy_frame(file: String) -> Texture2D:
+	if _enemy_cache.has(file):
+		return _enemy_cache[file] as Texture2D
 	var texture: Texture2D = null
-	if _encounter_hostile:
-		texture = _enemy_silhouette(str(ENEMY_FILES.get(kind, "goblin.png")))
-	_encounter_silhouette.texture = texture
-	_encounter_silhouette.modulate = SILHOUETTE_ON if texture != null else SILHOUETTE_FOG
-	var hint := _encounter_text.strip_edges()
-	if hint.is_empty() and not next_node.is_empty():
-		hint = str(next_node.get("label", ""))
-	_encounter_hint.text = hint
-	_encounter_hint.add_theme_color_override("font_color",
-		Color(0.96, 0.79, 0.42, 1.0) if _encounter_hostile else Color(0.62, 0.69, 0.80, 0.75))
-
-
-func _enemy_silhouette(file: String) -> Texture2D:
 	var path := ENEMY_DIR + file
-	if not ResourceLoader.exists(path):
-		return null
-	var sheet := load(path) as Texture2D
-	if sheet == null:
-		return null
-	var atlas := AtlasTexture.new()
-	atlas.atlas = sheet
-	atlas.region = FRAME_RECT
-	return atlas
+	if ResourceLoader.exists(path):
+		var sheet := load(path) as Texture2D
+		if sheet != null:
+			var atlas := AtlasTexture.new()
+			atlas.atlas = sheet
+			atlas.region = FRAME_RECT
+			texture = atlas
+	_enemy_cache[file] = texture
+	return texture
 
 
-## ---------- node/scroll helpers ----------
+## ---------- node / scroll helpers ----------
+
+
+func _node_kind(node: Dictionary) -> StringName:
+	if node.is_empty():
+		return &""
+	return StringName(str(node.get("kind", node.get("type", ""))))
 
 
 func _node_at(index: int) -> Dictionary:
@@ -649,9 +1248,48 @@ func _node_at(index: int) -> Dictionary:
 
 func _next_node_index() -> int:
 	var index := 0 if _waypoint_index < 0 else _waypoint_index + 1
-	if index >= _nodes.size():
+	if index >= _nodes.size() or _nodes.is_empty():
 		return -1
 	return index
+
+
+func _has_hostile_ahead() -> bool:
+	var next := _next_node_index()
+	if next < 0:
+		return false
+	return HOSTILE_KINDS.has(_node_kind(_node_at(next)))
+
+
+func _encounter_remaining() -> float:
+	if not _has_hostile_ahead():
+		return INF
+	return maxf(0.0, ENCOUNTER_TRIGGER_DISTANCE - (_scroll_x - _camera_rest()))
+
+
+func _encounter_highlight() -> bool:
+	if not _has_hostile_ahead() or _encounter_latched:
+		return false
+	return _encounter_remaining() <= ENCOUNTER_HIGHLIGHT_RANGE
+
+
+## Only real forward walking fires the cue; waypoint settles never do. Backing
+## off past half the trigger distance re-arms the latch.
+func _check_encounter_trigger() -> void:
+	var next := _next_node_index()
+	if next < 0:
+		_encounter_latched = false
+		return
+	var forward := _scroll_x - _camera_rest()
+	if not _has_hostile_ahead():
+		if forward < ENCOUNTER_TRIGGER_DISTANCE * 0.5:
+			_encounter_latched = false
+		return
+	if forward >= ENCOUNTER_TRIGGER_DISTANCE - 0.01:
+		if not _encounter_latched:
+			_encounter_latched = true
+			encounter_reached.emit(next)
+	elif forward < ENCOUNTER_TRIGGER_DISTANCE * 0.5:
+		_encounter_latched = false
 
 
 func _anchor_x(index: int) -> float:
@@ -659,28 +1297,36 @@ func _anchor_x(index: int) -> float:
 	return WORLD_MARGIN + float(clamped) * NODE_SPACING
 
 
-func _party_lane() -> float:
-	var view := _view_size()
-	var half_w := sprite_size().x * 0.5
-	return clampf(view.x * PARTY_LANE_RATIO, half_w + 6.0, maxf(half_w + 6.0, view.x - half_w - 6.0))
-
-
 func _world_scroll_max() -> float:
 	var view := _view_size()
-	var world_width := _anchor_x(maxi(0, _nodes.size() - 1)) + WORLD_MARGIN
-	return maxf(WALK_RANGE, world_width - view.x)
+	var world := _anchor_x(maxi(0, _nodes.size() - 1)) + WALK_RANGE * 2.0 - view.x
+	return maxf(WALK_RANGE * 2.0, world)
 
 
 func _camera_rest() -> float:
+	if _nodes.is_empty():
+		return 0.0
 	return clampf(_anchor_x(maxi(_waypoint_index, 0)) - _party_lane(), 0.0, _world_scroll_max())
 
 
+func _scroll_bounds() -> Vector2:
+	var rest := _camera_rest()
+	var world := _world_scroll_max()
+	var forward := ENCOUNTER_TRIGGER_DISTANCE if _has_hostile_ahead() else WALK_RANGE
+	var lo := maxf(0.0, rest - WALK_RANGE)
+	var hi := minf(world, rest + forward)
+	if hi < lo:
+		var pin := clampf(rest, 0.0, world)
+		return Vector2(pin, pin)
+	return Vector2(lo, hi)
+
+
 func _scroll_min() -> float:
-	return clampf(_camera_rest() - WALK_RANGE, 0.0, _world_scroll_max())
+	return _scroll_bounds().x
 
 
 func _scroll_max() -> float:
-	return clampf(_camera_rest() + WALK_RANGE, 0.0, _world_scroll_max())
+	return _scroll_bounds().y
 
 
 func _view_size() -> Vector2:
@@ -695,7 +1341,113 @@ static func foot_local() -> Vector2:
 	return Vector2(PixelUnitSprite.FRAME_W * 0.5 * SPRITE_SCALE, PixelUnitSprite.FEET_Y * SPRITE_SCALE)
 
 
-func _drop_children(node: Node) -> void:
-	for child in node.get_children():
-		node.remove_child(child)
-		child.queue_free()
+## ---------- generated fallbacks ----------
+
+
+static func _gradient_texture(width: int, height: int, offsets: PackedFloat32Array,
+		colors: PackedColorArray, fill: int, from: Vector2, to: Vector2) -> GradientTexture2D:
+	var gradient := Gradient.new()
+	gradient.offsets = offsets
+	gradient.colors = colors
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = width
+	texture.height = height
+	texture.fill = fill
+	texture.fill_from = from
+	texture.fill_to = to
+	return texture
+
+
+static func _fog_texture() -> Texture2D:
+	if _fog_texture_cache != null:
+		return _fog_texture_cache
+	_fog_texture_cache = _gradient_texture(64, 32,
+		PackedFloat32Array([0.0, 0.45, 1.0]),
+		PackedColorArray([
+			Color(0.075, 0.10, 0.14, 1.0),
+			Color(0.10, 0.135, 0.175, 1.0),
+			Color(0.055, 0.075, 0.10, 1.0),
+		]), GradientTexture2D.FILL_LINEAR, Vector2(0, 0), Vector2(0, 1))
+	return _fog_texture_cache
+
+
+## Thin horizontal mist band laid between the mid plates and the ground. Explicit
+## offsets/colors keep it from turning into a white wash; alpha stays <= 0.18 and
+## the edges never darken (no vignette).
+static func _mist_overlay_texture() -> Texture2D:
+	if _mist_texture_cache != null:
+		return _mist_texture_cache
+	_mist_texture_cache = _gradient_texture(64, 64,
+		PackedFloat32Array([0.0, 0.35, 0.72, 1.0]),
+		PackedColorArray([
+			Color(0.42, 0.56, 0.58, 0.0),
+			Color(0.46, 0.60, 0.62, 0.55),
+			Color(0.40, 0.54, 0.56, 0.30),
+			Color(0.34, 0.46, 0.48, 0.0),
+		]), GradientTexture2D.FILL_LINEAR, Vector2(0, 0), Vector2(0, 1))
+	return _mist_texture_cache
+
+
+## Soft round foot-dust puff: radial gradient with an explicit warm grey centre.
+static func dust_texture() -> Texture2D:
+	if _dust_texture_cache != null:
+		return _dust_texture_cache
+	_dust_texture_cache = _gradient_texture(16, 12,
+		PackedFloat32Array([0.0, 0.55, 1.0]),
+		PackedColorArray([
+			Color(0.68, 0.62, 0.50, 0.55),
+			Color(0.66, 0.60, 0.48, 0.28),
+			Color(0.62, 0.56, 0.44, 0.0),
+		]), GradientTexture2D.FILL_RADIAL, Vector2(0.5, 0.5), Vector2(1.0, 0.5))
+	return _dust_texture_cache
+
+
+## Continuous mud/moss ground strip. The horizontal noise is built from integer
+## sine harmonics over the tile width, so column 0 and column w line up exactly
+## and the strip tiles left-right without a seam. Leaf litter and moss dots are
+## wrapped across the tile edges for the same reason.
+static func ground_strip_texture() -> Texture2D:
+	if _ground_strip_cache != null:
+		return _ground_strip_cache
+	var w := 128
+	var h := 32
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var phases := PackedFloat32Array([0.13, 0.61, 0.37, 0.88])
+	var freqs := PackedInt32Array([1, 2, 3, 6])
+	var amps := PackedFloat32Array([0.030, 0.022, 0.016, 0.010])
+	for x in range(w):
+		var noise := 0.0
+		for k in range(4):
+			noise += sin(TAU * float(freqs[k]) * float(x) / float(w) + phases[k]) * amps[k]
+		var moss := maxf(0.0, sin(TAU * 3.0 * float(x) / float(w) + 1.1)) * 0.045
+		for y in range(h):
+			var t := float(y) / float(maxi(1, h - 1))
+			var c := Color(0.048, 0.066, 0.062, 1.0).lerp(Color(0.142, 0.126, 0.094, 1.0), t)
+			var moss_term := moss * (1.0 - t) if y < 9 else 0.0
+			c.r = clampf(c.r + noise + moss_term, 0.0, 1.0)
+			c.g = clampf(c.g + noise + moss_term * 1.4, 0.0, 1.0)
+			c.b = clampf(c.b + noise * 0.8, 0.0, 1.0)
+			img.set_pixel(x, y, c)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x5F0E57
+	for i in range(30):
+		var lx := rng.randi_range(0, w - 1)
+		var ly := rng.randi_range(0, 6)
+		var col := Color(0.23, 0.19, 0.10, 1.0)
+		if i % 3 == 1:
+			col = Color(0.19, 0.24, 0.15, 1.0)
+		elif i % 3 == 2:
+			col = Color(0.26, 0.16, 0.08, 1.0)
+		_strip_pixel(img, lx, ly, col, w)
+		_strip_pixel(img, lx + 1, ly, col.darkened(0.12), w)
+	_strip_pixel(img, w - 1, 0, img.get_pixel(0, 0), w)
+	_ground_strip_cache = ImageTexture.create_from_image(img)
+	return _ground_strip_cache
+
+
+## Writes a pixel with horizontal wrap so decorations never cut at the seam.
+static func _strip_pixel(img: Image, x: int, y: int, color: Color, width: int) -> void:
+	if y < 0 or y >= img.get_height():
+		return
+	img.set_pixel(posmod(x, width), y, color)
