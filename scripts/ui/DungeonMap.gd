@@ -61,28 +61,242 @@ var _pause_bubble_text: String = ""
 var _parallax_tween: Tween = null
 
 
-func _ready() -> void:
-	var root := UiBuilder.make_root(self, 8)
+## V4-32: dark-dungeon horizontal exploration stage + bottom-right branching minimap.
+## Layout (1280x720): slim top status strip, central side-scrolling stage (fog,
+## party silhouettes left, enemy shadow right, torch light), bottom-left actions
+## and compact inventory/log, bottom-right 1->7 node map with route switcher.
+## Legacy field/node names stay intact for the existing headless contracts.
+const STAGE_HERO_DIR := "res://assets/battle/heroes/"
+const STAGE_ENEMY_DIR := "res://assets/battle/enemies/"
+const MAP_Z_UI: int = 2
+const STAGE_FRAME_RECT: Rect2 = Rect2(0, 0, 64, 64)
+var _stage_overlay: Control
+var _party_silhouette_row: HBoxContainer
+var _encounter_shadow: TextureRect
+var _encounter_hint_label: Label
+var _node_preview_label: Label
 
-	var header := UiTheme.make_header(root, "迷宫走廊 · 光暗与路线", UiTheme.GOLD, 19)
+
+func _ready() -> void:
+	var root := UiBuilder.make_root(self, 6)
+
+	# ---- top slim status bar: 光照 / 补给 / 火把 / 遇敌倍率 / 悬赏 / 当前位置 ----
+	var header := UiTheme.make_header(root, "森林迷宫", UiTheme.GOLD, 15)
 	_status_label = header.get_child(0)
+	var header_row := HBoxContainer.new()
+	header_row.name = "StatusRow"
+	header_row.add_theme_constant_override("separation", 6)
+	header.remove_child(_status_label)
+	header.add_child(header_row)
+	header_row.add_child(_status_label)
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_status_label.clip_text = true
+	UiTheme.style_label(_status_label, 12, UiTheme.TEXT)
+	var strip_reserve := Control.new()
+	strip_reserve.name = "PartyStripReserve"
+	strip_reserve.custom_minimum_size = Vector2(140, 24)
+	strip_reserve.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header_row.add_child(strip_reserve)
+	header.z_index = MAP_Z_UI
 	_party_strip = PartySpriteStrip.attach_to_header(self, header)
 
-	var route_section := UiTheme.make_section(root, "节点路线图", UiTheme.CYAN)
-	# R-04: current-node background placeholder banner above the route cards.
+	# ---- central horizontal stage (about 66% height) ----
+	var stage := PanelContainer.new()
+	stage.name = "HorizontalStage"
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stage.clip_contents = true
+	stage.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.PANEL_DARK, UiTheme.DUNGEON_EDGE.darkened(0.45), 1, 0, 0))
+	root.add_child(stage)
+	# V4-32: ambient forest silhouette fills the stage behind the current-node
+	# banner, so the horizontal viewport is never an empty black canvas.
+	var base_path := BG_DIR + "bg_forest_1.png"
+	if ResourceLoader.exists(base_path):
+		var base_backdrop := TextureRect.new()
+		base_backdrop.name = "StageBaseBackdrop"
+		base_backdrop.texture = load(base_path) as Texture2D
+		base_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+		base_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		base_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		base_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		base_backdrop.modulate = Color(0.34, 0.38, 0.46, 0.95)
+		base_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stage.add_child(base_backdrop)
+	# R-04: current-node background soft-loads with aspect-preserving nearest
+	# sampling (480x120 art scales uniformly instead of distorting silhouettes).
 	_bg_banner = TextureRect.new()
 	_bg_banner.name = "BgBanner"
-	_bg_banner.custom_minimum_size = Vector2(0, 56)
+	_bg_banner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg_banner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_bg_banner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_bg_banner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_bg_banner.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_bg_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	route_section.add_child(_bg_banner)
-	_route_info_label = UiBuilder.add_label(route_section, "", 13, UiTheme.GOLD)
+	stage.add_child(_bg_banner)
+
+	_stage_overlay = Control.new()
+	_stage_overlay.name = "StageOverlay"
+	_stage_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stage_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_overlay.z_index = 2
+	stage.add_child(_stage_overlay)
+	# Vertical distance fog: dense at the horizon edges, clear near the party.
+	var fog_grad := Gradient.new()
+	fog_grad.set_color(0, Color(0.03, 0.05, 0.08, 0.62))
+	fog_grad.add_point(0.32, Color(0.03, 0.05, 0.08, 0.06))
+	fog_grad.add_point(0.70, Color(0.03, 0.05, 0.08, 0.14))
+	fog_grad.set_color(1, Color(0.03, 0.05, 0.08, 0.34))
+	var fog_tex := GradientTexture2D.new()
+	fog_tex.gradient = fog_grad
+	fog_tex.fill_from = Vector2.ZERO
+	fog_tex.fill_to = Vector2(0, 1)
+	var fog := TextureRect.new()
+	fog.name = "StageFog"
+	fog.texture = fog_tex
+	fog.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fog.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fog.stretch_mode = TextureRect.STRETCH_SCALE
+	fog.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	fog.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_overlay.add_child(fog)
+	var ground_fog := ColorRect.new()
+	ground_fog.name = "GroundFog"
+	ground_fog.color = Color(0.04, 0.06, 0.09, 0.28)
+	ground_fog.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	ground_fog.offset_top = -54.0
+	ground_fog.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_overlay.add_child(ground_fog)
+
+	# Left: party pixel silhouettes + compact portraits (icon + short word).
+	var party_side := VBoxContainer.new()
+	party_side.name = "StagePartySide"
+	party_side.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	party_side.offset_left = 14.0
+	party_side.offset_top = 14.0
+	party_side.add_theme_constant_override("separation", 4)
+	party_side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_overlay.add_child(party_side)
+	var party_tag := Label.new()
+	party_tag.text = "▸ 小队"
+	UiTheme.style_label(party_tag, 11, UiTheme.GOLD)
+	party_tag.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	party_tag.add_theme_constant_override("outline_size", 2)
+	party_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	party_side.add_child(party_tag)
+	_party_silhouette_row = HBoxContainer.new()
+	_party_silhouette_row.name = "PartySilhouetteRow"
+	_party_silhouette_row.add_theme_constant_override("separation", 2)
+	_party_silhouette_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	party_side.add_child(_party_silhouette_row)
+	_party_portrait_row = HBoxContainer.new()
+	_party_portrait_row.name = "PartyPortraitRow"
+	_party_portrait_row.add_theme_constant_override("separation", 3)
+	_party_portrait_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	party_side.add_child(_party_portrait_row)
+
+	# Right: enemy shadow silhouette + short encounter cue.
+	var enemy_side := PanelContainer.new()
+	enemy_side.name = "StageEnemySide"
+	enemy_side.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	enemy_side.offset_left = -220.0
+	enemy_side.offset_top = 30.0
+	enemy_side.offset_right = -14.0
+	enemy_side.custom_minimum_size = Vector2(206, 0)
+	enemy_side.add_theme_stylebox_override("panel", UiTheme.make_style(
+		Color(0.03, 0.04, 0.06, 0.78), UiTheme.RED.darkened(0.45), 1, 8, 6))
+	enemy_side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_overlay.add_child(enemy_side)
+	var enemy_row := HBoxContainer.new()
+	enemy_row.add_theme_constant_override("separation", 8)
+	enemy_side.add_child(enemy_row)
+	_encounter_shadow = TextureRect.new()
+	_encounter_shadow.name = "EncounterShadow"
+	_encounter_shadow.custom_minimum_size = Vector2(52, 68)
+	_encounter_shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_encounter_shadow.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_encounter_shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_encounter_shadow.modulate = Color(0.18, 0.20, 0.25, 0.92)
+	_encounter_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	enemy_row.add_child(_encounter_shadow)
+	var enemy_text := VBoxContainer.new()
+	enemy_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	enemy_text.add_theme_constant_override("separation", 2)
+	enemy_row.add_child(enemy_text)
+	var enemy_tag := Label.new()
+	enemy_tag.text = "前方 · 遭遇"
+	UiTheme.style_label(enemy_tag, 10, UiTheme.MUTED)
+	enemy_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	enemy_text.add_child(enemy_tag)
+	_encounter_hint_label = Label.new()
+	_encounter_hint_label.name = "EncounterHint"
+	_encounter_hint_label.text = "?"
+	UiTheme.style_label(_encounter_hint_label, 13, UiTheme.GOLD)
+	_encounter_hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_encounter_hint_label.clip_text = true
+	_encounter_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	enemy_text.add_child(_encounter_hint_label)
+
+	# ---- lower band: left actions/gauges/items/log + right branch minimap ----
+	var lower := HBoxContainer.new()
+	lower.name = "DungeonLowerBand"
+	lower.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lower.custom_minimum_size = Vector2(0, 216)
+	lower.add_theme_constant_override("separation", 8)
+	lower.z_index = MAP_Z_UI
+	root.add_child(lower)
+
+	var left_col := VBoxContainer.new()
+	left_col.name = "ActionColumn"
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 4)
+	lower.add_child(left_col)
+
+	var actions := HBoxContainer.new()
+	actions.name = "ActionBar"
+	actions.add_theme_constant_override("separation", 3)
+	var advance_btn := UiBuilder.add_button(actions, "前进", Callable(self, "_on_advance"), "primary")
+	advance_btn.tooltip_text = "前进（消耗光照与 1 天）"
+	UiBuilder.add_button(actions, "点火把", Callable(self, "_on_torch"), "ally").tooltip_text = "点火把（-1 补给 / +25 光照）"
+	_camp_button = UiBuilder.add_button(actions, "营地", Callable(self, "_on_camp"), "craft")
+	_camp_button.tooltip_text = "营地休整"
+	UiBuilder.add_button(actions, "撤退", Callable(self, "_on_retreat"), "danger").tooltip_text = "撤退（损失 20% 本趟收益）"
+	_continue_battle_button = UiBuilder.add_button(actions, "继续战斗", Callable(self, "_on_continue_battle"), "craft")
+	_continue_battle_button.name = "ContinueBattleButton"
+	UiBuilder.add_button(actions, "返回据点", Callable(self, "_on_back_town"), "normal")
+	var save_btn := UiBuilder.add_button(actions, "保存", Callable(self, "_on_save_game"), "normal")
+	save_btn.name = "SaveButton"
+	save_btn.tooltip_text = "保存进度"
+	_load_button = UiBuilder.add_button(actions, "读取", Callable(self, "_on_load_game"), "normal")
+	_load_button.name = "LoadButton"
+	_load_button.tooltip_text = "读取进度"
+	for btn in actions.get_children():
+		if btn is Button:
+			btn.add_theme_font_size_override("font_size", 12)
+	left_col.add_child(actions)
+
+	var gauge_row := HBoxContainer.new()
+	gauge_row.name = "GaugeRow"
+	gauge_row.add_theme_constant_override("separation", 6)
+	_light_bar = UiTheme.make_hp_bar(gauge_row, 1.0, true)
+	_light_bar.custom_minimum_size = Vector2(130, 14)
+	_light_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_risk_label = UiBuilder.add_label(gauge_row, "", 11, UiTheme.MUTED)
+	_risk_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_risk_label.clip_text = true
+	left_col.add_child(gauge_row)
+
+	_item_box = HBoxContainer.new()
+	_item_box.name = "InventorySlots"
+	_item_box.add_theme_constant_override("separation", 4)
+	left_col.add_child(_item_box)
+
 	_side_preview_row = HBoxContainer.new()
 	_side_preview_row.name = "SideBranchPreviewRow"
 	_side_preview_row.add_theme_constant_override("separation", 8)
 	_side_preview_row.visible = false
-	route_section.add_child(_side_preview_row)
+	left_col.add_child(_side_preview_row)
 	_side_preview = TextureRect.new()
 	_side_preview.name = "SideBranchPreview"
 	_side_preview.custom_minimum_size = Vector2(96, 32)
@@ -92,8 +306,9 @@ func _ready() -> void:
 	_side_preview_row.add_child(_side_preview)
 	_side_preview_label = Label.new()
 	_side_preview_label.name = "SideBranchPreviewLabel"
-	_side_preview_label.add_theme_font_size_override("font_size", 12)
+	_side_preview_label.add_theme_font_size_override("font_size", 11)
 	_side_preview_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_side_preview_label.clip_text = true
 	_side_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_side_preview_row.add_child(_side_preview_label)
 	# V4-21: choice buttons appear beside the preview on an open crossroad.
@@ -101,50 +316,41 @@ func _ready() -> void:
 	_side_choice_row.name = "SideBranchChoiceRow"
 	_side_choice_row.add_theme_constant_override("separation", 6)
 	_side_choice_row.visible = false
-	route_section.add_child(_side_choice_row)
-	_party_portrait_row = HBoxContainer.new()
-	_party_portrait_row.name = "PartyPortraitRow"
-	_party_portrait_row.add_theme_constant_override("separation", 4)
-	_party_portrait_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	route_section.add_child(_party_portrait_row)
-	_corridor_label = UiBuilder.add_label(route_section, "", 14, UiTheme.MUTED)
-	# V4-21: the spliced cave branch lengthens the corridor text past 1280px,
-	# so the line wraps instead of overflowing the layout contract.
-	_corridor_label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
-	_route_box = HBoxContainer.new()
-	_route_box.add_theme_constant_override("separation", 6)
-	route_section.add_child(_route_box)
+	left_col.add_child(_side_choice_row)
 
-	var light_section := UiTheme.make_section(root, "光照、遇敌风险与道具", UiTheme.PURPLE)
-	_light_bar = UiTheme.make_hp_bar(light_section, 1.0, true)
-	_risk_label = UiBuilder.add_label(light_section, "", 13, UiTheme.MUTED)
-	_route_picker = HBoxContainer.new()
-	_route_picker.add_theme_constant_override("separation", 4)
-	light_section.add_child(_route_picker)
-	_item_box = HBoxContainer.new()
-	_item_box.add_theme_constant_override("separation", 4)
-	light_section.add_child(_item_box)
-
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
-	UiBuilder.add_button(actions, "前进（消耗光照与 1 天）", Callable(self, "_on_advance"), "primary")
-	UiBuilder.add_button(actions, "点火把（-1 补给 / +25 光照）", Callable(self, "_on_torch"), "ally")
-	_camp_button = UiBuilder.add_button(actions, "营地休整", Callable(self, "_on_camp"), "craft")
-	UiBuilder.add_button(actions, "撤退（损失 20% 本趟收益）", Callable(self, "_on_retreat"), "danger")
-	_continue_battle_button = UiBuilder.add_button(actions, "继续战斗", Callable(self, "_on_continue_battle"), "craft")
-	_continue_battle_button.name = "ContinueBattleButton"
-	UiBuilder.add_button(actions, "返回据点", Callable(self, "_on_back_town"), "normal")
-	var save_btn := UiBuilder.add_button(actions, "保存进度", Callable(self, "_on_save_game"), "normal")
-	save_btn.name = "SaveButton"
-	_load_button = UiBuilder.add_button(actions, "读取进度", Callable(self, "_on_load_game"), "normal")
-	_load_button.name = "LoadButton"
-	root.add_child(actions)
-
-	var log_section := UiTheme.make_section(root, "探索记录", UiTheme.GOLD)
-	_log_label = UiBuilder.add_label(log_section, "", 13)
+	_log_label = UiBuilder.add_label(left_col, "", 11, UiTheme.MUTED)
+	_log_label.name = "ExploreLog"
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	# V4-09: keep the log strip inside the 720px viewport when every line is filled.
-	_log_label.max_lines_visible = 5
+	_log_label.max_lines_visible = 2
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_log_label.clip_text = true
+
+	# Bottom-right: branching node minimap (1 -> 7 + 4 route switcher).
+	var minimap := PanelContainer.new()
+	minimap.name = "BranchMiniMap"
+	minimap.custom_minimum_size = Vector2(640, 0)
+	minimap.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.DUNGEON_SECTION_BG, UiTheme.DUNGEON_EDGE, 1, 8, 6))
+	lower.add_child(minimap)
+	var mini_box := VBoxContainer.new()
+	mini_box.add_theme_constant_override("separation", 3)
+	minimap.add_child(mini_box)
+	_route_info_label = UiBuilder.add_label(mini_box, "", 11, UiTheme.GOLD)
+	_route_info_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_route_info_label.clip_text = true
+	_route_picker = HBoxContainer.new()
+	_route_picker.name = "RoutePicker"
+	_route_picker.add_theme_constant_override("separation", 3)
+	mini_box.add_child(_route_picker)
+	_corridor_label = UiBuilder.add_label(mini_box, "", 11, UiTheme.MUTED)
+	_corridor_label.name = "NodePreview"
+	_corridor_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_corridor_label.clip_text = true
+	_route_box = HBoxContainer.new()
+	_route_box.name = "NodeMapRow"
+	_route_box.add_theme_constant_override("separation", 2)
+	mini_box.add_child(_route_box)
+
 	_setup_lighting_overlays()
 	reset_march_feedback()
 	refresh()
@@ -164,6 +370,8 @@ func _setup_lighting_overlays() -> void:
 		_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_vignette_rect.modulate.a = 0.0
+		# V4-32: darken the horizontal stage, not the HUD text/minimap above it.
+		_vignette_rect.z_index = 1
 		add_child(_vignette_rect)
 	var halo_path := LIGHTING_DIR + "torch_halo.png"
 	if ResourceLoader.exists(halo_path) and _bg_banner != null:
@@ -177,7 +385,11 @@ func _setup_lighting_overlays() -> void:
 		var halo_mat := CanvasItemMaterial.new()
 		halo_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		_torch_halo_rect.material = halo_mat
-		_torch_halo_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		# Torch glow radiates from the party side of the horizontal stage.
+		_torch_halo_rect.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_torch_halo_rect.offset_left = 30.0
+		_torch_halo_rect.offset_top = 20.0
+		_torch_halo_rect.custom_minimum_size = Vector2(380, 300)
 		_torch_halo_rect.visible = false
 		_bg_banner.add_child(_torch_halo_rect)
 
@@ -187,7 +399,9 @@ func _refresh_lighting_overlay(mods: Dictionary) -> void:
 	if _vignette_rect == null:
 		return
 	var tier := str(mods.get("tier", "bright"))
-	_vignette_rect.modulate.a = float(VIGNETTE_ALPHA.get(tier, 0.0))
+	# Keep the exact VIGNETTE_ALPHA contract; tint it deep blue so the white
+	# centre of darkness_vignette.png does not wash the stage out to tan.
+	_vignette_rect.modulate = Color(0.05, 0.08, 0.13, float(VIGNETTE_ALPHA.get(tier, 0.0)))
 	if _torch_halo_rect != null:
 		_torch_halo_rect.visible = bool(session.light_system.torch_lit) and tier != "bright"
 
@@ -215,15 +429,15 @@ func refresh() -> void:
 	var is_intercity := str(RouteTemplates.get_template(session.route_id).get("structure", "")) == "intercity"
 	var status_town_suffix := ""
 	if is_intercity and RouteTemplates.is_valid_town(active_town):
-		status_town_suffix = " · 当前城邦 %s" % RouteTemplates.town_label(active_town)
-	_status_label.text = ("迷宫走廊 · %s · 第 %d 天 / 光照 %d (%s) / 补给 %d / 火把 %s / 遇敌×%.2f" % [
-		RouteTemplates.route_label(session.route_id),
-		int(GameState.get_cycle_state().current_day),
-		ls.light,
-		str(mods["tier"]),
-		ls.supplies,
+		status_town_suffix = " · 当前 %s" % RouteTemplates.town_label(active_town)
+	elif not is_intercity:
+		status_town_suffix = " · 当前 %s" % RouteTemplates.route_label(session.route_id)
+	_status_label.text = ("光照 %d(%s) · 补给 %d · 火把 %s · 遇敌×%.2f · 悬赏 %s · 第%d天" % [
+		ls.light, str(mods["tier"]), ls.supplies,
 		"已点燃" if ls.torch_lit else "未点燃",
 		float(mods["encounter_rate_mult"]),
+		_active_bounty_title(),
+		int(GameState.get_cycle_state().current_day),
 	]) + status_town_suffix
 	if _route_info_label != null:
 		var tpl := RouteTemplates.get_template(session.route_id)
@@ -251,16 +465,13 @@ func refresh() -> void:
 		_route_info_label.tooltip_text = tip
 	_refresh_route_picker()
 	_refresh_item_box()
-	var parts: Array[String] = []
-	for i in range(session.dungeon_nodes.size()):
-		var node: Dictionary = session.dungeon_nodes[i]
-		var mark := "▶" if i == session.current_node else "·"
-		parts.append("%s%d:%s" % [mark, i + 1, str(node["label"])])
-	_corridor_label.text = "节点路线：" + "  ".join(parts)
+	_refresh_node_preview()
 	_refresh_route_cards()
 	_refresh_bg_banner()
 	_refresh_side_preview()
 	_refresh_party_portraits()
+	_refresh_party_silhouettes()
+	_refresh_stage_encounter()
 	_light_bar.value = clampf(float(ls.light) / float(LightSystem.MAX_LIGHT), 0.0, 1.0) * 100.0
 	UiTheme.style_progress(_light_bar,
 		UiTheme.GREEN if str(mods["tier"]) == "bright" else (UiTheme.GOLD if str(mods["tier"]) == "dim" else UiTheme.RED))
@@ -285,6 +496,108 @@ func refresh() -> void:
 		_bg_banner.modulate = Color.WHITE
 
 
+## V4-32: first active bounty title for the compact top status strip.
+func _active_bounty_title() -> String:
+	var st: CycleStateData = GameState.get_cycle_state()
+	if st == null:
+		return "无"
+	for entry in st.quest_states.values():
+		if entry is Dictionary and str(entry.get("status", "")) == "active":
+			var title := QuestManager.get_quest_title(StringName(str(entry.get("quest_id", ""))))
+			if title != "":
+				return title
+	return "无"
+
+
+## V4-32: short node preview line for the bottom-right minimap.
+func _refresh_node_preview() -> void:
+	if _corridor_label == null or session == null:
+		return
+	var count := session.dungeon_nodes.size()
+	if _inspected_node_index >= 0 and _inspected_node_index < count:
+		var n: Dictionary = session.dungeon_nodes[_inspected_node_index]
+		var omen := str(n.get("omen", ""))
+		if omen.length() > 26:
+			omen = omen.substr(0, 26) + "…"
+		_corridor_label.text = "预览 %d·%s %s" % [_inspected_node_index + 1, str(n.get("label", "")), omen]
+	else:
+		var branch_note := " · 洞穴支线已并入" if session.side_branch_taken else ""
+		_corridor_label.text = "节点 1→%d%s · 点击预览/前进" % [count, branch_note]
+
+
+## V4-32: left-stage party pixel silhouettes (soft load from hero frame tables).
+func _refresh_party_silhouettes() -> void:
+	if _party_silhouette_row == null or session == null:
+		return
+	UiBuilder.clear_children(_party_silhouette_row)
+	for hero in session.roster:
+		var uid := StringName(str(hero.get("id", "")))
+		if uid == &"":
+			continue
+		var path := STAGE_HERO_DIR + String(uid) + ".png"
+		if not ResourceLoader.exists(path):
+			continue
+		var tr := TextureRect.new()
+		tr.name = "Silhouette_" + String(uid)
+		tr.texture = _stage_frame_atlas(load(path) as Texture2D)
+		tr.custom_minimum_size = Vector2(48, 48)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tr.modulate = Color(0.16, 0.19, 0.25, 0.94)
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tr.tooltip_text = str(hero.get("name", String(uid)))
+		_party_silhouette_row.add_child(tr)
+
+
+## V4-32: crop the first 64x64 idle frame from a 256x320 sprite sheet.
+func _stage_frame_atlas(tex: Texture2D) -> Texture2D:
+	if tex == null:
+		return null
+	var atlas := AtlasTexture.new()
+	atlas.atlas = tex
+	atlas.region = STAGE_FRAME_RECT
+	return atlas
+
+
+## V4-32: right-stage enemy shadow + icon/short-word encounter cue.
+func _refresh_stage_encounter() -> void:
+	if _encounter_hint_label == null or _encounter_shadow == null or session == null:
+		return
+	var nodes := session.dungeon_nodes
+	if nodes.is_empty():
+		_encounter_hint_label.text = "?"
+		_encounter_shadow.texture = null
+		return
+	var idx := mini(session.current_node + 1, nodes.size() - 1)
+	var node: Dictionary = nodes[idx]
+	var kind := StringName(str(node.get("kind", "")))
+	var icon := str(NODE_ICONS.get(kind, "·"))
+	var short := str(node.get("label", ""))
+	var tex_path := ""
+	match kind:
+		&"battle":
+			var eid := StringName(str(node.get("encounter_id", "")))
+			var enc := EncounterTable.get_encounter(eid)
+			short = str(enc.get("name", short))
+			tex_path = STAGE_ENEMY_DIR + "goblin.png"
+		&"boss":
+			short = "终末守望者"
+			tex_path = STAGE_ENEMY_DIR + "boss_warden.png"
+		&"crossroad":
+			var branch: Dictionary = node.get("side_branch", {})
+			short = str(branch.get("label", "岔路"))
+		&"town":
+			var tid := StringName(str(node.get("town_id", "")))
+			if RouteTemplates.is_valid_town(tid):
+				short = RouteTemplates.town_label(tid)
+	_encounter_hint_label.text = "%s %s" % [icon, short]
+	var tex: Texture2D = null
+	if tex_path != "" and ResourceLoader.exists(tex_path):
+		tex = load(tex_path) as Texture2D
+	_encounter_shadow.texture = _stage_frame_atlas(tex)
+
+
 ## V4-08: manual route picker (locked while mid-expedition to prevent node rewind).
 func _refresh_route_picker() -> void:
 	if _route_picker == null or session == null:
@@ -298,6 +611,7 @@ func _refresh_route_picker() -> void:
 		var short_name := str(RouteTemplates.get_template(rid).get("name", rid)).trim_suffix("线")
 		var btn := UiBuilder.add_button(_route_picker, ("▶" if rid == session.route_id else "") + short_name,
 			Callable(self, "_on_select_route").bind(rid), "primary" if rid == session.route_id else "normal")
+		btn.add_theme_font_size_override("font_size", 11)
 		btn.disabled = locked and rid != session.route_id
 
 
@@ -333,6 +647,7 @@ func _refresh_item_box() -> void:
 		var def := ItemCatalog.get_definition(item_id)
 		var btn := UiBuilder.add_button(_item_box, "%s ×%d" % [str(def.get("name", item_id)), count],
 			Callable(self, "_on_use_item").bind(item_id), "ally")
+		btn.add_theme_font_size_override("font_size", 11)
 		btn.tooltip_text = str(def.get("description", ""))
 		btn.name = "ItemButton_%s" % String(item_id)
 
@@ -428,7 +743,7 @@ func _refresh_party_portraits() -> void:
 		var tr := TextureRect.new()
 		tr.name = "Portrait_%s" % String(uid)
 		tr.texture = tex
-		tr.custom_minimum_size = Vector2(34, 34)
+		tr.custom_minimum_size = Vector2(26, 26)
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -444,9 +759,10 @@ func _refresh_route_cards() -> void:
 	for i in range(session.dungeon_nodes.size()):
 		var node: Dictionary = session.dungeon_nodes[i]
 		if i > 0:
-			var link := UiBuilder.add_label(_route_box, "──", 12, UiTheme.MUTED)
+			var link := UiBuilder.add_label(_route_box, "·", 11, UiTheme.MUTED)
 			link.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-			link.custom_minimum_size = Vector2(18, 0)
+			link.custom_minimum_size = Vector2(8, 0)
+			link.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var is_current := i == session.current_node
 		var is_visited := i < session.current_node
 		var is_next := i == next_node
@@ -480,11 +796,15 @@ func _refresh_route_cards() -> void:
 		if icon_tex != null:
 			card.icon = icon_tex
 			card.expand_icon = true
-			card.add_theme_constant_override("icon_max_width", 18)
+			card.add_theme_constant_override("icon_max_width", 14)
+		# V4-32: compact minimap card (icon + marker + number + 2-char short word);
+		# full label / omen / toll remain in the tooltip and node preview line.
+		var short_word := String(str(node["label"])).substr(0, mini(2, String(str(node["label"])).length()))
 		card.text = "%s%s%d·%s" % [
-			"▶ " if is_current else ("✓ " if is_visited else ""),
-			icon, i + 1, str(node["label"]),
+			"▶" if is_current else ("✓" if is_visited else ""),
+			"" if icon_tex != null else icon, i + 1, short_word,
 		]
+		card.tooltip_text = "%d·%s\n%s" % [i + 1, str(node["label"]), card.tooltip_text]
 		card.disabled = not is_next
 		card.add_theme_stylebox_override("normal", UiTheme.make_style(
 			UiTheme.PANEL_ALT if is_current else UiTheme.PANEL_DARK,
@@ -571,14 +891,16 @@ func _refresh_side_choice(branch: Dictionary) -> void:
 	var rec_sup := maxi(0, int(preview.get("recommended_supplies", 0)))
 	var road_btn := Button.new()
 	road_btn.name = "MainRoadButton"
-	road_btn.text = "主路继续"
-	road_btn.add_theme_font_size_override("font_size", 12)
+	road_btn.text = "主路"
+	road_btn.tooltip_text = "主路继续"
+	road_btn.add_theme_font_size_override("font_size", 11)
 	road_btn.pressed.connect(_on_main_road_chosen)
 	_side_choice_row.add_child(road_btn)
 	var cave_btn := Button.new()
 	cave_btn.name = "CaveDetourButton"
-	cave_btn.text = "探索洞穴支线（建议补给%d）" % rec_sup
-	cave_btn.add_theme_font_size_override("font_size", 12)
+	cave_btn.text = "洞穴支线（补给%d）" % rec_sup
+	cave_btn.tooltip_text = "探索洞穴支线（建议补给%d）" % rec_sup
+	cave_btn.add_theme_font_size_override("font_size", 11)
 	cave_btn.pressed.connect(_on_cave_detour_chosen)
 	_side_choice_row.add_child(cave_btn)
 

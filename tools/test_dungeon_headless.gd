@@ -21,6 +21,7 @@ func _run_all_tests() -> void:
 	_test_side_branch_placeholder_v2()
 	_test_sidecar_boundary_and_restore_v2()
 	await _test_dungeon_map_march_feedback_v2()
+	await _test_dungeon_sideview_minimap_v432()
 	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
 
 	print("=== Dungeon Headless Self-Test Summary ===")
@@ -882,6 +883,84 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 		"RouteV2 standard route keeps 13 card/link children")
 	_assert_eq(root.get_child_count(), scene_child_count, "RouteV2 full march lifecycle creates no stray root nodes")
 	_assert_eq(map_ctrl.get_child_count(), map_child_count, "RouteV2 DungeonMap direct child count unchanged by feedback")
+
+	map_ctrl.queue_free()
+	await process_frame
+
+
+## V4-32: dark-dungeon horizontal stage + bottom-right branching minimap.
+## Covers compact status strip, party silhouettes / enemy shadow, torch halo,
+## minimap geometry and node preview without disturbing legacy contracts.
+func _test_dungeon_sideview_minimap_v432() -> void:
+	var ui_session := GameSession.new()
+	ui_session.set_route(&"standard_patrol", true)
+	ui_session.set_supplies(6)
+	var map_ctrl: Control = load("res://scripts/ui/DungeonMap.gd").new()
+	map_ctrl.set("session", ui_session)
+	root.add_child(map_ctrl)
+	map_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_ctrl.size = Vector2(1280, 720)
+	await process_frame
+
+	var status := map_ctrl.get("_status_label") as Label
+	for key in ["光照", "补给", "火把", "遇敌×", "悬赏", "当前"]:
+		_assert_true(status.text.contains(key), "V4-32 compact status strip shows %s" % key)
+	for node_name in ["HorizontalStage", "StageBaseBackdrop", "BgBanner", "StageFog",
+			"GroundFog", "StageOverlay", "StagePartySide", "StageEnemySide",
+			"PartySilhouetteRow", "PartyPortraitRow", "EncounterShadow", "EncounterHint",
+			"DungeonLowerBand", "ActionColumn", "ActionBar", "GaugeRow", "InventorySlots",
+			"BranchMiniMap", "RoutePicker", "NodePreview", "NodeMapRow"]:
+		_assert_true(map_ctrl.find_child(node_name, true, false) != null,
+			"V4-32 dungeon UI owns %s" % node_name)
+
+	var stage := map_ctrl.find_child("HorizontalStage", true, false) as Control
+	var minimap := map_ctrl.find_child("BranchMiniMap", true, false) as Control
+	var actions := map_ctrl.find_child("ActionBar", true, false) as Control
+	_assert_true(stage.size.y >= 300.0, "V4-32 horizontal stage takes the main viewport height")
+	_assert_true(minimap.get_global_rect().position.x > actions.get_global_rect().end.x - 2.0,
+		"V4-32 branching minimap sits to the right of the action column")
+	_assert_true(minimap.get_global_rect().end.y <= 720.5,
+		"V4-32 branching minimap stays inside the viewport")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-32 initial sideview fits 1280x720")
+
+	var silhouettes := map_ctrl.get("_party_silhouette_row") as HBoxContainer
+	_assert_eq(silhouettes.get_child_count(), 2, "V4-32 party silhouettes render both heroes")
+	for c in silhouettes.get_children():
+		var tr := c as TextureRect
+		_assert_true(tr.texture is AtlasTexture and (tr.texture as AtlasTexture).region == Rect2(0, 0, 64, 64),
+			"V4-32 hero silhouette crops the idle 64px frame")
+		_assert_eq(tr.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+			"V4-32 hero silhouette uses nearest neighbour")
+		_assert_true(tr.modulate.r < 0.3, "V4-32 hero silhouette is darkened")
+	var portraits := map_ctrl.get("_party_portrait_row") as HBoxContainer
+	_assert_true(portraits.get_child_count() >= 2, "V4-32 stage portrait strip keeps the roster portraits")
+
+	var shadow := map_ctrl.get("_encounter_shadow") as TextureRect
+	var hint := map_ctrl.get("_encounter_hint_label") as Label
+	_assert_true(shadow.texture is AtlasTexture, "V4-32 enemy shadow crops the enemy idle frame")
+	_assert_true(hint.text.contains("哥布林"), "V4-32 right-stage cue names the upcoming encounter")
+
+	# Compact node cards keep full labels in tooltips and show previews on click.
+	var route_box := map_ctrl.get("_route_box") as HBoxContainer
+	var card0 := route_box.get_child(0) as Button
+	_assert_true(card0.text.length() <= 10 and card0.tooltip_text.contains("走廊·遭遇"),
+		"V4-32 minimap card is compact with full label in tooltip")
+	map_ctrl.call("_on_route_card_pressed", 3)
+	await process_frame
+	var preview := map_ctrl.get("_corridor_label") as Label
+	_assert_true(preview.text.contains("预览 4·"), "V4-32 clicking a minimap node previews it")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-32 preview state fits 1280x720")
+
+	# Dark corridor + lit torch shows the stage halo without breaking the vignette contract.
+	ui_session.light_system.light = 20
+	ui_session.light_system.torch_lit = true
+	map_ctrl.call("refresh")
+	await process_frame
+	var halo := map_ctrl.get("_torch_halo_rect") as TextureRect
+	_assert_true(halo != null and halo.visible, "V4-32 lit torch glows over the horizontal stage")
+	_assert_true((map_ctrl.get("_vignette_rect") as TextureRect).modulate.r < 0.2,
+		"V4-32 vignette is tinted deep blue instead of washing the stage tan")
+	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "V4-32 dark lit stage fits 1280x720")
 
 	map_ctrl.queue_free()
 	await process_frame

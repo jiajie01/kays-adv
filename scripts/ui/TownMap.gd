@@ -137,7 +137,17 @@ func _ready() -> void:
 	_map_bg.stretch_mode = TextureRect.STRETCH_SCALE
 	_map_bg.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_map_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# V4-32: soften backdrop contrast so building icons, badges and labels stay
+	# readable over detailed hand-painted maps (scrim sits above the backdrop,
+	# below every interactive building node and the party walker).
+	_map_bg.modulate = Color(0.90, 0.91, 0.94, 1.0)
 	add_child(_map_bg)
+	var scrim := ColorRect.new()
+	scrim.name = "MapContrastScrim"
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.04, 0.05, 0.07, 0.22)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scrim)
 
 	for def in BUILDINGS:
 		_building_nodes[def["id"]] = _build_building_node(def)
