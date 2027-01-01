@@ -83,3 +83,5 @@
 - 2027-01-01 | V4-19 | 5ee4dfe53692de8b5b2f7dc4512c60fa2000cb38 | 0 | batch2 战斗半身像接线（`BattleScene` 仪表盘 `HalfbodyPanel` 按当前行动者/职业/认错态软加载 5 张 halfbody；`test_v407` 214 断言；24 步门禁全绿总断言 4524；`scripts/combat/` 零改动）。
 - 2027-01-01 | V4-20 | 4297b8ff00f6b5051447e9353896fad874b101d5 | 0 | batch2 光照遮罩接线（`DungeonMap` 全屏暗角按光照档位调 alpha + 火把光晕 ADD 叠加横幅；`test_v413` 285 断言；batch2 18 项资产全部 wired；24 步门禁全绿总断言 4538；`scripts/combat/` 零改动）。
 - 2027-01-01 | V4-21 | e746fdb | 0 | 洞穴支线 `cave_detour` 开放（`branch_nodes` 拼接 + 岔路选择行 + 侧车 `side_branch_taken`；`test_dungeon` 90 断言、`test_v413` 309 断言；24 步门禁全绿总断言 4605；`scripts/combat/` 零改动）。
+- 2027-01-01 | V4-22 | 0d83c0d | 0 | 跨机器运行脚本与门禁自举（详见 V0.4 台账 V4-22）：`tools/find_godot.sh` 自动发现任意 Godot 4.x（GODOT_BIN → PATH → 常见安装目录），三个入口脚本不再写死本机路径；门禁新增 `project_import` 前置导入（新克隆缺 `.godot` 缓存自举）；`test_v407` hitstop 墙钟脆弱断言修复；25 步门禁全绿总断言 4584，`scripts/combat/` 零改动
+- 2027-01-01 | V4-23 | 043f143 | 0 | TownHub 布局与视觉层级重构（详见 V0.4 台账 V4-23）：顶栏拆分/委托板折叠/主动作坞次级菜单，`UiTheme` 增量胶囊与气泡样式，4 处测试契约同步；25 步门禁全绿总断言 4584，`scripts/combat/` 与存档双轨零改动
