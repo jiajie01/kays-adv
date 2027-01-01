@@ -78,7 +78,7 @@ func _run_tests() -> void:
 
 	# TownHub: header summary + styled action buttons + status color coding.
 	var town: Control = screens[&"town"]
-	_assert_true(str((town.get("_summary_label") as Label).text).contains("据点"), "O-01 town header summary shown")
+	_assert_true(str((town.get("_town_name_label") as Label).text).contains("据点"), "O-01 town nameplate keeps the 据点 marker")
 	var enter_btn: Button = null
 	var all_town: Array[Control] = []
 	_collect(town, all_town)
@@ -286,9 +286,11 @@ func _run_tests() -> void:
 			var vrect := hero_tile.get_global_rect()
 			_assert_true(vrect.encloses(frect) and frect.size.x < vrect.size.x, "V3-04 flash overlay restricted to unit sprite body")
 
-	# Non-grid camp / dungeon / town share identical foot anchor and contact shadows.
+	# Non-grid camp / dungeon share identical foot anchor and contact shadows.
+	# V4-29: the town screen trades the 64px sprite strip for clipped portrait
+	# frames inside the flush 60px nav bar, so it is checked separately below.
 	var anchor_ys: Array[float] = []
-	for screen_id in [&"camp", &"dungeon", &"town"]:
+	for screen_id in [&"camp", &"dungeon"]:
 		var scr: Control = screens[screen_id]
 		var strip := scr.get("_party_strip") as PartySpriteStrip
 		_assert_true(strip != null and strip.get_stage(&"hero_1") != null, "V3-04 %s has party sprite strip" % str(screen_id))
@@ -301,11 +303,21 @@ func _run_tests() -> void:
 	if anchor_ys.size() >= 2:
 		# Screens have identical top margin so their strip foot baselines match.
 		_assert_true(absf(anchor_ys[0] - anchor_ys[1]) < 1.0, "V3-04 camp and dungeon foot baselines match")
-	for screen_id in [&"camp", &"dungeon", &"town"]:
+	for screen_id in [&"camp", &"dungeon"]:
 		var strip2 := (screens[screen_id] as Control).get("_party_strip") as PartySpriteStrip
 		if strip2 != null:
 			_assert_true(strip2.get_global_rect().position.x > 900.0 and strip2.get_global_rect().position.y >= 0.0,
 				"V3-04 %s party strip sits inside top-right header (not off-screen)" % str(screen_id))
+	# V4-29: town portrait frames live inside the flush nav bar, never spilling out.
+	var town_nav := town.find_child("TownNavBar", true, false) as Control
+	var town_portraits := town.find_child("TownPortraitRow", true, false) as Control
+	_assert_true(town_nav != null and town_portraits != null, "V4-29 town nav bar keeps its portrait row")
+	if town_nav != null and town_portraits != null:
+		_assert_true(town_nav.get_global_rect().position.y <= 1.0, "V4-29 town nav bar is flush with the top edge")
+		_assert_true(town_nav.get_global_rect().encloses(town_portraits.get_global_rect()),
+			"V4-29 town portraits never spill out of the nav bar")
+		_assert_true(town.find_child("PartySpriteStrip", true, false) == null,
+			"V4-29 town screen no longer mounts the 64px party sprite strip")
 
 	# Job-change sprite variants: warrior uses hero_1.png, mage/archer use dedicated sheets when present.
 	_assert_eq(PixelUnitSprite.sheet_path_for_unit(&"hero_1", &"warrior"), "res://assets/battle/heroes/hero_1.png",

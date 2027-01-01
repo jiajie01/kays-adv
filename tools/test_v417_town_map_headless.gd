@@ -333,6 +333,59 @@ func _test_live_town_map() -> void:
 		_assert_false(mute_btn.visible, "V4-24 global MuteButton hidden again on town return")
 		await process_frame
 
+	# ---- V4-29: three-zone flush nav bar owns the top of the town screen ----
+	var nav := town.find_child("TownNavBar", true, false) as Control
+	_assert_true(nav != null, "V4-29 town hub top bar is a single flush nav bar")
+	if nav != null:
+		var nav_rect := nav.get_global_rect()
+		_assert_true(nav_rect.position.y <= 1.0, "V4-29 nav bar sits flush against the top edge")
+		_assert_true(nav_rect.size.y >= 56.0 and nav_rect.size.y <= 64.0, "V4-29 nav bar is about 60px tall")
+		_assert_true(nav_rect.size.x >= 1260.0, "V4-29 nav bar spans the full screen width")
+		_assert_true(nav.find_child("TownNameplate", true, false) != null,
+			"V4-29 left zone holds the city nameplate")
+		_assert_true(nav.find_child("TownNavCenter", true, false) != null,
+			"V4-29 centre zone holds the resource capsules and quick nav")
+		_assert_true(nav.find_child("TownPortraitRow", true, false) != null,
+			"V4-29 right zone holds the portraits")
+		_assert_true(nav.find_child("TownBgPreview", true, false) == null,
+			"V4-29 squashed city silhouette placeholder removed")
+		_assert_true(nav.find_child("TownNavSpacerLeft", true, false) is Control,
+			"V4-29 segments are balanced by flexible spacers")
+		for btn_name in ["NavMapButton", "NavQuestButton", "NavFitButton", "NavMenuButton"]:
+			_assert_true(nav.find_child(btn_name, true, false) is Button, "V4-29 quick nav exposes %s" % btn_name)
+		# Portrait art is clipped and stays inside the bar's own band.
+		for portrait_name in ["TownPortraitHero1", "TownPortraitMingyue"]:
+			var frame := nav.find_child(portrait_name, true, false) as Control
+			_assert_true(frame != null and frame.clip_contents, "V4-29 %s clips its portrait art" % portrait_name)
+			if frame != null:
+				_assert_true(nav_rect.encloses(frame.get_global_rect()),
+					"V4-29 %s never spills out of the nav bar" % portrait_name)
+		# Quick nav routing: 委托 opens the guild interior, 地图 walks back out.
+		var nav_quest := nav.find_child("NavQuestButton", true, false) as Button
+		if nav_quest != null:
+			nav_quest.pressed.emit()
+			await process_frame
+			_assert_true(bool(town.get("_inside_building")) and StringName(str(town.get("_selected_building"))) == &"guild",
+				"V4-29 委托 quick nav opens the guild interior")
+			var nav_map := nav.find_child("NavMapButton", true, false) as Button
+			nav_map.pressed.emit()
+			await process_frame
+			_assert_false(bool(town.get("_inside_building")), "V4-29 地图 quick nav returns to the town map")
+		# Compact sound toggle mirrors the 更多 menu one.
+		var nav_sound := nav.find_child("TownNavSoundButton", true, false) as Button
+		_assert_true(nav_sound != null and nav_sound.text.begins_with("♪"),
+			"V4-29 right zone carries the compact sound toggle")
+		_assert_true(nav.find_child("TownNavGearButton", true, false) is Button,
+			"V4-29 right zone carries the gear menu button")
+		var am_nav := root.get_node_or_null("AudioManager")
+		if nav_sound != null and am_nav != null:
+			var muted_nav := bool(am_nav.call("is_muted"))
+			nav_sound.pressed.emit()
+			_assert_eq(nav_sound.text, "♪ 关" if not muted_nav else "♪ 开",
+				"V4-29 compact sound toggle label reflects state")
+			nav_sound.pressed.emit()
+			_assert_eq(bool(am_nav.call("is_muted")), muted_nav, "V4-29 compact sound toggle restores state")
+
 	# ---- badges ----
 	var guild_badge := (map.get_node_or_null("Building_guild") as Control).get_node_or_null("StatusBadge") as Control
 	_assert_true(guild_badge != null and guild_badge.visible,

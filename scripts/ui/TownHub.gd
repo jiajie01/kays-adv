@@ -69,11 +69,14 @@ func _notification(what: int) -> void:
 func _ready() -> void:
 	var root := UiBuilder.make_root(self, 6)
 
-	# ---- Slim top bar: city/day · resource pills · town bg preview · avatars ----
-	var header := UiTheme.make_header(root, "据点", UiTheme.GOLD, 15)
-	var summary := header.get_child(0) as Label
+	# ---- V4-29 flush navigation bar: nameplate · resources + quick nav · portraits ----
 	_hud = TownHubHud.new()
-	_hud.build_header(self, header, summary)
+	_hud.build_header(self)
+	UiTheme.apply_town_backdrop_frame(self)
+	# The bar owns the screen's top edge, so the content margin starts below it.
+	var margin := root.get_parent() as MarginContainer
+	if margin != null:
+		margin.add_theme_constant_override("margin_top", int(UiTheme.TOWN_NAV_HEIGHT) + 8)
 
 	# ---- Main area (V4-26): full-width map stage OR building interior view ----
 	# The old always-on side panel is removed; the map fills the content area
@@ -162,13 +165,12 @@ func refresh() -> void:
 	# V4-13: the stationed town (city A departure -> city B arrival) titles the hub
 	# and gates which quest board rows are locally acceptable.
 	var town_title := RouteTemplates.town_label(session.current_town_id) if RouteTemplates.is_valid_town(session.current_town_id) else ""
-	var town_prefix := (town_title + "据点") if town_title != "" else "据点"
+	# V4-29: nameplate line 1 = "城邦·据点", line 2 = the cycle/day readout.
+	_hud.town_name_label.text = ("%s · 据点" % town_title) if town_title != "" else "据点"
+	_hud.summary_label.text = "第 %d 轮回 · 第 %d 天" % [st.cycle_number, st.current_day]
 	var town_quests: Array = []
 	if RouteTemplates.is_valid_town(session.current_town_id):
 		town_quests = (RouteTemplates.town_info(session.current_town_id) as Dictionary).get("quest_ids", [])
-	_hud.summary_label.text = "%s · 第 %d 轮回 / 第 %d 天" % [
-		town_prefix, st.cycle_number, st.current_day
-	]
 	# V4-23: iconized resource pills replace the slash-concatenated summary tail.
 	var legacy_per := FacilitySystem.LEGACY_REP_PER_TOKEN
 	_hud.gold_pill.text = "◆ 金币 %d" % st.gold
@@ -177,13 +179,13 @@ func refresh() -> void:
 	_hud.supply_pill.text = "◆ 补给 %d" % session.get_supplies()
 	_hud.load_button.disabled = not SaveManager.has_save()
 	_hud.resume_button.text = "继续战斗" if session.battle_session_active else "返回迷宫"
-	_hud.party_strip.refresh_from_roster(session.roster)
+	_hud.refresh_portraits(session.roster)
 	if _town_map != null:
 		_town_map.get_walker().refresh_leader(session.roster)
 
 	var board := _panels.refresh_quest_board(session, st, town_quests)
 	var upgrade_any := _panels.refresh_facilities(st)
-	_refresh_town_bg()
+	_sync_town_map_backdrop()
 	_panels.refresh_market(session, st)
 	_panels.refresh_church(st, tide_hint)
 	_panels.refresh_inn(session, st)
@@ -221,19 +223,12 @@ func refresh() -> void:
 	_apply_view_visibility()
 
 
-func _refresh_town_bg() -> void:
-	if _hud.town_bg_preview == null or session == null:
+## V4-29: the header no longer carries a shrunk city thumbnail; the stationed
+## city now only swaps the map backdrop underneath the nav bar.
+func _sync_town_map_backdrop() -> void:
+	if session == null or _town_map == null:
 		return
-	var info := RouteTemplates.town_info(session.current_town_id)
-	var bg_key := str(info.get("bg", ""))
-	var path := "res://assets/dungeon/backgrounds/%s.png" % bg_key
-	var tex: Texture2D = null
-	if bg_key != "" and ResourceLoader.exists(path):
-		tex = load(path) as Texture2D
-	_hud.town_bg_preview.texture = tex
-	_hud.town_bg_preview.tooltip_text = "城邦风貌：%s" % bg_key if tex != null else ""
-	if _town_map != null:
-		_town_map.set_town(session.current_town_id)
+	_town_map.set_town(session.current_town_id)
 
 
 func _mingyue_unit() -> Dictionary:
@@ -434,6 +429,24 @@ func _on_toggle_folded_quests() -> void:
 func _on_toggle_more() -> void:
 	if _hud != null:
 		_hud.toggle_more()
+
+
+# ---------- V4-29: quick nav callbacks (nav bar centre zone) ----------
+
+## 地图: leave the building interior if we are inside one, otherwise just refresh.
+func _on_nav_map() -> void:
+	if _inside_building:
+		_leave_building()
+		return
+	refresh()
+
+
+func _on_nav_quests() -> void:
+	_enter_building(&"guild")
+
+
+func _on_nav_fit() -> void:
+	_enter_building(&"shop")
 
 
 func _on_toggle_sound() -> void:

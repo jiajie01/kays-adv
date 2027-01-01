@@ -462,9 +462,9 @@ func _test_live_ui() -> void:
 	_assert_true(" ".join(session.event_log).contains("灰岩城"), "V4-13 arrival is logged with the city name")
 
 	# ---- TownHub distinguishes the stationed town ----
-	var summary := str((town.get("_summary_label") as Label).text)
-	_assert_true(summary.contains("灰岩城"), "V4-13 town hub header shows city_b title")
-	_assert_true(summary.contains("据点"), "V4-13 town hub header keeps the 据点 marker")
+	var nameplate := str((town.get("_town_name_label") as Label).text)
+	_assert_true(nameplate.contains("灰岩城"), "V4-13 town hub nameplate shows city_b title")
+	_assert_true(nameplate.contains("据点"), "V4-13 town hub nameplate keeps the 据点 marker")
 	var qbox: VBoxContainer = town.get("_quest_box")
 	var bounty_row_btn: Button = null
 	var bounty_row_lbl: Label = null
@@ -486,8 +486,8 @@ func _test_live_ui() -> void:
 	# Back at city_a the gating flips.
 	session.current_town_id = &"city_a"
 	town.call("refresh")
-	summary = str((town.get("_summary_label") as Label).text)
-	_assert_true(summary.contains("晨风哨站"), "V4-13 town hub header follows city_a again")
+	nameplate = str((town.get("_town_name_label") as Label).text)
+	_assert_true(nameplate.contains("晨风哨站"), "V4-13 town hub nameplate follows city_a again")
 	bounty_row_btn = null
 	smuggler_btn = null
 	for row in qbox.get_children():

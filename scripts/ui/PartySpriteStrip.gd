@@ -1,7 +1,8 @@
 class_name PartySpriteStrip
 extends HBoxContainer
 
-## V3-04: shared non-grid party strip for camp / dungeon / town headers.
+## V3-04: shared non-grid party strip for camp / dungeon headers.
+## (Town switched to clipped portrait frames inside TownNavBar in V4-29.)
 ## Uses the exact same PixelUnitSprite foot anchor, contact shadow and nearest
 ## sampling rules as the 7x3 battle grid, with deterministic per-index Z order.
 

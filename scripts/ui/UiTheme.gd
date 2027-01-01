@@ -47,10 +47,107 @@ const DUNGEON_EDGE := Color(0.26, 0.70, 0.86, 0.95)
 const TOWN_PILL_BG := Color(0.105, 0.078, 0.052, 0.95)
 const TOWN_BUBBLE_BG := Color(0.135, 0.098, 0.07, 0.96)
 
+## V4-29: town hub top navigation bar — one flush band spanning the screen width,
+## dark-gold frame over a warm-wood gradient, split into left/center/right zones.
+const TOWN_NAV_HEIGHT := 60.0
+const TOWN_NAV_TOP := Color(0.255, 0.173, 0.089, 0.99)
+const TOWN_NAV_BOTTOM := Color(0.114, 0.079, 0.047, 0.99)
+const TOWN_NAV_FRAME := Color(0.86, 0.63, 0.27, 1.0)
+const TOWN_NAV_ZONE_BG := Color(0.086, 0.063, 0.044, 0.95)
+const TOWN_NAV_PLAQUE_BG := Color(0.10, 0.073, 0.048, 0.98)
+const TOWN_PORTRAIT_BG := Color(0.063, 0.047, 0.034, 1.0)
+
 
 ## Capsule style for iconized resource pills in the town header.
 static func town_pill_box(accent: Color) -> StyleBoxFlat:
 	return make_style(TOWN_PILL_BG, accent.darkened(0.35), 1, 9, 2)
+
+
+## V4-29: hairline dark-gold frame of the flush nav bar; the gradient child
+## paints the fill so the bar keeps its vertical warm-wood falloff.
+static func town_nav_frame_box() -> StyleBoxFlat:
+	return make_style(TOWN_NAV_BOTTOM, TOWN_NAV_FRAME, 2, 0, 0)
+
+
+## V4-29: vertical two-stop gradient (dark gold -> warm wood) stretched over the bar.
+static func town_nav_gradient_texture() -> GradientTexture2D:
+	var gradient := Gradient.new()
+	gradient.set_color(0, TOWN_NAV_TOP)
+	gradient.set_color(1, TOWN_NAV_BOTTOM)
+	var tex := GradientTexture2D.new()
+	tex.gradient = gradient
+	tex.width = 2
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_LINEAR
+	tex.fill_from = Vector2(0.0, 0.0)
+	tex.fill_to = Vector2(0.0, 1.0)
+	return tex
+
+
+## V4-29: city nameplate plate (left zone of the nav bar).
+static func town_plaque_box() -> StyleBoxFlat:
+	return make_style(TOWN_NAV_PLAQUE_BG, TOWN_EDGE.darkened(0.2), 1, 8, 5)
+
+
+## V4-29: shared backplate behind the four resource capsules and the quick nav.
+static func town_resource_bar_box() -> StyleBoxFlat:
+	var sb := make_style(TOWN_NAV_ZONE_BG, TOWN_EDGE.darkened(0.45), 1, 9, 3)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	return sb
+
+
+## V4-29: portrait frame of the right zone; the caller clips its art to this plate.
+static func town_portrait_box(edge: Color = TOWN_EDGE) -> StyleBoxFlat:
+	return make_style(TOWN_PORTRAIT_BG, edge, 2, 5, 2)
+
+
+## V4-29: build the flush full-width nav bar. Returns the Panel; the caller
+## anchors it to the screen's top edge. Children: the gradient fill plus
+## `TownNavRow` -> `TownNavSections`, which the caller fills with the three zones.
+static func make_town_nav_bar(parent: Control) -> Panel:
+	var bar := Panel.new()
+	bar.name = "TownNavBar"
+	bar.mouse_filter = Control.MOUSE_FILTER_PASS
+	bar.clip_contents = true
+	bar.custom_minimum_size = Vector2(0.0, TOWN_NAV_HEIGHT)
+	bar.add_theme_stylebox_override("panel", town_nav_frame_box())
+
+	var gradient := TextureRect.new()
+	gradient.name = "NavGradient"
+	gradient.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	gradient.stretch_mode = TextureRect.STRETCH_SCALE
+	gradient.texture = town_nav_gradient_texture()
+	gradient.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gradient.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gradient.offset_left = 2.0
+	gradient.offset_top = 2.0
+	gradient.offset_right = -2.0
+	gradient.offset_bottom = -2.0
+	bar.add_child(gradient)
+
+	var pad := MarginContainer.new()
+	pad.name = "TownNavRow"
+	pad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pad.add_theme_constant_override("margin_left", 12)
+	pad.add_theme_constant_override("margin_top", 7)
+	pad.add_theme_constant_override("margin_right", 12)
+	pad.add_theme_constant_override("margin_bottom", 7)
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := HBoxContainer.new()
+	row.name = "TownNavSections"
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_child(row)
+	bar.add_child(pad)
+
+	parent.add_child(bar)
+	return bar
+
+
+## V4-29: paint the screen backdrop frame in the town's warm-wood edge colour.
+static func apply_town_backdrop_frame(node: Node) -> void:
+	_apply_backdrop_tone(node, TONE_TOWN)
 
 
 ## Speech-bubble style for the mingyue status panel.
@@ -183,7 +280,8 @@ static func panel_box(alt: bool = false, accent: Color = BORDER, border_width: i
 	return make_style(PANEL_ALT if alt else PANEL, accent, border_width, 10, 8)
 
 
-static func style_button(button: Button, kind: String = "normal", font_size: int = 14) -> void:
+## Shared colour triple for button kinds (base plate / edge / accent text).
+static func button_palette(kind: String = "normal") -> Dictionary:
 	var base := PANEL_ALT
 	var edge := BORDER_LIGHT
 	var accent := TEXT
@@ -203,6 +301,14 @@ static func style_button(button: Button, kind: String = "normal", font_size: int
 		base = Color(0.12, 0.25, 0.32, 0.96)
 		edge = CYAN
 		accent = CYAN
+	return {"base": base, "edge": edge, "accent": accent}
+
+
+static func style_button(button: Button, kind: String = "normal", font_size: int = 14) -> void:
+	var pal := button_palette(kind)
+	var base: Color = pal["base"]
+	var edge: Color = pal["edge"]
+	var accent: Color = pal["accent"]
 
 	button.add_theme_stylebox_override("normal", make_style(base, edge, 1, 7, 7))
 	button.add_theme_stylebox_override("hover", make_style(base.lightened(0.12), edge.lightened(0.15), 2, 7, 7))
@@ -213,6 +319,38 @@ static func style_button(button: Button, kind: String = "normal", font_size: int
 	button.add_theme_color_override("font_pressed_color", GOLD)
 	button.add_theme_color_override("font_disabled_color", MUTED.darkened(0.2))
 	button.add_theme_font_size_override("font_size", font_size)
+	if not button.has_meta("ui_scene_tone_hook"):
+		button.set_meta("ui_scene_tone_hook", true)
+		button.tree_entered.connect(func() -> void:
+			apply_scene_button_tone(button, kind)
+		)
+	if button.is_inside_tree():
+		apply_scene_button_tone(button, kind)
+
+
+## V4-29: tight variant of style_button for the nav bar (smaller padding, squarer
+## corners, optional hard minimum so the segments stay vertically centred).
+static func style_compact_button(
+	button: Button,
+	kind: String = "normal",
+	font_size: int = 11,
+	min_size: Vector2 = Vector2(0, 26)
+) -> void:
+	var pal := button_palette(kind)
+	var base: Color = pal["base"]
+	var edge: Color = pal["edge"]
+	var accent: Color = pal["accent"]
+	button.add_theme_stylebox_override("normal", make_style(base, edge, 1, 6, 2))
+	button.add_theme_stylebox_override("hover", make_style(base.lightened(0.14), edge.lightened(0.18), 2, 6, 2))
+	button.add_theme_stylebox_override("pressed", make_style(base.darkened(0.14), edge, 2, 6, 2))
+	button.add_theme_stylebox_override("disabled", make_style(PANEL_DARK, BORDER, 1, 6, 2))
+	button.add_theme_color_override("font_color", accent if kind != "normal" else TEXT)
+	button.add_theme_color_override("font_hover_color", GOLD)
+	button.add_theme_color_override("font_pressed_color", GOLD)
+	button.add_theme_color_override("font_disabled_color", MUTED.darkened(0.2))
+	button.add_theme_font_size_override("font_size", font_size)
+	if min_size != Vector2.ZERO:
+		button.custom_minimum_size = min_size
 	if not button.has_meta("ui_scene_tone_hook"):
 		button.set_meta("ui_scene_tone_hook", true)
 		button.tree_entered.connect(func() -> void:

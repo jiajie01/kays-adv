@@ -336,10 +336,10 @@ func _test_live_town_hub() -> void:
 	await process_frame
 
 	var mbox := town.get("_market_box") as HBoxContainer
-	var bg_prev := town.find_child("TownBgPreview", true, false) as TextureRect
+	var map_bg := (town.get("_town_map") as Node).find_child("MapBackground", true, false) as TextureRect
 	_assert_true(mbox != null, "V4-16 TownHub exposes independent _market_box HBoxContainer")
-	_assert_true(bg_prev != null, "V4-16 TownHub exposes TownBgPreview TextureRect")
-	if mbox == null or bg_prev == null:
+	_assert_true(map_bg != null, "V4-16 the town map backdrop follows the stationed city")
+	if mbox == null or map_bg == null:
 		main.queue_free()
 		return
 	_assert_eq(town.get("_quest_box").get_child_count(), 10, "V4-16 _quest_box still renders 10 quest rows")
@@ -347,9 +347,9 @@ func _test_live_town_hub() -> void:
 		"V4-16 _quest_box row child 0 remains the quest Label")
 	_assert_eq(town.get("_facility_box").get_child_count(), 3, "V4-16 _facility_box still has exactly 3 facility rows")
 
-	var tex_a := bg_prev.texture
-	_assert_true(tex_a != null and tex_a.resource_path.ends_with("bg_town_a.png"),
-		"V4-16 city_a TownBgPreview loads bg_town_a.png")
+	var tex_a := map_bg.texture
+	_assert_true(tex_a != null and tex_a.resource_path.ends_with("town_a_map.png"),
+		"V4-16 city_a map backdrop loads town_a_map.png")
 	_assert_true(str((town.get("_market_title_label") as Label).text).contains("基础整备所"),
 		"V4-16 city_a market title shows 基础整备所")
 	_assert_true(_box_texts(mbox).contains("便携干粮"), "V4-16 city_a market strip shows 便携干粮")
@@ -394,10 +394,10 @@ func _test_live_town_hub() -> void:
 	st.gold = 500
 	town.call("refresh")
 	await process_frame
-	var tex_b := bg_prev.texture
-	_assert_true(tex_b != null and tex_b.resource_path.ends_with("bg_town_b.png"),
-		"V4-16 city_b TownBgPreview switches to bg_town_b.png")
-	_assert_true(tex_b != tex_a, "V4-16 TownBgPreview texture instance changes across towns")
+	var tex_b := map_bg.texture
+	_assert_true(tex_b != null and tex_b.resource_path.ends_with("town_b_map.png"),
+		"V4-16 city_b map backdrop switches to town_b_map.png")
+	_assert_true(tex_b != tex_a, "V4-16 map backdrop texture instance changes across towns")
 	_assert_true(str((town.get("_market_title_label") as Label).text).contains("灰岩城·商旅市集"),
 		"V4-16 city_b market title shows 灰岩城·商旅市集")
 	var city_b_texts := _box_texts(mbox)
@@ -418,9 +418,9 @@ func _test_live_town_hub() -> void:
 	_assert_eq(int(session.roster[0]["tide_weak_rounds"]), 0, "V4-16 city_b banquet callback clears weak state")
 	_assert_true(_find_offer_button(town, "banquet_service").disabled, "V4-16 banquet button disabled after limit-1 buy")
 	_check_town_bounds(town, "city_b after purchases")
-	var strip := town.get("_party_strip") as PartySpriteStrip
-	_assert_true(strip != null and strip.get_global_rect().position.x > 900.0,
-		"V4-16 PartySpriteStrip remains in top-right header unobstructed")
+	var portraits := town.find_child("TownPortraitRow", true, false) as Control
+	_assert_true(portraits != null and portraits.get_global_rect().position.x > 900.0,
+		"V4-16 town portraits stay in the top-right nav corner unobstructed")
 
 	main.queue_free()
 	await process_frame
