@@ -191,6 +191,12 @@ func show_screen(id: StringName) -> void:
 		_announced_boss_id = &""
 	for key in screens:
 		screens[key].visible = (key == id)
+	# V4-24: the town hub hosts its own sound toggle inside the 「更多」 menu and
+	# puts the party strip in the top-right corner, so the global corner
+	# MuteButton is hidden while the town screen is active (no overlap).
+	var mute_btn := get_node_or_null("MuteButton") as Button
+	if mute_btn != null:
+		mute_btn.visible = (id != &"town")
 	current_screen_id = id
 	var active: Control = screens[id]
 	if id == &"battle" and active.has_method("reset_battle"):

@@ -238,6 +238,26 @@ func _test_live_town_map() -> void:
 	var sound_btn := town.get("_sound_button") as Button
 	_assert_true(sound_btn != null and sound_btn.get_parent() == town.get("_more_box"),
 		"V4-24 sound toggle lives in the 更多 menu")
+	var am := root.get_node_or_null("AudioManager")
+	if sound_btn != null and am != null:
+		var muted0 := bool(am.call("is_muted"))
+		sound_btn.pressed.emit()
+		_assert_eq(bool(am.call("is_muted")), not muted0,
+			"V4-24 menu sound toggle flips AudioManager")
+		_assert_eq(sound_btn.text, "音效：关" if not muted0 else "音效：开",
+			"V4-24 menu sound toggle label reflects state")
+		sound_btn.pressed.emit()
+		_assert_eq(bool(am.call("is_muted")), muted0, "V4-24 menu sound toggle restores state")
+	# V4-24 supplement: the global corner MuteButton must not cover the party strip on town.
+	var mute_btn := main.get_node_or_null("MuteButton") as Button
+	_assert_true(mute_btn != null and not mute_btn.visible,
+		"V4-24 global MuteButton hidden on town screen (no top-right overlap)")
+	if mute_btn != null:
+		main.call("show_screen", &"dungeon")
+		_assert_true(mute_btn.visible, "V4-24 global MuteButton returns off-town")
+		main.call("show_screen", &"town")
+		_assert_false(mute_btn.visible, "V4-24 global MuteButton hidden again on town return")
+		await process_frame
 
 	# ---- badges ----
 	var guild_badge := (map.get_node_or_null("Building_guild") as Control).get_node_or_null("StatusBadge") as Control
