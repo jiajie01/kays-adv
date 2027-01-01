@@ -18,7 +18,8 @@ const BOSS_NODE_INDEX: int = 5
 const EXIT_NODE_INDEX: int = 6
 
 ## V4-13: fixed twin-city intercity main line (city A -> forest -> city B).
-## The cave side branch at the crossroad is data-reserved only (locked=true).
+## V4-21: the cave side branch at the crossroad is now open (locked=false) and
+## carries its own battle/treasure/battle node sequence (branch_nodes).
 const TWIN_CITY_ROUTE_ID: StringName = &"twin_city_road"
 const DEFAULT_TOWN_ID: StringName = &"city_a"
 const MAX_NODE_SUPPLIES: int = 3
@@ -96,12 +97,12 @@ const TEMPLATES: Dictionary = {
 	},
 	# V4-13: fixed intercity main line. R-01 node contract: id / type (kind) /
 	# label / bg_key / supplies_cost / optional encounter_id; town nodes carry
-	# town_id, the crossroad reserves the (locked) cave side branch data.
+	# town_id, the crossroad carries the (V4-21 unlocked) cave side branch data.
 	&"twin_city_road": {
 		"id": &"twin_city_road",
 		"name": "双城官道",
 		"structure": &"intercity",
-		"description": "固定城际主干线：城邦A → 林间小径 → 岔路（洞穴支线暂锁） → 林间小径 → 城邦B",
+		"description": "固定城际主干线：城邦A → 林间小径 → 岔路（洞穴支线已开放） → 林间小径 → 城邦B",
 		"recommended_quest": &"",
 		"nodes": [
 			{"id": &"city_a_depart", "kind": &"town", "label": "城邦A·晨风哨站", "bg": "bg_town_a",
@@ -113,14 +114,25 @@ const TEMPLATES: Dictionary = {
 			{"id": &"crossroad_clearing", "kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
 				"supplies": 1,
 				"side_branch": {"id": &"cave_detour", "label": "洞穴支线", "bg": "bg_cave",
-					"preview_bg": "bg_cave", "locked": true, "unlock_hint": "洞穴支线尚未开放（数据预留）",
+					"preview_bg": "bg_cave", "locked": false, "unlock_hint": "洞穴支线已开放：岔路空地即可进入",
 					"cave_preview": {
 						"encounter_ids": [&"goblin_patrol", &"crag_skirmishers"],
-						"encounter_hint": "穴居哥布林巡逻与崖径斥候游袭（占位预览）",
+						"encounter_hint": "穴居哥布林巡逻与崖径斥候游袭",
 						"recommended_supplies": 4,
-						"unlock_condition": "洞穴支线后续版本开放，当前保持暂锁",
-					}},
-				"omen": "岔路深处有洞穴入口（支线暂锁）"},
+						"unlock_condition": "岔路空地即可进入，无额外解锁条件",
+					},
+					"branch_nodes": [
+						{"id": &"cave_gate", "kind": &"battle", "label": "洞穴入口·穴居巡逻", "bg": "bg_cave",
+							"supplies": 1, "encounter_id": &"goblin_patrol",
+							"omen": "洞口传来穴居哥布林的低吼"},
+						{"id": &"cave_depth", "kind": &"treasure", "label": "洞穴深处·晶簇", "bg": "bg_cave",
+							"supplies": 0, "item_id": &"healing_draught",
+							"omen": "晶簇之间散落着旅人遗留的补给"},
+						{"id": &"cave_exit", "kind": &"battle", "label": "洞穴出口·斥候游袭", "bg": "bg_cave",
+							"supplies": 1, "encounter_id": &"crag_skirmishers",
+							"omen": "出口附近有崖径斥候埋伏的痕迹"},
+					]},
+				"omen": "岔路深处有洞穴入口（支线已开放）"},
 			{"id": &"forest_ambush_2", "kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
 				"supplies": 1, "encounter_id": &"crag_skirmishers",
 				"omen": "崖径斥候在林间游走"},
@@ -290,6 +302,34 @@ static func _validate_side_branch(raw: Variant) -> StringName:
 			for eid_var in preview["encounter_ids"]:
 				if not EncounterTable.list_ids().has(StringName(str(eid_var))):
 					return &"invalid_cave_preview"
+	# V4-21: an open branch must carry a validated battle/treasure node sequence;
+	# a locked branch keeps branch_nodes optional (data-reserved form).
+	if not bool(branch.get("locked", true)):
+		var raw_nodes = branch.get("branch_nodes", null)
+		if not (raw_nodes is Array) or (raw_nodes as Array).is_empty():
+			return &"invalid_branch_nodes"
+		var seen_branch_ids: Dictionary = {}
+		for bn_var in (raw_nodes as Array):
+			if not (bn_var is Dictionary):
+				return &"invalid_branch_nodes"
+			var bn := bn_var as Dictionary
+			var bid := str(bn.get("id", ""))
+			if bid.is_empty() or seen_branch_ids.has(bid):
+				return &"invalid_branch_nodes"
+			seen_branch_ids[bid] = true
+			if not NODE_KINDS.has(StringName(str(bn.get("kind", "")))) or str(bn.get("label", "")).is_empty():
+				return &"invalid_branch_nodes"
+			if str(bn.get("bg", "")).is_empty():
+				return &"invalid_branch_nodes"
+			var bsup := int(bn.get("supplies", 0))
+			if bsup < 0 or bsup > MAX_NODE_SUPPLIES:
+				return &"invalid_branch_nodes"
+			if bn.has("encounter_id"):
+				var beid := StringName(str(bn["encounter_id"]))
+				if beid == &"" or not EncounterTable.list_ids().has(beid):
+					return &"invalid_branch_nodes"
+			if bn.has("item_id") and not ItemCatalog.is_valid_item(StringName(str(bn["item_id"]))):
+				return &"invalid_branch_nodes"
 	return &""
 
 
@@ -362,6 +402,50 @@ static func side_branch_info(route_id: StringName, node_index: int = 2) -> Dicti
 	branch["node_index"] = node_index
 	branch["node_id"] = str(node.get("id", ""))
 	return branch
+
+
+## V4-21: normalized side-branch node sequence (deep-copied; canonical
+## id / type / bg_key / supplies_cost mirrors nodes_for). Empty when the
+## crossroad has no open branch nodes.
+static func side_branch_nodes(route_id: StringName, node_index: int = 2) -> Array[Dictionary]:
+	var branch := side_branch_info(route_id, node_index)
+	var out: Array[Dictionary] = []
+	var raw = branch.get("branch_nodes", null)
+	if not (raw is Array):
+		return out
+	var idx := 0
+	for node in (raw as Array):
+		idx += 1
+		if node is Dictionary:
+			var d := (node as Dictionary).duplicate(true)
+			if str(d.get("id", "")).is_empty():
+				d["id"] = "%s_branch_%02d" % [String(route_id), idx]
+			d["type"] = str(d.get("type", d.get("kind", "")))
+			d["bg_key"] = str(d.get("bg_key", d.get("bg", "")))
+			d["supplies_cost"] = int(d.get("supplies_cost", d.get("supplies", 0)))
+			out.append(d)
+	return out
+
+
+## V4-21: full route nodes with the side branch spliced in right after the
+## crossroad (take_branch=false returns the plain mainline). Pure; never
+## mutates TEMPLATES and never splices twice.
+static func spliced_nodes(route_id: StringName, node_index: int, take_branch: bool) -> Array[Dictionary]:
+	var main := nodes_for(route_id)
+	if not take_branch or node_index < 0 or node_index >= main.size():
+		return main
+	if StringName(str((main[node_index] as Dictionary).get("type", ""))) != &"crossroad":
+		return main
+	var branch := side_branch_nodes(route_id, node_index)
+	if branch.is_empty():
+		return main
+	var out: Array[Dictionary] = []
+	for i in range(main.size()):
+		out.append(main[i])
+		if i == node_index:
+			for bn in branch:
+				out.append(bn)
+	return out
 
 
 ## R-01: per-node supply toll (0 for town endpoints; forest/crossroad nodes cost

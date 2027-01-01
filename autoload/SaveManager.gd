@@ -180,9 +180,13 @@ func capture_session_snapshot(session) -> Dictionary:
 	var node_index := int(session.current_node)
 	var current_node_id_str := ""
 	if node_index >= 0:
-		var route_nodes := RouteTemplates.nodes_for(StringName(route_id_str))
+		# V4-21: read the session's live node list first so mid-branch saves
+		# store the spliced branch node id (not the unspliced mainline node).
+		var route_nodes: Array = session.dungeon_nodes
+		if route_nodes.is_empty():
+			route_nodes = RouteTemplates.nodes_for(StringName(route_id_str))
 		if node_index < route_nodes.size():
-			current_node_id_str = str(route_nodes[node_index].get("id", ""))
+			current_node_id_str = str((route_nodes[node_index] as Dictionary).get("id", ""))
 			if current_node_id_str.is_empty():
 				current_node_id_str = str(node_index)
 	return {
@@ -211,6 +215,8 @@ func capture_session_snapshot(session) -> Dictionary:
 		"current_node_id": current_node_id_str,
 		# V4-13: stationed town (city A departure -> city B arrival) persisted too.
 		"current_town_id": str(session.current_town_id),
+		# V4-21: cave detour splice state persisted for mid-branch saves.
+		"side_branch_taken": bool(session.side_branch_taken),
 		"inventory_ids": inventory_rows,
 		"claimed_shrines": session.claimed_shrines.duplicate(true),
 		"shrine_cycle_number": int(session.shrine_cycle_number),
@@ -334,6 +340,17 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	var snap_town := StringName(str(snap.get("current_town_id", "")))
 	if RouteTemplates.is_valid_town(snap_town):
 		session.current_town_id = snap_town
+	# V4-21: re-splice the cave detour when the sidecar recorded taking it, so
+	# mid-branch saves restore onto the spliced node list (node ids realign).
+	session.side_branch_taken = bool(snap.get("side_branch_taken", false))
+	if session.side_branch_taken and session.get("dungeon_nodes") != null:
+		for i in range(session.dungeon_nodes.size()):
+			var nd: Dictionary = session.dungeon_nodes[i]
+			if StringName(str(nd.get("kind", ""))) == &"crossroad":
+				var spliced := RouteTemplates.spliced_nodes(session.route_id, i, true)
+				if spliced.size() > session.dungeon_nodes.size():
+					session.dungeon_nodes = spliced
+				break
 	session.inventory_ids.clear()
 	if snap.get("inventory_ids") is Array:
 		for raw_id in snap["inventory_ids"]:

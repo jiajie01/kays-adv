@@ -403,15 +403,16 @@ func _test_town_board_and_route_validation_v2() -> void:
 
 func _test_side_branch_placeholder_v2() -> void:
 	var nodes := RouteTemplates.nodes_for(&"twin_city_road")
-	_assert_eq(nodes.size(), 5, "RouteV2 twin_city_road still has 5 nodes")
+	_assert_eq(nodes.size(), 5, "RouteV2 twin_city_road still has 5 mainline nodes")
 	_assert_eq(RouteTemplates.ROUTE_ORDER.size(), 4, "RouteV2 ROUTE_ORDER still has 4 routes")
 	var raw_branch: Dictionary = nodes[2].get("side_branch", {})
 	_assert_eq(StringName(str(raw_branch.get("id", ""))), &"cave_detour", "RouteV2 cave side branch id unchanged")
-	_assert_true(bool(raw_branch.get("locked", false)), "RouteV2 side_branch stays locked by default")
+	# V4-21: the branch is now open and carries its own node sequence.
+	_assert_false(bool(raw_branch.get("locked", true)), "RouteV2 side_branch is unlocked (V4-21 cave detour open)")
 
 	var info := RouteTemplates.side_branch_info(&"twin_city_road")
 	_assert_false(info.is_empty(), "RouteV2 side_branch_info default returns branch data")
-	_assert_true(bool(info.get("locked", false)), "RouteV2 side_branch_info reports locked=true")
+	_assert_false(bool(info.get("locked", true)), "RouteV2 side_branch_info reports locked=false")
 	_assert_eq(StringName(str(info.get("id", ""))), &"cave_detour", "RouteV2 side_branch_info id cave_detour")
 	_assert_eq(StringName(str(info.get("route_id", ""))), &"twin_city_road", "RouteV2 side_branch_info stamps route_id")
 	_assert_eq(int(info.get("node_index", -1)), 2, "RouteV2 side_branch_info stamps node_index 2")
@@ -428,13 +429,52 @@ func _test_side_branch_placeholder_v2() -> void:
 	_assert_true(enc_ok and (preview.get("encounter_ids", []) as Array).size() > 0,
 		"RouteV2 cave_preview encounter ids all registered in EncounterTable")
 
-	info["locked"] = false
+	# V4-21: branch_nodes contract — battle/treasure/battle cave sequence.
+	var branch_nodes := RouteTemplates.side_branch_nodes(&"twin_city_road")
+	_assert_eq(branch_nodes.size(), 3, "RouteV2 cave branch carries 3 branch nodes")
+	_assert_eq(str(branch_nodes[0].get("id", "")), "cave_gate", "RouteV2 branch node 0 is cave_gate")
+	_assert_eq(str(branch_nodes[1].get("id", "")), "cave_depth", "RouteV2 branch node 1 is cave_depth")
+	_assert_eq(str(branch_nodes[2].get("id", "")), "cave_exit", "RouteV2 branch node 2 is cave_exit")
+	var kinds_ok := StringName(str(branch_nodes[0].get("type", ""))) == &"battle" \
+		and StringName(str(branch_nodes[1].get("type", ""))) == &"treasure" \
+		and StringName(str(branch_nodes[2].get("type", ""))) == &"battle"
+	_assert_true(kinds_ok, "RouteV2 branch node kinds normalize to battle/treasure/battle")
+	var contract_ok := true
+	for bn in branch_nodes:
+		if str(bn.get("type", "")).is_empty() or str(bn.get("bg_key", "")).is_empty() \
+				or not bn.has("supplies_cost") or str(bn.get("id", "")).is_empty():
+			contract_ok = false
+	_assert_true(contract_ok, "RouteV2 branch nodes normalize id/type/bg_key/supplies_cost")
+	_assert_eq(StringName(str(branch_nodes[0].get("bg_key", ""))), &"bg_cave", "RouteV2 branch nodes use the cave bg")
+	var enc_branch_ok := true
+	for bn in branch_nodes:
+		var eid := StringName(str(bn.get("encounter_id", "")))
+		if eid != &"" and not EncounterTable.list_ids().has(eid):
+			enc_branch_ok = false
+	_assert_true(enc_branch_ok, "RouteV2 branch encounter ids registered in EncounterTable")
+
+	# V4-21: spliced_nodes — detour splices after the crossroad, main road does not.
+	var spliced := RouteTemplates.spliced_nodes(&"twin_city_road", 2, true)
+	_assert_eq(spliced.size(), 8, "RouteV2 spliced route has 8 nodes (5 mainline + 3 branch)")
+	_assert_eq(str(spliced[2].get("id", "")), "crossroad_clearing", "RouteV2 splice keeps crossroad at index 2")
+	_assert_eq(str(spliced[3].get("id", "")), "cave_gate", "RouteV2 splice inserts cave_gate right after crossroad")
+	_assert_eq(str(spliced[5].get("id", "")), "cave_exit", "RouteV2 splice keeps cave_exit at index 5")
+	_assert_eq(str(spliced[7].get("id", "")), "city_b_arrive", "RouteV2 splice keeps city_b arrival last")
+	var unspliced := RouteTemplates.spliced_nodes(&"twin_city_road", 2, false)
+	_assert_eq(unspliced.size(), 5, "RouteV2 take_branch=false keeps the 5-node mainline")
+	_assert_eq(RouteTemplates.spliced_nodes(&"twin_city_road", 1, true).size(), 5,
+		"RouteV2 splicing at a non-crossroad index is a no-op")
+	_assert_eq(RouteTemplates.spliced_nodes(&"standard_patrol", 0, true).size(), 7,
+		"RouteV2 routes without a crossroad never splice")
+
+	# Template immutability under mutation.
+	info["locked"] = true
 	info["label"] = "MUTATED_BRANCH"
 	preview["recommended_supplies"] = 999
 	(preview["encounter_ids"] as Array).append(&"mutated_enc")
 	var fresh := RouteTemplates.side_branch_info(&"twin_city_road", 2)
-	_assert_true(bool(fresh.get("locked", false)) and str(fresh.get("label", "")) == "洞穴支线",
-		"RouteV2 mutating side_branch_info result never mutates template")
+	_assert_false(bool(fresh.get("locked", true)), "RouteV2 mutating side_branch_info result never mutates template (stays unlocked)")
+	_assert_eq(str(fresh.get("label", "")), "洞穴支线", "RouteV2 mutated label copy never touches the template label")
 	_assert_eq(int((fresh.get("cave_preview", {}) as Dictionary).get("recommended_supplies", 0)), 4,
 		"RouteV2 nested cave_preview is deep-copied")
 	_assert_eq((fresh.get("cave_preview", {}) as Dictionary).get("encounter_ids", []).size(), 2,
@@ -445,6 +485,39 @@ func _test_side_branch_placeholder_v2() -> void:
 		"RouteV2 side_branch_info out-of-bounds index returns empty dict")
 	_assert_true(RouteTemplates.side_branch_info(&"unknown_route", 2).is_empty(),
 		"RouteV2 side_branch_info unknown route returns empty dict")
+
+	# V4-21 validation: open branches must carry a valid branch_nodes sequence.
+	var bad_nodes_type: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	((bad_nodes_type["nodes"] as Array)[2]["side_branch"] as Dictionary)["branch_nodes"] = "not_an_array"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_nodes_type), &"invalid_branch_nodes",
+		"RouteV2 non-array branch_nodes rejected")
+	var bad_nodes_empty: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	(bad_nodes_empty["nodes"] as Array)[2]["side_branch"].erase("branch_nodes")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_nodes_empty), &"invalid_branch_nodes",
+		"RouteV2 open branch without branch_nodes rejected")
+	var bad_node_kind: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	((bad_node_kind["nodes"] as Array)[2]["side_branch"] as Dictionary)["branch_nodes"][0]["kind"] = "nope"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_node_kind), &"invalid_branch_nodes",
+		"RouteV2 branch node with unknown kind rejected")
+	var bad_node_enc: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	((bad_node_enc["nodes"] as Array)[2]["side_branch"] as Dictionary)["branch_nodes"][0]["encounter_id"] = "no_such_enc"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_node_enc), &"invalid_branch_nodes",
+		"RouteV2 branch node with unknown encounter rejected")
+	var bad_node_sup: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	((bad_node_sup["nodes"] as Array)[2]["side_branch"] as Dictionary)["branch_nodes"][1]["supplies"] = 9
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_node_sup), &"invalid_branch_nodes",
+		"RouteV2 branch node with out-of-range supplies rejected")
+	var bad_node_item: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	((bad_node_item["nodes"] as Array)[2]["side_branch"] as Dictionary)["branch_nodes"][1]["item_id"] = "no_such_item"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_node_item), &"invalid_branch_nodes",
+		"RouteV2 branch node with unknown item rejected")
+	var bad_node_dup: Dictionary = RouteTemplates.get_template(&"twin_city_road")
+	((bad_node_dup["nodes"] as Array)[2]["side_branch"] as Dictionary)["branch_nodes"][2]["id"] = "cave_gate"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", bad_node_dup), &"invalid_branch_nodes",
+		"RouteV2 duplicate branch node id rejected")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "RouteV2 real twin_city_road validates after branch tampering")
+	_assert_true(bool(RouteTemplates.side_branch_info(&"twin_city_road").get("locked", true)) == false,
+		"RouteV2 tampering never flips the template branch back to locked")
 
 
 func _test_sidecar_boundary_and_restore_v2() -> void:
@@ -711,19 +784,23 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_eq(ui_session.current_node, 1, "RouteV2 march reaches forest battle node 1")
 	_assert_eq(int(map_ctrl.get("_parallax_steps")), 2, "RouteV2 parallax counter tracks second march step")
 
-	# Locked crossroad arrival: stays at main-line node 2, logs 暂未开放 + pause bubble.
+	# V4-21 open crossroad arrival: stays at main-line node 2, logs 已开放 + shows choice buttons.
 	map_ctrl.call("_on_route_card_pressed", 2)
 	await process_frame
 	_assert_eq(ui_session.current_node, 2, "RouteV2 crossroad arrival advances only to main-line crossroad")
 	var joined_log := " ".join(ui_session.event_log)
-	_assert_true(joined_log.contains("暂未开放") and joined_log.contains("洞穴支线"),
-		"RouteV2 crossroad keeps 暂未开放 cave announcement contract")
+	_assert_true(joined_log.contains("已开放") and joined_log.contains("洞穴支线"),
+		"RouteV2 crossroad keeps 已开放 cave announcement contract")
 	_assert_true(log_label.text.contains("行军暂停"), "RouteV2 crossroad pause bubble visible in existing log label")
 	var side_row := map_ctrl.get("_side_preview_row") as HBoxContainer
 	var side_label := map_ctrl.get("_side_preview_label") as Label
 	_assert_true(side_row.visible, "RouteV2 side branch preview row visible at crossroad")
-	_assert_true(side_label.text.contains("暂锁") and side_label.text.contains("暂未开放") and side_label.text.contains("建议补给"),
-		"RouteV2 side preview label carries locked/read-only placeholder details")
+	_assert_true(side_label.text.contains("已开放") and side_label.text.contains("建议补给"),
+		"RouteV2 side preview label carries open-branch details")
+	var choice_row := map_ctrl.get("_side_choice_row") as HBoxContainer
+	_assert_true(choice_row.visible, "RouteV2 choice row visible on the open crossroad")
+	_assert_true(choice_row.get_node_or_null("MainRoadButton") != null, "RouteV2 MainRoadButton exists on the open crossroad")
+	_assert_true(choice_row.get_node_or_null("CaveDetourButton") != null, "RouteV2 CaveDetourButton exists on the open crossroad")
 	_assert_eq(_dungeon_overflow(map_ctrl), [] as Array[String], "RouteV2 crossroad preview layout fits 1280x720")
 	_assert_eq(map_ctrl.get("_route_box").get_child_count(), 9, "RouteV2 5-card intercity route keeps 9 card/link children")
 
@@ -741,13 +818,42 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 		"RouteV2 torch with 0 supplies reports pause bubble with supply reason")
 	_assert_eq(ui_session.get_supplies(), 0, "RouteV2 failed torch keeps supplies non-negative at 0")
 
-	# Finish to city_b arrival and return-to-dungeon text consistency.
+	# V4-21: choosing the cave detour splices the branch into the route.
+	map_ctrl.call("_on_cave_detour_chosen")
+	await process_frame
+	_assert_true(ui_session.side_branch_taken, "RouteV2 cave detour choice sets side_branch_taken")
+	_assert_eq(ui_session.dungeon_nodes.size(), 8, "RouteV2 detour splices 3 branch nodes into the route")
+	_assert_eq(str(ui_session.dungeon_nodes[3].get("id", "")), "cave_gate", "RouteV2 detour places cave_gate at index 3")
+	_assert_false(choice_row.visible, "RouteV2 choice row hides after taking the detour")
+	_assert_eq(map_ctrl.get("_route_box").get_child_count(), 15, "RouteV2 spliced route keeps 15 card/link children")
+	_assert_true(" ".join(ui_session.event_log).contains("队伍转入"), "RouteV2 detour decision is logged")
+	_assert_true(ui_session.take_cave_detour() == false, "RouteV2 taking the detour twice is refused")
+
+	# March through the cave branch: battle -> treasure -> battle -> rejoined mainline.
 	ui_session.set_supplies(5)
 	map_ctrl.call("_on_route_card_pressed", 3)
 	await process_frame
+	_assert_eq(ui_session.current_node, 3, "RouteV2 cave_gate battle node is index 3 after splice")
+	_assert_eq(StringName(str(ui_session.pending_encounter_id)), &"goblin_patrol",
+		"RouteV2 cave_gate routes goblin_patrol")
+	var cave_banner := map_ctrl.get("_bg_banner") as TextureRect
+	var cave_banner_path := str(cave_banner.texture.resource_path) if cave_banner.texture != null else ""
+	_assert_true(cave_banner_path.contains("bg_cave"), "RouteV2 cave branch banner shows bg_cave")
 	map_ctrl.call("_on_route_card_pressed", 4)
 	await process_frame
-	_assert_eq(ui_session.current_node, 4, "RouteV2 reaches city_b arrival node 4")
+	_assert_eq(ui_session.current_node, 4, "RouteV2 cave_depth treasure node is index 4")
+	_assert_true(" ".join(ui_session.event_log).contains("密室"), "RouteV2 cave treasure claim is logged")
+	map_ctrl.call("_on_route_card_pressed", 5)
+	await process_frame
+	_assert_eq(StringName(str(ui_session.pending_encounter_id)), &"crag_skirmishers",
+		"RouteV2 cave_exit routes crag_skirmishers")
+	map_ctrl.call("_on_route_card_pressed", 6)
+	await process_frame
+	_assert_eq(StringName(str(ui_session.dungeon_nodes[6].get("id", ""))), "forest_ambush_2",
+		"RouteV2 splice rejoins the mainline after the cave branch")
+	map_ctrl.call("_on_route_card_pressed", 7)
+	await process_frame
+	_assert_eq(ui_session.current_node, 7, "RouteV2 reaches city_b arrival node 7")
 	_assert_eq(StringName(ui_session.current_town_id), &"city_b", "RouteV2 arrival updates current_town_id to city_b")
 	_assert_false(ui_session.expedition_active, "RouteV2 city_b arrival ends expedition_active")
 	_assert_true(route_info.text.contains("抵达城邦") and route_info.text.contains("城邦B·灰岩城"),

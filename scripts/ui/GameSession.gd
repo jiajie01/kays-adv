@@ -20,6 +20,9 @@ var dungeon_nodes: Array[Dictionary] = []
 var route_id: StringName = &"standard_patrol"
 ## V4-13: current town the party is stationed in (city A departure -> city B arrival).
 var current_town_id: StringName = RouteTemplates.DEFAULT_TOWN_ID
+## V4-21: true once the party chose the cave detour at the crossroad
+## (side-branch nodes spliced into dungeon_nodes; persisted in the sidecar).
+var side_branch_taken: bool = false
 var inventory_ids: Array[StringName] = []
 ## V4-08: once-per-cycle pre-boss shrine claims (keyed by route:node, cycle guarded).
 var claimed_shrines: Dictionary = {}
@@ -260,6 +263,7 @@ func set_route(next_route: StringName, force: bool = false) -> bool:
 		return true
 	route_id = next_route
 	dungeon_nodes = RouteTemplates.nodes_for(route_id)
+	side_branch_taken = false
 	current_node = -1
 	log_event("路线切换为「%s」。" % RouteTemplates.route_label(route_id))
 	return true
@@ -269,6 +273,50 @@ func select_route(st: CycleStateData, force: bool = false) -> StringName:
 	var target := RouteTemplates.select_for_state(st)
 	set_route(target, force)
 	return route_id
+
+
+## ---------- V4-21: cave detour side branch ----------
+
+
+## V4-21: splice the cave detour nodes after the current crossroad node.
+## Returns false when the current node is not an open crossroad or the branch
+## was already taken; logs the detour decision on success.
+func take_cave_detour() -> bool:
+	if side_branch_taken or not _current_node_is_open_crossroad():
+		return false
+	if not apply_side_branch_splice():
+		return false
+	side_branch_taken = true
+	var node := dungeon_nodes[current_node]
+	var branch := node.get("side_branch", {}) as Dictionary
+	var preview := branch.get("cave_preview", {}) as Dictionary
+	log_event("队伍转入「%s」，洞穴支线并入行程（建议补给%d）。" % [
+		str(branch.get("label", "洞穴支线")),
+		maxi(0, int(preview.get("recommended_supplies", 0))),
+	])
+	return true
+
+
+## V4-21: rebuild the side-branch splice from template data. Used by
+## take_cave_detour and SaveManager restore; idempotent by node count.
+func apply_side_branch_splice() -> bool:
+	if not _current_node_is_open_crossroad():
+		return false
+	var spliced := RouteTemplates.spliced_nodes(route_id, current_node, true)
+	if spliced.size() == dungeon_nodes.size():
+		return false
+	dungeon_nodes = spliced
+	return true
+
+
+func _current_node_is_open_crossroad() -> bool:
+	if current_node < 0 or current_node >= dungeon_nodes.size():
+		return false
+	var node := dungeon_nodes[current_node]
+	if StringName(str(node.get("kind", ""))) != &"crossroad":
+		return false
+	var branch: Dictionary = node.get("side_branch", {})
+	return branch is Dictionary and not bool(branch.get("locked", true))
 
 
 func shrine_key() -> String:

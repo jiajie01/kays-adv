@@ -1,9 +1,10 @@
 extends SceneTree
 
-## V4-13 self-test: fixed twin-city intercity main line
-## (城邦A → 林间小径 → 岔路空地[洞穴支线预留/暂锁] → 林间小径 → 城邦B):
+## V4-13/V4-21 self-test: fixed twin-city intercity main line
+## (城邦A → 林间小径 → 岔路空地[洞穴支线已开放] → 林间小径 → 城邦B):
 ## route template contract, per-node supply tolls, click-to-march DungeonMap,
-## town-aware TownHub quest board, and session sidecar persistence.
+## cave-detour splice choice + mid-branch sidecar persistence, town-aware
+## TownHub quest board, and session sidecar persistence.
 
 var _passed: int = 0
 var _failures: Array[String] = []
@@ -88,12 +89,15 @@ func _test_route_templates() -> void:
 	if branch is Dictionary:
 		_assert_eq(StringName(str((branch as Dictionary).get("id", ""))), &"cave_detour",
 			"V4-13 reserved side branch id is cave_detour")
-		_assert_true(bool((branch as Dictionary).get("locked", false)),
-			"V4-13 cave side branch is locked (not implemented yet)")
+		# V4-21: the branch is now open and carries its own node sequence.
+		_assert_false(bool((branch as Dictionary).get("locked", true)),
+			"V4-21 cave side branch is unlocked (detour open)")
+		_assert_true(((branch as Dictionary).get("branch_nodes", []) as Array).size() == 3,
+			"V4-21 branch carries 3 cave nodes")
 		_assert_true(str((branch as Dictionary).get("label", "")).contains("洞穴"),
 			"V4-13 reserved branch is the cave detour")
 		_assert_false(str((branch as Dictionary).get("unlock_hint", "")).is_empty(),
-			"V4-13 locked branch explains the unlock hint")
+			"V4-13 branch explains the unlock hint")
 
 	var n3 := nodes[3]
 	_assert_eq(StringName(str(n3.get("kind", ""))), &"battle", "V4-13 node3 is a forest battle")
@@ -237,6 +241,30 @@ func _test_save_sync() -> void:
 	_assert_eq(restored.current_node, 2, "V4-13 restore keeps node position")
 	_assert_eq(restored.get_supplies(), 3, "V4-13 restore keeps supplies")
 
+	# V4-21: mid-branch saves persist side_branch_taken and restore the splice.
+	var branch_session := GameSession.new()
+	branch_session.set_route(&"twin_city_road")
+	branch_session.current_node = 2
+	branch_session.take_cave_detour()
+	branch_session.current_node = 3  # standing on cave_gate inside the branch
+	branch_session.set_supplies(5)
+	var branch_snap: Dictionary = sm.call("capture_session_snapshot", branch_session)
+	_assert_eq(bool(branch_snap.get("side_branch_taken", false)), true, "V4-21 snapshot stores side_branch_taken")
+	var branch_restored := GameSession.new()
+	_assert_true(sm.call("apply_session_snapshot", branch_restored, branch_snap), "V4-21 mid-branch snapshot applies")
+	_assert_true(bool(branch_restored.get("side_branch_taken")), "V4-21 restore keeps side_branch_taken")
+	_assert_eq(branch_restored.dungeon_nodes.size(), 8, "V4-21 restore re-splices the branch nodes")
+	_assert_eq(str(branch_restored.dungeon_nodes[3].get("id", "")), "cave_gate", "V4-21 restore realigns cave_gate by node id")
+	_assert_eq(branch_restored.current_node, 3, "V4-21 restore keeps the in-branch node position")
+
+	# V4-21: legacy sidecars without side_branch_taken keep the unspliced mainline.
+	var legacy_branch: Dictionary = (branch_snap as Dictionary).duplicate(true)
+	legacy_branch.erase("side_branch_taken")
+	var restored_nb := GameSession.new()
+	_assert_true(sm.call("apply_session_snapshot", restored_nb, legacy_branch), "V4-21 legacy no-branch sidecar applies")
+	_assert_false(bool(restored_nb.get("side_branch_taken")), "V4-21 legacy sidecar defaults to unspliced mainline")
+	_assert_eq(restored_nb.dungeon_nodes.size(), 5, "V4-21 legacy sidecar restores the 5-node mainline")
+
 	# Legacy sidecars without current_town_id keep the city_a default.
 	var legacy: Dictionary = (parser.data as Dictionary).duplicate(true)
 	legacy.erase("current_town_id")
@@ -370,25 +398,63 @@ func _test_live_ui() -> void:
 	banner_path = str(banner.texture.resource_path) if banner.texture != null else ""
 	_assert_true(banner_path.contains("bg_forest_1"), "R-04 forest leg banner shows bg_forest_1")
 
-	# Crossroad node 2: locked cave branch message, no navigation.
+	# Crossroad node 2: V4-21 open cave branch announcement + choice row.
 	main.call("show_screen", &"dungeon")
 	await process_frame
 	dungeon.call("_on_route_card_pressed", 2)
 	await process_frame
 	_assert_eq(session.current_node, 2, "V4-13 reaches the crossroad")
-	_assert_true(" ".join(session.event_log).contains("暂未开放"), "V4-13 locked cave branch is announced")
-	_assert_true(" ".join(session.event_log).contains("洞穴支线"), "V4-13 locked branch name is logged")
+	_assert_true(" ".join(session.event_log).contains("已开放"), "V4-21 open cave branch is announced")
+	_assert_true(" ".join(session.event_log).contains("洞穴支线"), "V4-13 branch name is logged")
+	var choice_row := dungeon.get("_side_choice_row") as HBoxContainer
+	_assert_true(choice_row != null and choice_row.visible, "V4-21 choice row is visible at the open crossroad")
+	_assert_true(choice_row.get_node_or_null("CaveDetourButton") != null, "V4-21 CaveDetourButton exists")
+	_assert_eq(session.dungeon_nodes.size(), 5, "V4-21 route still has 5 nodes before the choice")
 
-	# Forest node 3: second encounter.
+	# V4-21: choose the cave detour — splice the branch and march it through.
+	dungeon.call("_on_cave_detour_chosen")
+	await process_frame
+	_assert_true(bool(session.get("side_branch_taken")), "V4-21 detour choice sets side_branch_taken")
+	_assert_eq(session.dungeon_nodes.size(), 8, "V4-21 detour splices 3 branch nodes")
+	_assert_eq(str(session.dungeon_nodes[3].get("id", "")), "cave_gate", "V4-21 cave_gate sits at index 3")
+	_assert_false(choice_row.visible, "V4-21 choice row hides after taking the detour")
+	_assert_true(" ".join(session.event_log).contains("队伍转入"), "V4-21 detour decision is logged")
+	session.set_supplies(8)
+
+	# Cave node 3: entrance encounter under the cave banner.
 	dungeon.call("_on_route_card_pressed", 3)
 	await process_frame
-	_assert_eq(StringName(str(session.pending_encounter_id)), &"crag_skirmishers",
-		"V4-13 forest node 3 routes crag_skirmishers")
+	_assert_eq(session.current_node, 3, "V4-21 click-to-advance reaches cave_gate")
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol", "V4-21 cave_gate routes goblin_patrol")
+	banner_path = str(banner.texture.resource_path) if banner.texture != null else ""
+	_assert_true(banner_path.contains("bg_cave"), "R-04 cave branch banner shows bg_cave")
 
-	# Arrival node 4: back to TownHub stationed at city_b.
+	# Cave node 4: treasure room inside the cave.
 	main.call("show_screen", &"dungeon")
 	await process_frame
 	dungeon.call("_on_route_card_pressed", 4)
+	await process_frame
+	_assert_eq(session.current_node, 4, "V4-21 reaches cave_depth treasure node")
+	_assert_true(" ".join(session.event_log).contains("密室"), "V4-21 cave treasure claim is logged")
+
+	# Cave node 5: exit skirmish, then rejoin the mainline at forest_2.
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 5)
+	await process_frame
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"crag_skirmishers",
+		"V4-21 cave_exit routes crag_skirmishers")
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 6)
+	await process_frame
+	_assert_eq(str(session.dungeon_nodes[6].get("id", "")), "forest_ambush_2",
+		"V4-21 splice rejoins the mainline after the cave branch")
+
+	# Arrival node 7: back to TownHub stationed at city_b.
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 7)
 	await process_frame
 	_assert_eq(StringName(str(session.current_town_id)), &"city_b", "V4-13 arrival stations the party at city_b")
 	_assert_false(session.expedition_active, "V4-13 arrival ends the expedition")

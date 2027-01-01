@@ -46,6 +46,9 @@ var _party_portrait_row: HBoxContainer
 var _side_preview_row: HBoxContainer
 var _side_preview: TextureRect
 var _side_preview_label: Label
+## V4-21: crossroad choice row (main road vs cave detour) + main-road flag.
+var _side_choice_row: HBoxContainer
+var _main_road_chosen: bool = false
 var _inspected_node_index: int = -1
 ## Pure presentation march/parallax feedback (no extra scene nodes).
 const PARALLAX_SCALE_FROM: Vector2 = Vector2(1.06, 1.03)
@@ -93,12 +96,21 @@ func _ready() -> void:
 	_side_preview_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_side_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_side_preview_row.add_child(_side_preview_label)
+	# V4-21: choice buttons appear beside the preview on an open crossroad.
+	_side_choice_row = HBoxContainer.new()
+	_side_choice_row.name = "SideBranchChoiceRow"
+	_side_choice_row.add_theme_constant_override("separation", 6)
+	_side_choice_row.visible = false
+	route_section.add_child(_side_choice_row)
 	_party_portrait_row = HBoxContainer.new()
 	_party_portrait_row.name = "PartyPortraitRow"
 	_party_portrait_row.add_theme_constant_override("separation", 4)
 	_party_portrait_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	route_section.add_child(_party_portrait_row)
 	_corridor_label = UiBuilder.add_label(route_section, "", 14, UiTheme.MUTED)
+	# V4-21: the spliced cave branch lengthens the corridor text past 1280px,
+	# so the line wraps instead of overflowing the layout contract.
+	_corridor_label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	_route_box = HBoxContainer.new()
 	_route_box.add_theme_constant_override("separation", 6)
 	route_section.add_child(_route_box)
@@ -459,17 +471,19 @@ func _refresh_route_cards() -> void:
 			]
 		else:
 			card.tooltip_text = str(node.get("omen", ""))
+		# V4-21: the toll stays in the tooltip only — the 8-card spliced row
+		# would otherwise overflow the 1280px layout contract.
+		if toll > 0:
+			card.tooltip_text = "%s\n途经补给消耗 -%d" % [card.tooltip_text, toll]
 		# R-04: texture icon on the card; the text glyph stays as fallback prefix.
 		var icon_tex := _node_icon_texture(kind)
 		if icon_tex != null:
 			card.icon = icon_tex
 			card.expand_icon = true
 			card.add_theme_constant_override("icon_max_width", 18)
-		var toll_note := (" · 补给-%d" % toll) if toll > 0 else ""
-		card.text = "%s%s%d·%s\n%s%s" % [
+		card.text = "%s%s%d·%s" % [
 			"▶ " if is_current else ("✓ " if is_visited else ""),
 			icon, i + 1, str(node["label"]),
-			str(node.get("omen", "")), toll_note,
 		]
 		card.disabled = not is_next
 		card.add_theme_stylebox_override("normal", UiTheme.make_style(
@@ -513,6 +527,9 @@ func _refresh_side_preview() -> void:
 		_side_preview_row.visible = false
 		_side_preview.texture = null
 		_side_preview_label.text = ""
+		if _side_choice_row != null:
+			_side_choice_row.visible = false
+			UiBuilder.clear_children(_side_choice_row)
 		return
 	var bg_key := str(branch.get("preview_bg", branch.get("bg", "bg_cave")))
 	if bg_key.is_empty():
@@ -523,11 +540,12 @@ func _refresh_side_preview() -> void:
 		tex = load(bg_path) as Texture2D
 	_side_preview.texture = tex
 	_side_preview.tooltip_text = "洞穴支线预览背景：%s" % bg_key
-	var lock_tag := "暂锁" if bool(branch.get("locked", false)) else "开放"
+	var lock_tag := "已开放" if not bool(branch.get("locked", true)) else "暂锁"
 	var preview: Dictionary = branch.get("cave_preview", {}) if branch.get("cave_preview") is Dictionary else {}
 	var rec_sup := maxi(0, int(preview.get("recommended_supplies", 0)))
-	_side_preview_label.text = "洞穴支线预览：%s（%s）· %s · 建议补给%d（暂未开放）" % [
+	_side_preview_label.text = "洞穴支线预览：%s（%s）· %s · 建议补给%d%s" % [
 		str(branch.get("label", "洞穴支线")), lock_tag, str(branch.get("unlock_hint", "")), rec_sup,
+		"" if not bool(branch.get("locked", true)) else "（暂未开放）",
 	]
 	_side_preview_label.tooltip_text = "%s\n遭遇预览：%s\n解锁条件：%s" % [
 		_side_preview_label.text,
@@ -535,6 +553,52 @@ func _refresh_side_preview() -> void:
 		str(preview.get("unlock_condition", branch.get("unlock_hint", ""))),
 	]
 	_side_preview_row.visible = true
+	_refresh_side_choice(branch)
+
+
+## V4-21: crossroad choice buttons — main road vs cave detour. Hidden when the
+## branch is locked, already taken, or the main road was already chosen.
+func _refresh_side_choice(branch: Dictionary) -> void:
+	if _side_choice_row == null or session == null:
+		return
+	UiBuilder.clear_children(_side_choice_row)
+	var show := not branch.is_empty() and not bool(branch.get("locked", true)) \
+		and not bool(session.side_branch_taken) and not _main_road_chosen
+	_side_choice_row.visible = show
+	if not show:
+		return
+	var preview: Dictionary = branch.get("cave_preview", {}) if branch.get("cave_preview") is Dictionary else {}
+	var rec_sup := maxi(0, int(preview.get("recommended_supplies", 0)))
+	var road_btn := Button.new()
+	road_btn.name = "MainRoadButton"
+	road_btn.text = "主路继续"
+	road_btn.add_theme_font_size_override("font_size", 12)
+	road_btn.pressed.connect(_on_main_road_chosen)
+	_side_choice_row.add_child(road_btn)
+	var cave_btn := Button.new()
+	cave_btn.name = "CaveDetourButton"
+	cave_btn.text = "探索洞穴支线（建议补给%d）" % rec_sup
+	cave_btn.add_theme_font_size_override("font_size", 12)
+	cave_btn.pressed.connect(_on_cave_detour_chosen)
+	_side_choice_row.add_child(cave_btn)
+
+
+func _on_main_road_chosen() -> void:
+	_main_road_chosen = true
+	if session != null:
+		session.log_event("队伍选择沿主路继续官道。")
+	refresh()
+
+
+func _on_cave_detour_chosen() -> void:
+	if session == null:
+		return
+	if not session.take_cave_detour():
+		_trigger_pause_bubble("洞穴支线暂不可进入（需停留在岔路节点选择）。")
+		refresh()
+		return
+	_main_road_chosen = false
+	refresh()
 
 
 ## V4-13: click-to-march — only the immediately next node accepts the party.
@@ -553,6 +617,7 @@ func _on_route_card_pressed(index: int) -> void:
 
 
 func reset_march_feedback() -> void:
+	_main_road_chosen = false
 	if _parallax_tween != null and _parallax_tween.is_valid():
 		_parallax_tween.kill()
 	_parallax_tween = null
@@ -661,15 +726,21 @@ func _on_advance() -> void:
 				_trigger_pause_bubble("抵达%s，本段行军结束，进城整备。" % RouteTemplates.town_label(session.current_town_id))
 				navigate.emit(&"town")
 		&"crossroad":
-			# V4-13: the cave side branch is data-reserved but locked for now.
+			# V4-21: the cave side branch is open — choosing happens via the
+			# choice row; advancing keeps the party at the crossroad either way.
 			var branch: Dictionary = node.get("side_branch", {})
 			if bool(branch.get("locked", false)):
 				session.log_event("岔路空地：「%s」暂未开放（%s）。" % [
 					str(branch.get("label", "支线")), str(branch.get("unlock_hint", ""))
 				])
 				_trigger_pause_bubble("岔路「%s」暂未开放，队伍原地待命。" % str(branch.get("label", "洞穴支线")))
+			elif bool(session.get("side_branch_taken")):
+				session.log_event("洞穴支线已并入行程，沿岔路深入洞穴。")
 			else:
-				session.log_event("在岔路空地稍作休整。")
+				session.log_event("岔路空地：「%s」已开放，可继续主路或探索洞穴支线。" % [
+					str(branch.get("label", "支线"))
+				])
+				_trigger_pause_bubble("岔路「%s」已开放：主路继续或探索洞穴支线。" % str(branch.get("label", "洞穴支线")))
 		&"battle":
 			session.pending_boss_id = &""
 			session.pending_encounter_id = StringName(str(session.current_node_info().get("encounter_id", "")))
