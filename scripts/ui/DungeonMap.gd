@@ -795,6 +795,9 @@ func _make_node_card(index: int) -> Button:
 	card.add_theme_stylebox_override("disabled", _hud_style(bg_col, border_col, bw, 7, 2))
 	card.add_theme_color_override("font_color", font_col)
 	card.add_theme_color_override("font_disabled_color", font_col)
+	card.add_theme_color_override("font_hover_color", HUD_BRASS)
+	card.add_theme_color_override("font_pressed_color", HUD_AMBER)
+	card.add_theme_color_override("font_focus_color", font_col)
 	card.add_theme_font_size_override("font_size", 11)
 	card.pressed.connect(Callable(self, "_on_route_card_pressed").bind(index))
 	_node_cards[index] = card

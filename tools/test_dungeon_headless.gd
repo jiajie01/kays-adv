@@ -1235,5 +1235,35 @@ func _test_dungeon_inner_hud_palette() -> void:
 			"V4-37 label %s (%s) font colour stays in the HUD palette (got %s)" % [
 				str(label.name), label.text.left(16), str(font_color)])
 
+	# Node cards repaint their caption on hover / press / focus from the same
+	# palette, whatever their state (current, visited or still ahead).
+	var route_box := map_ctrl.get("_route_box") as HBoxContainer
+	var cards: Array[Button] = []
+	var current_cards := 0
+	var visited_cards := 0
+	var upcoming_cards := 0
+	if route_box != null:
+		for node in route_box.get_children():
+			var card := node as Button
+			if card == null or not str(card.name).begins_with("NodeCard_") or not card.is_visible_in_tree():
+				continue
+			cards.append(card)
+			if card.text.begins_with("▶"):
+				current_cards += 1
+			elif card.text.begins_with("✓"):
+				visited_cards += 1
+			else:
+				upcoming_cards += 1
+	_assert_true(cards.size() >= 5, "V4-37 palette probe reaches the node cards (got %d)" % cards.size())
+	_assert_true(current_cards >= 1 and visited_cards >= 1 and upcoming_cards >= 1,
+		"V4-37 palette probe covers current / visited / upcoming cards (%d/%d/%d)" % [
+			current_cards, visited_cards, upcoming_cards])
+	for card in cards:
+		for state in ["font_hover_color", "font_pressed_color", "font_focus_color"]:
+			var tint := card.get_theme_color(state)
+			_assert_true(_color_in_set(tint, allowed_font),
+				"V4-37 node card %s %s stays in the HUD palette (got %s)" % [
+					str(card.name), state, str(tint)])
+
 	map_ctrl.queue_free()
 	await process_frame
