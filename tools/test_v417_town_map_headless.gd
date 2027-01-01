@@ -389,6 +389,21 @@ func _test_live_town_map() -> void:
 			if frame != null:
 				_assert_true(nav_rect.encloses(frame.get_global_rect()),
 					"V4-29 %s never spills out of the nav bar" % portrait_name)
+		# V4-34: per-character portrait framing keeps both heads inside the 44x44 frame.
+		var hero_frame := nav.find_child("TownPortraitHero1", true, false) as Control
+		var mingyue_frame := nav.find_child("TownPortraitMingyue", true, false) as Control
+		if hero_frame != null and mingyue_frame != null:
+			var hero_art := hero_frame.get_node_or_null("PortraitArt") as Control
+			var mingyue_art := mingyue_frame.get_node_or_null("PortraitArt") as Control
+			_assert_true(hero_art != null and mingyue_art != null,
+				"V4-34 both town portrait arts exist")
+			if hero_art != null and mingyue_art != null:
+				_assert_false(hero_art.position == mingyue_art.position and hero_art.size == mingyue_art.size,
+					"V4-34 hero and mingyue portraits use per-character crop framing")
+				_assert_true(mingyue_art.size.x < hero_art.size.x,
+					"V4-34 mingyue portrait scales down to fit her larger headdress")
+				_assert_true(mingyue_art.position.x > hero_art.position.x,
+					"V4-34 mingyue portrait crops further right to avoid the spoon staff")
 		# Quick nav routing: 委托 opens the guild interior, 地图 walks back out.
 		var nav_quest := nav.find_child("NavQuestButton", true, false) as Button
 		if nav_quest != null:

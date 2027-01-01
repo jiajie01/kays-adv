@@ -17,6 +17,13 @@ const HUD_PORTRAIT_SIZE: float = 44.0
 const HERO_PORTRAIT_DIR := "res://assets/battle/halfbody"
 const HERO_PORTRAIT_PATH := "res://assets/battle/halfbody/hero_1.png"
 const MINGYUE_PORTRAIT_PATH := "res://assets/battle/halfbody/hero_2.png"
+## V4-34: per-character crop framing for the two 256x320 halfbody sheets.
+## Their heads differ in size/vertical placement, so one shared offset would
+## crop Mingyue's headdress at the top and cut off her chin.
+const HERO_PORTRAIT_CROP_OFFSET := Vector2(-20.3, -3.4)
+const HERO_PORTRAIT_CROP_SIZE := Vector2(86.7, 108.3)
+const MINGYUE_PORTRAIT_CROP_OFFSET := Vector2(-14.2, -8.0)
+const MINGYUE_PORTRAIT_CROP_SIZE := Vector2(66.0, 82.5)
 
 var host: Control
 
@@ -204,8 +211,10 @@ func _build_right_zone() -> HBoxContainer:
 	row.add_theme_constant_override("separation", 6)
 	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	portrait_hero1 = _build_portrait(row, "TownPortraitHero1", "凯", "主角 凯", HERO_PORTRAIT_PATH)
-	portrait_mingyue = _build_portrait(row, "TownPortraitMingyue", "溟", "溟月 · 潮汐汤勺杖", MINGYUE_PORTRAIT_PATH)
+	portrait_hero1 = _build_portrait(row, "TownPortraitHero1", "凯", "主角 凯", HERO_PORTRAIT_PATH,
+		HERO_PORTRAIT_CROP_OFFSET, HERO_PORTRAIT_CROP_SIZE)
+	portrait_mingyue = _build_portrait(row, "TownPortraitMingyue", "溟", "溟月 · 潮汐汤勺杖", MINGYUE_PORTRAIT_PATH,
+		MINGYUE_PORTRAIT_CROP_OFFSET, MINGYUE_PORTRAIT_CROP_SIZE)
 	nav_sound_button = _add_quick_nav(row, "TownNavSoundButton", "♪ 开", "切换音效与背景音乐（设置保存在本机）",
 		Callable(host, "_on_toggle_sound"))
 	nav_sound_button.custom_minimum_size = Vector2(44, 26)
@@ -218,7 +227,8 @@ func _build_right_zone() -> HBoxContainer:
 
 
 func _build_portrait(
-	parent: Control, node_name: String, glyph: String, tip: String, texture_path: String
+	parent: Control, node_name: String, glyph: String, tip: String, texture_path: String,
+	crop_offset: Vector2, crop_size: Vector2
 ) -> Panel:
 	# Plain Panel (not PanelContainer) so the art keeps its deliberate oversize
 	# offsets inside the frame; clip_contents crops it to the 44x44 box.
@@ -232,8 +242,8 @@ func _build_portrait(
 	frame.add_theme_stylebox_override("panel", UiTheme.town_portrait_box())
 	var art := TextureRect.new()
 	art.name = "PortraitArt"
-	art.position = Vector2(-28.0, -14.0)
-	art.size = Vector2(100.0, 125.0)
+	art.position = crop_offset
+	art.size = crop_size
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_SCALE
 	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
