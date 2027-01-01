@@ -139,6 +139,8 @@ Negative 同上。
 
 ## 8. 建筑内部立绘（V4-26 新增，960×540，16:9 像素场景，无文字）
 
+> 面向 Nano Banana 的可直接粘贴版本见 `docs/ART_PROMPTS_V4-26_INTERIORS.md`（含风格锁定段、留白/路牌画法等成图要点）；本节保留交付契约与双语原文。
+
 进入建筑后左侧约 66% 区域显示该建筑内部立绘（最近邻 / 等比居中，`TextureRect.STRETCH_KEEP_ASPECT_CENTERED`），右侧为功能选项面板。立绘里**不要画人物与文字/招牌字**，只画空场景与氛围道具；角色由 UI 不叠加（如需可后续加）。
 通用要求：chunky pixel art，深棕描边 `#2A1A12`，平涂 2–3 阶明暗，无抗锯齿、无渐变、无景深；构图重心略偏左/中，四角略暗；不要出现文字、数字、字母、水印、UI 边框。
 通用 Negative：`text, letters, numbers, watermark, logo, UI frame, HUD, characters, people, 3D render, photorealistic, smooth gradient, glow, blur, anti-aliasing, soft shading, anime, painterly, isometric 3D, clutter`
