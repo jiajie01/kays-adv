@@ -1,55 +1,48 @@
 #!/usr/bin/env bash
-# 一键启动 kays-adv（Godot 4 真机窗口，带音频）。
+# 一键启动 kays-adv（Godot 4 真机窗口，带音频）。可在任何机器上自适应查找 Godot。
 # 用法：
-#   ./run_game.sh                 # 启动游戏
-#   GODOT_BIN=/path/to/godot ./run_game.sh   # 手动指定 Godot
+#   ./run_game.sh                            # 启动游戏
+#   GODOT_BIN=/path/to/godot ./run_game.sh   # 手动指定 Godot（可执行文件、安装目录或命令名）
 #   ./run_game.sh --headless --quit          # 透传任意额外参数给 Godot
+#
+# Godot 查找顺序（详见 tools/find_godot.sh）：
+#   1) 环境变量 GODOT_BIN  2) PATH  3) 常见安装位置（任意 Godot 4.x 版本）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="${PROJECT_DIR:-$SCRIPT_DIR}"
-
-# 1) 优先使用环境变量 GODOT_BIN
-GODOT_EXE="${GODOT_BIN:-}"
-if [ -n "$GODOT_EXE" ] && [ ! -x "$GODOT_EXE" ] && ! command -v "$GODOT_EXE" >/dev/null 2>&1; then
-  echo "[ERROR] GODOT_BIN=$GODOT_EXE 不可执行，请检查路径。" >&2
-  exit 127
-fi
-
-# 2) 其次使用 PATH 中的 godot4 / godot
-if [ -z "$GODOT_EXE" ]; then
-  for candidate in godot4 godot; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      GODOT_EXE="$candidate"
-      break
-    fi
-  done
-fi
-
-# 3) 最后回退到本机 WorkBuddy 自带的 Godot 4.7.2
-if [ -z "$GODOT_EXE" ]; then
-  LOCAL_APPDATA="${LOCALAPPDATA:-$HOME/AppData/Local}"
-  for candidate in \
-    "$LOCAL_APPDATA/WorkBuddy-Apps/Godot4.7.2/godot.cmd" \
-    "$LOCAL_APPDATA/WorkBuddy-Apps/Godot4.7.2/Godot_v4.7.2-stable_win64_console.exe" \
-    "$LOCAL_APPDATA/WorkBuddy-Apps/Godot4.7.2/Godot_v4.7.2-stable_win64.exe"; do
-    if [ -f "$candidate" ]; then
-      GODOT_EXE="$candidate"
-      break
-    fi
-  done
-fi
-
-if [ -z "$GODOT_EXE" ]; then
-  echo "[ERROR] 找不到 Godot 4.7.2。请安装后把 godot4/godot 加入 PATH，或设置 GODOT_BIN=/path/to/godot。" >&2
-  exit 127
-fi
 
 if [ ! -f "$PROJECT_DIR/project.godot" ]; then
   echo "[ERROR] $PROJECT_DIR 下没有 project.godot，请在项目根目录运行本脚本。" >&2
   exit 1
 fi
 
+# Git Bash / MSYS 环境下把项目路径转成 Windows 格式（其他平台 cygpath 不存在，无影响）
+if command -v cygpath >/dev/null 2>&1; then
+  PROJECT_DIR="$(cygpath -m "$PROJECT_DIR")"
+fi
+
+# shellcheck source=tools/find_godot.sh
+source "$SCRIPT_DIR/tools/find_godot.sh"
+
+GODOT_EXE=""
+if find_godot; then
+  GODOT_EXE="$GODOT_RESOLVED"
+else
+  echo "[ERROR] 未找到 Godot 4.x。请安装 Godot 4 并加入 PATH，或设置 GODOT_BIN=/path/to/godot（也接受安装目录）。" >&2
+  exit 127
+fi
+
 echo "[run_game] Godot: $GODOT_EXE"
 echo "[run_game] 项目: $PROJECT_DIR （主场景 res://scenes/main/Main.tscn）"
+
+# 首次运行（新机器/新克隆）：先无头导入生成 .godot 缓存，否则 class_name 资源会加载失败
+if [ ! -d "$PROJECT_DIR/.godot" ]; then
+  echo "[run_game] 首次运行：正在导入项目资源（只需一次）..."
+  if ! "$GODOT_EXE" --headless --import --path "$PROJECT_DIR"; then
+    echo "[ERROR] 项目导入失败，请查看上方 Godot 输出。" >&2
+    exit 1
+  fi
+fi
+
 exec "$GODOT_EXE" --path "$PROJECT_DIR" "$@"

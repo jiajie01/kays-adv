@@ -585,11 +585,9 @@ func _test_live_contract() -> void:
 	var back_before := int(battle.get("_back_attack_fx_count"))
 	bus.combat_event.emit({"type": &"damage", "unit_id": &"enemy_1", "amount": 13,
 		"hp": 11, "crit": true, "back_attack": true, "fx_cell": Vector2i(5, 0)})
-	await process_frame
-	_assert_eq(int(battle.get("_hitstop_count")), hitstop_before + 1, "V4-07 damage triggers hitstop")
-	_assert_eq(int(battle.get("_damage_fx_count")), damage_before + 1, "V4-07 damage FX counted")
-	_assert_eq(int(battle.get("_crit_fx_count")), crit_before + 1, "V4-07 crit FX counted")
-	_assert_eq(int(battle.get("_back_attack_fx_count")), back_before + 1, "V4-07 back-attack FX counted")
+	# on_combat_event is fully synchronous: assert the hitstop window / flash state
+	# right away. Awaiting a frame first makes these assertions flaky on slow or
+	# loaded machines, where one frame can outlast the 0.1s hitstop duration.
 	_assert_true(bool(battle.get("_hitstop_active")), "V4-07 hitstop window active right after damage")
 	_assert_true((battle.get("_flash_overlays") as Dictionary).has(Vector2i(5, 0)),
 		"V4-07 target flash overlay present during hitstop")
@@ -600,7 +598,12 @@ func _test_live_contract() -> void:
 	var frozen_pos := Vector2.ZERO
 	if dmg_label != null:
 		frozen_pos = dmg_label.position
-		await process_frame
+	await process_frame
+	_assert_eq(int(battle.get("_hitstop_count")), hitstop_before + 1, "V4-07 damage triggers hitstop")
+	_assert_eq(int(battle.get("_damage_fx_count")), damage_before + 1, "V4-07 damage FX counted")
+	_assert_eq(int(battle.get("_crit_fx_count")), crit_before + 1, "V4-07 crit FX counted")
+	_assert_eq(int(battle.get("_back_attack_fx_count")), back_before + 1, "V4-07 back-attack FX counted")
+	if dmg_label != null:
 		_assert_eq(dmg_label.position, frozen_pos, "V4-07 float text frozen during hitstop")
 	await create_timer(0.09).timeout
 	_assert_false(bool(battle.get("_hitstop_active")), "V4-07 hitstop ends after duration")

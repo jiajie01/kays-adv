@@ -5,19 +5,36 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="${PROJECT_DIR:-$SCRIPT_DIR}"
 LOG_DIR="${LOG_DIR:-$PROJECT_DIR/logs}"
 
-GODOT_BIN="${GODOT_BIN:-}"
-if [ -z "$GODOT_BIN" ]; then
-  if command -v godot4 >/dev/null 2>&1; then
-    GODOT_BIN="godot4"
-  elif command -v godot >/dev/null 2>&1; then
-    GODOT_BIN="godot"
-  else
-    echo "[ERROR] Cannot find godot4 or godot in PATH. Set GODOT_BIN=/path/to/godot4." >&2
-    exit 127
-  fi
+# Godot 发现：GODOT_BIN 显式指定（文件/目录/命令名）→ PATH → 常见安装位置（任意 4.x 版本）。
+# shellcheck source=tools/find_godot.sh
+source "$SCRIPT_DIR/tools/find_godot.sh"
+
+if ! find_godot; then
+  echo "[ERROR] Cannot find a Godot 4.x runtime. Install Godot 4, add it to PATH, or set GODOT_BIN=/path/to/godot (a directory also works)." >&2
+  exit 127
 fi
+GODOT_BIN="$GODOT_RESOLVED"
 
 mkdir -p "$LOG_DIR" "$PROJECT_DIR/data/skills"
+
+# Git Bash / MSYS 环境下把项目路径转成 Windows 格式（其他平台 cygpath 不存在，无影响）
+if command -v cygpath >/dev/null 2>&1; then
+  PROJECT_DIR="$(cygpath -m "$PROJECT_DIR")"
+  LOG_DIR="$(cygpath -m "$LOG_DIR")"
+fi
+
+# 0) 项目导入前置步骤：全新克隆/新机器上生成 .godot 缓存与全局类名（GridBoard 等 class_name 注册）。
+#    失败计入 bit 1（import）。
+echo ">>> [project_import] running ($GODOT_BIN --headless --import --path $PROJECT_DIR)"
+import_project_start=$(date +%s)
+"$GODOT_BIN" --headless --import --path "$PROJECT_DIR" >"$LOG_DIR/project_import.log" 2>&1
+import_project_code=$?
+import_project_end=$(date +%s)
+if [ "$import_project_code" -eq 0 ]; then
+  echo "<<< [project_import] PASS (exit=0, $((import_project_end - import_project_start))s) -> $LOG_DIR/project_import.log"
+else
+  echo "<<< [project_import] FAIL (exit=$import_project_code, $((import_project_end - import_project_start))s) -> $LOG_DIR/project_import.log"
+fi
 
 IMPORT_SCRIPT="res://tools/import_skills.gd"
 COMBAT_TEST="res://tools/test_combat_headless.gd"
@@ -118,6 +135,7 @@ v413_intercity_code=0
 v416_market_code=0
 
 run_step "import_skills" "$IMPORT_SCRIPT" "$IMPORT_LOG" || import_code=$?
+if [ "$import_project_code" -ne 0 ]; then import_code=$import_project_code; fi
 run_step "test_combat" "$COMBAT_TEST" "$COMBAT_LOG" || combat_code=$?
 run_step "test_cycle_quest" "$CYCLE_TEST" "$CYCLE_LOG" || cycle_code=$?
 run_step "test_dungeon" "$DUNGEON_TEST" "$DUNGEON_LOG" || dungeon_code=$?
@@ -172,6 +190,7 @@ if [ "$v416_market_code" -ne 0 ]; then summary_code=$((summary_code | 8388608));
 
 echo ""
 echo "=== Headless Checks Summary ==="
+printf "  %-18s exit=%d  log=%s\n" "project_import" "$import_project_code" "$LOG_DIR/project_import.log"
 printf "  %-18s exit=%d  log=%s\n" "import_skills" "$import_code" "$IMPORT_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_combat" "$combat_code" "$COMBAT_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_cycle_quest" "$cycle_code" "$CYCLE_LOG"
