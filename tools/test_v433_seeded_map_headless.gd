@@ -83,7 +83,12 @@ func _test_gameplay_contract_preserved() -> void:
 	var allowed := DungeonGenerator.valid_bg_keys()
 	var all_bg_keys: Array[StringName] = [
 		&"bg_town_a", &"bg_town_b", &"bg_forest_1", &"bg_forest_2", &"bg_crossroad", &"bg_cave",
+		&"bg_forest_3", &"bg_forest_4", &"bg_ruins_1", &"bg_ruins_2", &"bg_cave_2", &"bg_swamp_1",
 	]
+	_assert_eq(allowed.size(), 10, "V4-33 variant background pool holds 10 keys")
+	for key in all_bg_keys:
+		_assert_true(ResourceLoader.exists("res://assets/dungeon/backgrounds/%s.png" % key),
+			"V4-33 background asset landed: %s" % key)
 	for rid in _routes():
 		var tpl := RouteTemplates.nodes_for(rid)
 		for s in [7, 123, 99991]:

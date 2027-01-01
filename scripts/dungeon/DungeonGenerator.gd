@@ -11,6 +11,8 @@ extends RefCounted
 const SEED_FIELD: String = "map_seed"
 const BG_POOL: PackedStringArray = [
 	&"bg_forest_1", &"bg_forest_2", &"bg_crossroad", &"bg_cave",
+	&"bg_forest_3", &"bg_forest_4", &"bg_ruins_1", &"bg_ruins_2",
+	&"bg_cave_2", &"bg_swamp_1",
 ]
 const LABEL_POOLS: Dictionary = {
 	1: ["林径·歇脚", "古井·扎营", "苔坡·整备", "树影·篝火"],

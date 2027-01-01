@@ -120,7 +120,7 @@ func _ready() -> void:
 		base_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
 		base_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		base_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		base_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		base_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 		base_backdrop.modulate = Color(0.34, 0.38, 0.46, 0.95)
 		base_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		stage.add_child(base_backdrop)
@@ -131,7 +131,7 @@ func _ready() -> void:
 	_bg_banner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg_banner.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg_banner.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_bg_banner.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_bg_banner.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_bg_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stage.add_child(_bg_banner)
 
