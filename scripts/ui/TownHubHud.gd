@@ -40,7 +40,8 @@ var save_button: Button
 var load_button: Button
 var resume_button: Button
 var more_toggle: Button
-var more_box: HBoxContainer
+var more_dropdown: PanelContainer
+var more_box: VBoxContainer
 var more_open: bool = false
 var sound_button: Button
 
@@ -63,6 +64,52 @@ func build_header(p_host: Control) -> void:
 	row.add_child(_build_center_zone())
 	row.add_child(_nav_spacer("TownNavSpacerRight"))
 	row.add_child(_build_right_zone())
+	build_more_dropdown()
+
+
+## V4-30: the overflow menu is now a vertical dropdown anchored right below the
+## top nav bar's gear button (outside the dock), toggled by 菜单 / 齿轮 and closed
+## on outside click, Esc or after save/load.
+func build_more_dropdown() -> void:
+	if more_dropdown != null and is_instance_valid(more_dropdown):
+		return
+	var dd := PanelContainer.new()
+	dd.name = "TownMoreDropdown"
+	dd.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	dd.offset_left = -180.0
+	dd.offset_right = -12.0
+	dd.offset_top = UiTheme.TOWN_NAV_HEIGHT + 3.0
+	dd.offset_bottom = UiTheme.TOWN_NAV_HEIGHT + 3.0
+	dd.z_index = 40
+	dd.mouse_filter = Control.MOUSE_FILTER_STOP
+	dd.add_theme_stylebox_override("panel", UiTheme.town_dropdown_box())
+	host.add_child(dd)
+	more_dropdown = dd
+
+	var box := VBoxContainer.new()
+	box.name = "MoreMenu"
+	box.add_theme_constant_override("separation", 5)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dd.add_child(box)
+	more_box = box
+
+	save_button = UiBuilder.add_button(box, "保存进度", Callable(host, "_on_save_game"), "ally")
+	save_button.name = "SaveButton"
+	load_button = UiBuilder.add_button(box, "读取进度", Callable(host, "_on_load_game"), "normal")
+	load_button.name = "LoadButton"
+	UiBuilder.add_button(box, "轮回结算", Callable(host, "_on_cycle_summary"), "danger")
+	sound_button = UiBuilder.add_button(box, "音效：开", Callable(host, "_on_toggle_sound"), "normal")
+	sound_button.name = "TownSoundButton"
+	sound_button.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
+	UiTheme.style_button(sound_button, "normal", 12)
+	for child in box.get_children():
+		var btn := child as Button
+		if btn == null:
+			continue
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 28)
+		UiTheme.style_compact_button(btn, "ally" if btn == save_button else ("danger" if btn.text == "轮回结算" else "normal"), 12, Vector2(0, 28))
+	_set_more_open(false)
 
 
 func _nav_spacer(node_name: String) -> Control:
@@ -282,26 +329,8 @@ func build_footer(root: Control) -> void:
 	var dock_spacer := Control.new()
 	dock_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dock.add_child(dock_spacer)
-	more_toggle = UiBuilder.add_button(dock, "更多 ▾", Callable(host, "_on_toggle_more"), "normal")
-	more_toggle.name = "MoreButton"
-	more_box = HBoxContainer.new()
-	more_box.name = "MoreMenu"
-	more_box.add_theme_constant_override("separation", 6)
-	more_box.visible = false
-	save_button = UiBuilder.add_button(more_box, "保存进度", Callable(host, "_on_save_game"), "ally")
-	save_button.name = "SaveButton"
-	load_button = UiBuilder.add_button(more_box, "读取进度", Callable(host, "_on_load_game"), "normal")
-	load_button.name = "LoadButton"
-	UiBuilder.add_button(more_box, "轮回结算", Callable(host, "_on_cycle_summary"), "danger")
-	# V4-24: the standalone header sound toggle moved into the "更多" menu so the
-	# top-right corner stays clear for the party strip.
-	sound_button = UiBuilder.add_button(more_box, "音效：开", Callable(host, "_on_toggle_sound"), "normal")
-	sound_button.name = "TownSoundButton"
-	sound_button.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
-	UiTheme.style_button(sound_button, "normal", 12)
-	for child in more_box.get_children():
-		(child as Control).visible = false
-	dock.add_child(more_box)
+	# V4-30: secondary actions (save / load / cycle summary / sound) live in the
+	# top-right dropdown built by build_more_dropdown(), no bottom "更多" button.
 	root.add_child(dock)
 
 
@@ -358,19 +387,37 @@ func _legacy_fields() -> Dictionary:
 		"_load_button": load_button,
 		"_resume_button": resume_button,
 		"_more_toggle": more_toggle,
+		"_more_dropdown": more_dropdown,
 		"_more_box": more_box,
 		"_sound_button": sound_button,
 	}
 
 
 func toggle_more() -> void:
-	more_open = not more_open
-	more_box.visible = more_open
-	for child in more_box.get_children():
-		(child as Control).visible = more_open
-	more_toggle.text = "更多 ▴" if more_open else "更多 ▾"
+	_set_more_open(not more_open)
+
+
+func close_more() -> void:
+	_set_more_open(false)
+
+
+func _set_more_open(open: bool) -> void:
+	more_open = open
+	if more_dropdown != null:
+		more_dropdown.visible = open
+	_apply_more_visibility(open)
+	if more_toggle != null:
+		more_toggle.text = "更多 ▴" if open else "更多 ▾"
 	if nav_menu_button != null:
-		nav_menu_button.text = "菜单 ▴" if more_open else "菜单 ▾"
+		nav_menu_button.text = "菜单 ▴" if open else "菜单 ▾"
+
+
+func _apply_more_visibility(open: bool) -> void:
+	if more_box == null:
+		return
+	more_box.visible = open
+	for child in more_box.get_children():
+		(child as Control).visible = open
 
 
 func toggle_sound() -> void:

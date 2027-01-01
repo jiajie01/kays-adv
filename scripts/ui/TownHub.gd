@@ -369,8 +369,33 @@ func _leave_building() -> void:
 	refresh()
 
 
+## V4-30: left-clicking outside the top-right dropdown (and outside its two
+## trigger buttons) closes it without swallowing the underlying button click.
+func _input(event: InputEvent) -> void:
+	if _hud == null or not _hud.more_open or not is_visible_in_tree():
+		return
+	if not (event is InputEventMouseButton):
+		return
+	var mb := event as InputEventMouseButton
+	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var pos := mb.position
+	if _hud.more_dropdown != null and _hud.more_dropdown.get_global_rect().has_point(pos):
+		return
+	if _hud.nav_menu_button != null and _hud.nav_menu_button.get_global_rect().has_point(pos):
+		return
+	if _hud.nav_gear_button != null and _hud.nav_gear_button.get_global_rect().has_point(pos):
+		return
+	_hud.close_more()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
+		return
+	# Esc closes the open dropdown before touching enter prompts or interiors.
+	if _hud != null and _hud.more_open:
+		_hud.close_more()
+		get_viewport().set_input_as_handled()
 		return
 	if _interior != null and _interior.enter_prompt != null and _interior.enter_prompt.visible:
 		_on_enter_cancel()
@@ -518,10 +543,14 @@ func _on_job_talents() -> void:
 
 
 func _on_save_game() -> void:
+	if _hud != null:
+		_hud.close_more()
 	save_requested.emit()
 
 
 func _on_load_game() -> void:
+	if _hud != null:
+		_hud.close_more()
 	load_requested.emit()
 
 

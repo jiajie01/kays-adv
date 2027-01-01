@@ -17,6 +17,14 @@ func _initialize() -> void:
 	call_deferred("_run_tests")
 
 
+func _mouse_click_at(pos: Vector2) -> InputEventMouseButton:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = pos
+	return ev
+
+
 func _run_tests() -> void:
 	_test_building_defs()
 	_test_asset_contract()
@@ -311,7 +319,7 @@ func _test_live_town_map() -> void:
 		"V4-24 header pills no longer hold a standalone sound toggle")
 	var sound_btn := town.get("_sound_button") as Button
 	_assert_true(sound_btn != null and sound_btn.get_parent() == town.get("_more_box"),
-		"V4-24 sound toggle lives in the 更多 menu")
+		"V4-24 sound toggle lives in the top dropdown menu")
 	var am := root.get_node_or_null("AudioManager")
 	if sound_btn != null and am != null:
 		var muted0 := bool(am.call("is_muted"))
@@ -385,6 +393,61 @@ func _test_live_town_map() -> void:
 				"V4-29 compact sound toggle label reflects state")
 			nav_sound.pressed.emit()
 			_assert_eq(bool(am_nav.call("is_muted")), muted_nav, "V4-29 compact sound toggle restores state")
+
+	# ---- V4-30: overflow menu is a dropdown under the nav bar's right side ----
+	var more_dd := town.get("_more_dropdown") as Control
+	_assert_true(more_dd != null and not more_dd.visible, "V4-30 dropdown exists and starts closed")
+	_assert_true(town.find_child("MoreButton", true, false) == null,
+		"V4-30 bottom dock no longer hosts the duplicate MoreButton")
+	_assert_true(sound_btn != null and sound_btn.get_parent() == more_dd.get_child(0),
+		"V4-30 sound toggle sits inside the dropdown menu column")
+	_assert_true(nav.find_child("TownNavGearButton", true, false) == town.get("_nav_gear_button"),
+		"V4-30 gear button lives in the nav bar")
+	var gear_btn := town.get("_nav_gear_button") as Button
+	var nav_menu := nav.find_child("NavMenuButton", true, false) as Button
+	if more_dd != null and gear_btn != null and nav_menu != null:
+		gear_btn.pressed.emit()
+		await process_frame
+		_assert_true(bool(town.get("_hud").get("more_open")) and more_dd.visible,
+			"V4-30 gear button opens the dropdown")
+		var dd_rect := more_dd.get_global_rect()
+		_assert_true(dd_rect.position.y >= 60.0 and dd_rect.end.y <= 720.5 and dd_rect.end.x <= 1280.5,
+			"V4-30 dropdown sits right below the top nav bar inside the viewport")
+		_assert_true(dd_rect.size.x <= 200.0, "V4-30 dropdown is a compact column, not a full-width bar")
+		# Left-click inside the menu keeps it open; clicking outside closes it.
+		var inside_ev := InputEventMouseButton.new()
+		inside_ev.button_index = MOUSE_BUTTON_LEFT
+		inside_ev.pressed = true
+		inside_ev.position = dd_rect.get_center()
+		town.call("_input", inside_ev)
+		_assert_true(more_dd.visible, "V4-30 clicking inside the dropdown keeps it open")
+		var outside_ev := InputEventMouseButton.new()
+		outside_ev.button_index = MOUSE_BUTTON_LEFT
+		outside_ev.pressed = true
+		outside_ev.position = Vector2(640, 420)
+		town.call("_input", outside_ev)
+		_assert_false(more_dd.visible, "V4-30 left-click outside the dropdown closes it")
+		# Clicking the gear trigger itself must toggle (not close-then-reopen).
+		gear_btn.pressed.emit()
+		_assert_true(more_dd.visible, "V4-30 gear reopens dropdown before click-sequence check")
+		town.call("_input", _mouse_click_at(gear_btn.get_global_rect().get_center()))
+		gear_btn.pressed.emit()
+		_assert_false(more_dd.visible, "V4-30 clicking gear while open closes the dropdown cleanly")
+		town.call("_input", _mouse_click_at(gear_btn.get_global_rect().get_center()))
+		gear_btn.pressed.emit()
+		_assert_true(more_dd.visible, "V4-30 clicking gear while closed opens the dropdown cleanly")
+		# Esc closes the menu first without navigating away.
+		var esc_ev := InputEventAction.new()
+		esc_ev.action = &"ui_cancel"
+		esc_ev.pressed = true
+		town.call("_unhandled_input", esc_ev)
+		_assert_false(more_dd.visible, "V4-30 Esc closes the dropdown")
+		# Nav 菜单 button toggles and reflects the arrow state.
+		nav_menu.pressed.emit()
+		_assert_true(more_dd.visible and nav_menu.text.contains("▴"), "V4-30 nav 菜单 button opens dropdown and shows ▴")
+		nav_menu.pressed.emit()
+		_assert_false(more_dd.visible, "V4-30 nav 菜单 button closes dropdown again")
+		_assert_true(nav_menu.text == "菜单 ▾", "V4-30 nav 菜单 button label resets to ▾ when closed")
 
 	# ---- badges ----
 	var guild_badge := (map.get_node_or_null("Building_guild") as Control).get_node_or_null("StatusBadge") as Control

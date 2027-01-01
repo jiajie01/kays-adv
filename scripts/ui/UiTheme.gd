@@ -97,6 +97,11 @@ static func town_resource_bar_box() -> StyleBoxFlat:
 	return sb
 
 
+## V4-30: floating overflow dropdown anchored under the top-right nav buttons.
+static func town_dropdown_box() -> StyleBoxFlat:
+	return make_style(Color(0.115, 0.082, 0.053, 0.99), TOWN_NAV_FRAME, 2, 8, 7)
+
+
 ## V4-29: portrait frame of the right zone; the caller clips its art to this plate.
 static func town_portrait_box(edge: Color = TOWN_EDGE) -> StyleBoxFlat:
 	return make_style(TOWN_PORTRAIT_BG, edge, 2, 5, 2)
