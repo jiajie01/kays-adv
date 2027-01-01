@@ -5,6 +5,8 @@
 - 生成时选 **16:9**（Nano Banana 常见输出 1344×768），落盘时统一缩到 960×540，不要自己加边框、留白或标题。
 - 代码侧已按 `TownMap.BUILDINGS` 的 `interior` 字段软加载：文件存在即自动替换占位块，无需改任何脚本。
 
+> **交付状态（2027-01-01）**：六张已按本文件提示词用 Nano Banana 生成（原生 1344×756 PNG），LANCZOS 缩为 960×540 后落盘到 `assets/ui/buildings/interior_{guild,church,inn,shop,house,gate}.png`，`.import` 由 `project_import` 生成（无损、无 mipmap）。占位块已全部替换，`test_v417_town_map` 切换到 asset-present 分支（210→202 断言），门禁 26 步 / 4769 断言 / 0 `SCRIPT ERROR`。本文件保留为后续补图（如更换风格或加第 7 处建筑）的提示词基线。
+
 ---
 
 ## 1. 先读这一段（决定六张能不能并排看）
