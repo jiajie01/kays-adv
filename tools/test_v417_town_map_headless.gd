@@ -4,6 +4,10 @@ extends SceneTree
 ## hover/click wiring, walking leader (PixelUnitSprite run row + contact shadow),
 ## per-building side panels, badges, slim header sound merge and placeholder
 ## art accounting. No changes to scripts/combat/ math or save isolation.
+## V4-26: map fills the main area (no persistent side panel); clicking a
+## building walks to its door, asks 是否进入 via the enter prompt, and only
+## 进入 swaps to the building interior (illustration + function options +
+## 离开建筑 / Esc back to the map).
 
 var _passed: int = 0
 var _failures: Array[String] = []
@@ -51,6 +55,9 @@ func _test_building_defs() -> void:
 		_assert_true(def.has("desc") and str(def["desc"]) != "", "V4-24 building %s has panel description" % str(def["id"]))
 		_assert_true(def.has("icon") and str(def["icon"]).begins_with("res://assets/ui/buildings/"),
 			"V4-24 building %s icon path under assets/ui/buildings/" % str(def["id"]))
+		_assert_true(def.has("interior") and str(def["interior"]).begins_with("res://assets/ui/buildings/interior_")
+			and str(def["interior"]).ends_with(".png"),
+			"V4-26 building %s registers an interior illustration path" % str(def["id"]))
 		_assert_true(def.has("accent"), "V4-24 building %s has accent color" % str(def["id"]))
 		var anchor: Vector2 = def["anchor"]
 		var door: Vector2 = def["door"]
@@ -80,6 +87,7 @@ func _test_asset_contract() -> void:
 	var all_paths: Array[String] = []
 	for def in TownMap.BUILDINGS:
 		all_paths.append(str(def["icon"]))
+		all_paths.append(str(def["interior"]))
 	for badge_id in TownMap.BADGE_PATHS:
 		all_paths.append(str(TownMap.BADGE_PATHS[badge_id]))
 	for town_id in TownMap.MAP_TEX_PATHS:
@@ -91,6 +99,15 @@ func _test_asset_contract() -> void:
 		"V4-24 missing_asset_paths mirrors files absent on disk")
 	for path in expected_missing:
 		_assert_true(missing.has(path), "V4-24 missing list contains %s" % path)
+
+
+func _count_visible_descendants(node: Node) -> int:
+	var count := 0
+	for child in node.get_children():
+		if child is Control and (child as Control).visible:
+			count += 1
+		count += _count_visible_descendants(child)
+	return count
 
 
 func _check_bounds(town: Control, label: String) -> void:
@@ -170,11 +187,26 @@ func _test_live_town_map() -> void:
 			_assert_eq(sprite.row_index, PixelUnitSprite.ROW_IDLE,
 				"V4-24 idle leader uses the idle row")
 
-	# ---- default panel: guild ----
-	_assert_eq(StringName(str(town.get("_selected_building"))), &"guild",
-		"V4-24 guild panel selected by default")
-	_assert_true(str((town.get("_panel_title") as Label).text).contains("冒险者公会"),
-		"V4-24 default panel title reads 冒险者公会")
+	# ---- V4-26: map fills the main area, no persistent side panel ----
+	var map_wrap := town.get("_map_wrap") as Control
+	var interior := town.get("_interior_panel") as PanelContainer
+	_assert_true(map_wrap != null and map_wrap.visible, "V4-26 map stage visible on town entry")
+	_assert_true(interior != null and not interior.visible, "V4-26 building interior hidden on town entry")
+	_assert_true(town.find_child("BuildingSidePanel", true, false) == null,
+		"V4-26 persistent BuildingSidePanel removed")
+	_assert_eq(StringName(str(town.get("_selected_building"))), &"",
+		"V4-26 no building selected before clicking the map")
+	_assert_false(bool(town.get("_inside_building")), "V4-26 starts on the map, not inside a building")
+	var enter_prompt := town.get("_enter_prompt") as PanelContainer
+	_assert_true(enter_prompt != null and not enter_prompt.visible, "V4-26 enter prompt hidden on town entry")
+	if map_wrap != null:
+		_assert_true(map_wrap.size.x > 1000.0, "V4-26 map wrap spans the full content width (w=%.1f)" % map_wrap.size.x)
+		var stage_ratio := map.size.x / maxf(1.0, map.size.y)
+		_assert_true(absf(stage_ratio - 16.0 / 9.0) < 0.02,
+			"V4-26 map stage keeps the 16:9 backdrop aspect (ratio=%.3f)" % stage_ratio)
+		var wrap_center := map_wrap.size.x * 0.5
+		var stage_center := map.position.x + map.size.x * 0.5
+		_assert_true(absf(wrap_center - stage_center) < 1.0, "V4-26 map stage is centered inside the wrap")
 	var stack := town.get("_panel_stack") as VBoxContainer
 	_assert_true(stack != null and stack.get_child_count() == 6, "V4-24 panel stack hosts 6 building panels")
 
@@ -183,11 +215,31 @@ func _test_live_town_map() -> void:
 	_assert_eq(qbox.get_child_count(), 10, "V4-24 _quest_box still renders 10 quest rows")
 	_assert_true(qbox.get_child(0).get_child(0) is Label, "V4-24 quest row child 0 remains the quest Label")
 
-	# ---- panel switching ----
+	# ---- V4-26: entering a building swaps to the interior view ----
 	town.call("_open_building_panel", &"shop")
 	await process_frame
+	_assert_true(bool(town.get("_inside_building")), "V4-26 shop panel enters the building interior")
+	_assert_true(interior.visible and not map_wrap.visible, "V4-26 interior visible and map hidden while inside")
 	_assert_true(str((town.get("_panel_title") as Label).text).contains("商店"),
-		"V4-24 shop panel opens with its title")
+		"V4-26 shop interior title shows 商店")
+	_assert_true(str((town.get("_panel_title") as Label).text).contains("商店") and
+		str((town.get("_panel_desc") as Label).text) != "", "V4-26 interior header shows title and description")
+	var art_frame := town.get("_interior_art_frame") as PanelContainer
+	_assert_eq(str(art_frame.get_meta("asset_path", "")), "res://assets/ui/buildings/interior_shop.png",
+		"V4-26 interior art frame records the shop illustration path")
+	var shop_has_art := ResourceLoader.exists("res://assets/ui/buildings/interior_shop.png")
+	var shop_placeholder := town.get("_interior_placeholder") as CenterContainer
+	var shop_illo := town.get("_interior_illustration") as TextureRect
+	_assert_eq(shop_placeholder.visible, not shop_has_art,
+		"V4-26 shop interior placeholder visible only while art missing")
+	_assert_eq(shop_illo.visible, shop_has_art,
+		"V4-26 shop interior illustration visible once art exists")
+	if not shop_has_art:
+		var ph_path := town.get("_interior_placeholder_path") as Label
+		_assert_true(ph_path.text.contains("interior_shop.png"),
+			"V4-26 shop placeholder labels interior_shop.png path")
+		_assert_true(str((town.get("_interior_placeholder_glyph") as Label).text) == "铺",
+			"V4-26 shop placeholder shows the building glyph")
 	var fbox := town.get("_facility_box") as VBoxContainer
 	_assert_eq(fbox.get_child_count(), 3, "V4-24 shop panel renders exactly 3 facility rows")
 	var mbox := town.get("_market_box") as HBoxContainer
@@ -230,6 +282,21 @@ func _test_live_town_map() -> void:
 	await process_frame
 	var gate_hint := town.get("_gate_hint_label") as Label
 	_assert_true(gate_hint != null and gate_hint.text != "", "V4-24 gate panel shows departure info")
+	_check_bounds(town, "inside gate interior")
+	await process_frame
+
+	# ---- V4-26 leave button returns to the map ----
+	var leave_btn := town.get("_interior_leave_button") as Button
+	_assert_true(leave_btn != null and leave_btn.text == "离开建筑", "V4-26 interior exposes the leave button")
+	if leave_btn != null:
+		leave_btn.pressed.emit()
+		await process_frame
+	_assert_false(bool(town.get("_inside_building")), "V4-26 leave button returns to the map")
+	_assert_eq(StringName(str(town.get("_selected_building"))), &"",
+		"V4-26 leaving clears the selected building")
+	_assert_true(map_wrap.visible and not interior.visible, "V4-26 leaving restores the map and hides the interior")
+	town.call("refresh")
+	await process_frame
 
 	# ---- header: sound toggle merged into 更多 menu ----
 	var pills := town.get("_gold_pill").get_parent().get_parent() as Control
@@ -288,9 +355,7 @@ func _test_live_town_map() -> void:
 			"V4-25R walker stays on the straight line to the door (off=%.2f)" % off_line)
 		walker.stop()
 
-	# ---- click-to-walk interaction reaches the door and opens the panel ----
-	town.call("_open_building_panel", &"guild")
-	await process_frame
+	# ---- V4-26 click-to-door: arrival asks whether to enter (no auto-open) ----
 	walker.speed_scale = 20.0
 	town.call("_on_building_clicked", &"inn")
 	var deadline := Time.get_ticks_msec() + 5000
@@ -298,12 +363,107 @@ func _test_live_town_map() -> void:
 		await process_frame
 	_assert_false(walker.is_walking, "V4-24 walker finishes the click-to-door walk")
 	_assert_false(bool(town.get("_door_pause_active")), "V4-24 door pause finishes after ~0.2s")
-	_assert_eq(StringName(str(town.get("_selected_building"))), &"inn",
-		"V4-24 arrival opens the inn panel after the door pause")
+	_assert_true(enter_prompt.visible, "V4-26 arrival shows the enter prompt")
+	var prompt_label := town.get("_enter_prompt_label") as Label
+	_assert_true(prompt_label != null and prompt_label.text.contains("是否进入")
+		and prompt_label.text.contains("酒店"), "V4-26 enter prompt asks whether to enter the inn")
+	_assert_true(str((town.get("_enter_prompt_desc") as Label).text) != "",
+		"V4-26 enter prompt shows the building description")
+	_assert_eq(str(enter_prompt.get_meta("building_id", "")), "inn",
+		"V4-26 enter prompt records its target building")
 	_assert_eq(StringName(str(town.get("_pending_building"))), &"inn",
 		"V4-24 pending building matches the clicked target")
+	_assert_eq(StringName(str(town.get("_prompt_building"))), &"inn",
+		"V4-26 prompt building matches the clicked target")
+	_assert_eq(StringName(str(town.get("_selected_building"))), &"",
+		"V4-26 arrival alone does not open the building")
+	_assert_false(bool(town.get("_inside_building")), "V4-26 player stays on the map until confirming")
+	_assert_false(interior.visible, "V4-26 interior stays hidden while the prompt is up")
 	_assert_true(walker.position.distance_to(map.building_door(&"inn")) < 2.0,
 		"V4-24 walker stands on the inn door after arrival")
+	_check_bounds(town, "with enter prompt")
+	await process_frame
+
+	# cancel -> stays on the map
+	town.call("_on_enter_cancel")
+	await process_frame
+	_assert_false(enter_prompt.visible, "V4-26 cancel hides the enter prompt")
+	_assert_eq(StringName(str(town.get("_pending_building"))), &"",
+		"V4-26 cancel clears the pending target")
+	_assert_false(bool(town.get("_inside_building")), "V4-26 cancel keeps the player on the map")
+	_assert_false(interior.visible, "V4-26 cancel never opens the interior")
+
+	# click again -> confirm -> interior
+	town.call("_on_building_clicked", &"inn")
+	deadline = Time.get_ticks_msec() + 5000
+	while (walker.is_walking or bool(town.get("_door_pause_active"))) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_assert_true(enter_prompt.visible, "V4-26 second arrival shows the enter prompt again")
+	var confirm_btn := town.get("_enter_confirm_button") as Button
+	var cancel_btn := town.get("_enter_cancel_button") as Button
+	_assert_true(confirm_btn != null and confirm_btn.text == "进入", "V4-26 prompt exposes the 进入 button")
+	_assert_true(cancel_btn != null and cancel_btn.text == "暂不进入", "V4-26 prompt exposes the 暂不进入 button")
+	if confirm_btn != null:
+		confirm_btn.pressed.emit()
+	await process_frame
+	_assert_true(bool(town.get("_inside_building")), "V4-26 confirm enters the building")
+	_assert_eq(StringName(str(town.get("_selected_building"))), &"inn", "V4-26 confirm selects the inn")
+	_assert_false(enter_prompt.visible, "V4-26 confirm hides the enter prompt")
+	_assert_true(interior.visible and not map_wrap.visible, "V4-26 entering shows the interior and hides the map")
+	_assert_true(str((town.get("_panel_title") as Label).text).contains("酒店"),
+		"V4-26 inn interior title shows 酒店")
+	var inn_has_art := ResourceLoader.exists("res://assets/ui/buildings/interior_inn.png")
+	var inn_placeholder := town.get("_interior_placeholder") as CenterContainer
+	var inn_illo := town.get("_interior_illustration") as TextureRect
+	_assert_eq(inn_placeholder.visible, not inn_has_art,
+		"V4-26 inn interior placeholder visible only while art missing")
+	_assert_eq(inn_illo.visible, inn_has_art, "V4-26 inn interior illustration visible once art exists")
+	_assert_eq(str(art_frame.get_meta("asset_path", "")), "res://assets/ui/buildings/interior_inn.png",
+		"V4-26 interior art frame swaps to the inn illustration path")
+	_assert_true(rest_btn != null and rest_btn.is_visible_in_tree(),
+		"V4-26 inn function options are visible inside the interior")
+	var panels := town.get("_building_panels") as Dictionary
+	_assert_true(_count_visible_descendants(panels[&"shop"] as Node) == 0,
+		"V4-26 non-selected building panels stay locally hidden inside the inn")
+	_check_bounds(town, "inside inn interior")
+	await process_frame
+
+	# Esc inside the interior -> back to the map
+	var esc := InputEventAction.new()
+	esc.action = &"ui_cancel"
+	esc.pressed = true
+	town.call("_unhandled_input", esc)
+	await process_frame
+	_assert_false(bool(town.get("_inside_building")), "V4-26 Esc leaves the building interior")
+	_assert_true(map_wrap.visible and not interior.visible, "V4-26 Esc restores the map view")
+	_check_bounds(town, "back on map")
+	await process_frame
+
+	# Esc while the prompt is up -> cancels the prompt only
+	town.call("_show_enter_prompt", &"shop")
+	await process_frame
+	_assert_true(enter_prompt.visible, "V4-26 prompt re-shown for Esc cancel check")
+	town.call("_unhandled_input", esc)
+	await process_frame
+	_assert_false(enter_prompt.visible, "V4-26 Esc dismisses the enter prompt")
+	_assert_false(bool(town.get("_inside_building")), "V4-26 Esc on the prompt does not enter the building")
+
+	# ---- V4-26 guild interior keeps the quest board visible and in bounds ----
+	town.call("_open_building_panel", &"guild")
+	await process_frame
+	_assert_true(bool(town.get("_inside_building")), "V4-26 guild interior opens")
+	_assert_true(qbox.is_visible_in_tree(), "V4-26 guild quest board is visible inside the interior")
+	var guild_has_art := ResourceLoader.exists("res://assets/ui/buildings/interior_guild.png")
+	_assert_eq((town.get("_interior_placeholder") as CenterContainer).visible, not guild_has_art,
+		"V4-26 guild interior placeholder matches disk state")
+	_check_bounds(town, "inside guild interior")
+	await process_frame
+	town.call("_leave_building")
+	await process_frame
+	_assert_true(map_wrap.visible and not interior.visible, "V4-26 map restored after leaving the guild")
+	_assert_eq(_count_visible_descendants(interior), 0,
+		"V4-26 every interior descendant is locally hidden while on the map")
+	_check_bounds(town, "after leaving guild interior")
 	await process_frame
 
 	# ---- layout + save isolation ----

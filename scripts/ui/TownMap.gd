@@ -14,6 +14,7 @@ extends Control
 ##   assets/ui/buildings/shop.png
 ##   assets/ui/buildings/house.png
 ##   assets/ui/buildings/gate.png
+##   assets/ui/buildings/interior_<id>.png 960x540 building interior illustration (V4-26)
 ##   assets/ui/icons/badge_quest.png      32px status badge (single accent color)
 ##   assets/ui/icons/badge_upgrade.png
 ##   assets/ui/icons/badge_supply.png
@@ -33,36 +34,42 @@ const BUILDINGS: Array[Dictionary] = [
 		"desc": "接取/提交委托与当前轮回目标。",
 		"accent": UiTheme.GOLD,
 		"icon": "res://assets/ui/buildings/guild.png",
+		"interior": "res://assets/ui/buildings/interior_guild.png",
 		"anchor": Vector2(0.223, 0.32), "door": Vector2(0.223, 0.44),
 		"badge": &"quest"},
 	{"id": &"church", "label": "教堂·疗养院", "glyph": "堂",
 		"desc": "疗养院降压、恢复与羁绊/祈祷事件。",
 		"accent": UiTheme.CYAN,
 		"icon": "res://assets/ui/buildings/church.png",
+		"interior": "res://assets/ui/buildings/interior_church.png",
 		"anchor": Vector2(0.50, 0.075), "door": Vector2(0.48, 0.21),
 		"badge": &""},
 	{"id": &"inn", "label": "酒店·酒馆", "glyph": "酒",
 		"desc": "购买干粮补给、休整与溟月补给状态台词。",
 		"accent": UiTheme.GREEN,
 		"icon": "res://assets/ui/buildings/inn.png",
+		"interior": "res://assets/ui/buildings/interior_inn.png",
 		"anchor": Vector2(0.60, 0.52), "door": Vector2(0.60, 0.64),
 		"badge": &"supply"},
 	{"id": &"shop", "label": "商店·锻造坊", "glyph": "铺",
 		"desc": "设施升级与购买战地包扎等市集商品。",
 		"accent": UiTheme.PURPLE,
 		"icon": "res://assets/ui/buildings/shop.png",
+		"interior": "res://assets/ui/buildings/interior_shop.png",
 		"anchor": Vector2(0.859, 0.208), "door": Vector2(0.855, 0.36),
 		"badge": &"upgrade"},
 	{"id": &"house", "label": "民宅", "glyph": "宅",
 		"desc": "城邦传闻与他城受理情报（折叠展示）。",
 		"accent": UiTheme.TEXT,
 		"icon": "res://assets/ui/buildings/house.png",
+		"interior": "res://assets/ui/buildings/interior_house.png",
 		"anchor": Vector2(0.306, 0.71), "door": Vector2(0.30, 0.82),
 		"badge": &""},
 	{"id": &"gate", "label": "城门·驿站", "glyph": "门",
 		"desc": "出发森林/前往下一座城，或触发轮回结算。",
 		"accent": UiTheme.RED,
 		"icon": "res://assets/ui/buildings/gate.png",
+		"interior": "res://assets/ui/buildings/interior_gate.png",
 		"anchor": Vector2(0.12, 0.60), "door": Vector2(0.12, 0.72),
 		"badge": &""},
 ]
@@ -204,7 +211,8 @@ func building_door(building_id: StringName) -> Vector2:
 
 ## Paths of art files this screen references that are not on disk yet.
 ## `_current_town`'s backdrop is listed first, then every other registered
-## town map, the 6 building icons and the 3 status badges.
+## town map, the 6 building icons, the 6 interior illustrations and the 3
+## status badges.
 func missing_asset_paths() -> Array[String]:
 	var missing: Array[String] = []
 	var current_path := str(MAP_TEX_PATHS.get(_current_town, ""))
@@ -218,6 +226,9 @@ func missing_asset_paths() -> Array[String]:
 		var icon := str(def["icon"])
 		if not ResourceLoader.exists(icon):
 			missing.append(icon)
+		var interior := str(def.get("interior", ""))
+		if interior != "" and not ResourceLoader.exists(interior):
+			missing.append(interior)
 	for badge_id in BADGE_PATHS:
 		var bpath := str(BADGE_PATHS[badge_id])
 		if not ResourceLoader.exists(bpath):

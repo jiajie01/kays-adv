@@ -1,9 +1,10 @@
 extends Control
 
 ## V4-24: TownHub rebuilt as "map backdrop + clickable building icons".
-## Left: TownMap (backdrop + 6 building anchors + walking party leader).
-## Right: per-building panel (guild quests / church sanitarium / inn supplies
-## and rest / shop facilities & market / house rumors / gate departure).
+## V4-26: the persistent side panel is gone — the map fills the main area.
+## Click a building -> the leader walks to its door -> an "enter?" prompt
+## asks whether to go in -> entering swaps to the building interior view
+## (interior illustration + the building's function options + leave button).
 ## Top: slim header (city/day, resource pills, town bg preview, party strip).
 ## Bottom: primary action dock (推进一天 / 转职·天赋 / 出城 / 返回迷宫 + 更多).
 ## scripts/combat/ math and the Meta/Cycle-Local save split are untouched.
@@ -13,8 +14,10 @@ signal save_requested
 signal load_requested
 
 const MINGYUE_COMPANION_PATH := "res://data/skills/companions/hero_2.tres"
-## V4-24: arrival pause before a building panel opens (spec: ~0.2s at the door).
+## V4-24: arrival pause before the enter prompt appears (spec: ~0.2s at the door).
 const DOOR_PAUSE_SECONDS: float = 0.2
+## V4-26: map stage keeps the 16:9 backdrop aspect inside the full-width main area.
+const MAP_ASPECT_RATIO: float = 1280.0 / 720.0
 
 const TOWN_RUMORS: Dictionary = {
 	&"city_a": [
@@ -54,7 +57,10 @@ var _more_toggle: Button
 var _more_box: HBoxContainer
 var _more_open: bool = false
 # V4-24: town map + building panels.
+# V4-26: map view (map + enter prompt) and interior view are mutually exclusive.
 var _town_map: TownMap
+var _map_wrap: Control
+var _map_stage_frame: Panel
 var _panel_title: Label
 var _panel_desc: Label
 var _panel_stack: VBoxContainer
@@ -62,10 +68,27 @@ var _building_panels: Dictionary = {}   # StringName -> VBoxContainer
 var _supply_shop_box: VBoxContainer
 var _rumor_box: VBoxContainer
 var _gate_hint_label: Label
-var _selected_building: StringName = &"guild"
+var _selected_building: StringName = &""
 var _pending_building: StringName = &""
+var _prompt_building: StringName = &""
+var _inside_building: bool = false
 var _door_pause_active: bool = false
 var _map_missing_logged: bool = false
+var _interior_panel: PanelContainer
+var _interior_art_frame: PanelContainer
+var _interior_illustration: TextureRect
+var _interior_placeholder: CenterContainer
+var _interior_placeholder_glyph: Label
+var _interior_placeholder_path: Label
+var _interior_leave_button: Button
+var _enter_prompt: PanelContainer
+var _enter_prompt_label: Label
+var _enter_prompt_desc: Label
+var _enter_confirm_button: Button
+var _enter_cancel_button: Button
+var _quest_rows: Array[HBoxContainer] = []
+var _quest_row_visible: Array[bool] = []
+var _fold_toggle_should_show: bool = false
 var _cycle_goal_label: Label
 var _sanitarium_card: Label
 var _church_bond_label: Label
@@ -104,7 +127,10 @@ func _ready() -> void:
 	avatar_reserve.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header_row.add_child(avatar_reserve)
 
-	# ---- Main area: town map (left) + selected building panel (right) ----
+	# ---- Main area (V4-26): full-width map stage OR building interior view ----
+	# The old always-on side panel is removed; the map fills the content area
+	# (16:9 stage centered inside the wrap) and buildings open only after the
+	# player clicks them and confirms "进入".
 	var content := HBoxContainer.new()
 	content.name = "TownContent"
 	content.add_theme_constant_override("separation", 10)
@@ -112,29 +138,40 @@ func _ready() -> void:
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(content)
 
-	var map_wrap := Control.new()
-	map_wrap.name = "TownMapWrap"
-	map_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	map_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_wrap.clip_contents = true
-	content.add_child(map_wrap)
+	_map_wrap = Control.new()
+	_map_wrap.name = "TownMapWrap"
+	_map_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_map_wrap.clip_contents = true
+	_map_wrap.mouse_filter = Control.MOUSE_FILTER_PASS
+	content.add_child(_map_wrap)
+	_map_wrap.resized.connect(Callable(self, "_layout_map_stage"))
+
+	_map_stage_frame = Panel.new()
+	_map_stage_frame.name = "MapStageFrame"
+	_map_stage_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_stage_frame.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.TOWN_SECTION_BG, UiTheme.TOWN_EDGE.darkened(0.4), 1, 8, 0))
+	_map_wrap.add_child(_map_stage_frame)
+
 	# TownMap is declared in scenes/town/TownHub.tscn (V4-24); adopt it so the
 	# scene tree carries the MapBackground stage, and fall back to building one
 	# on the fly if the scene node was removed.
 	var scene_map := get_node_or_null("TownMap") as TownMap
 	if scene_map != null:
-		scene_map.reparent(map_wrap)
-		scene_map.set_anchors_preset(Control.PRESET_FULL_RECT)
+		scene_map.reparent(_map_wrap)
+		scene_map.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		_town_map = scene_map
 	else:
 		_town_map = TownMap.new()
 		_town_map.name = "TownMap"
-		_town_map.set_anchors_preset(Control.PRESET_FULL_RECT)
-		map_wrap.add_child(_town_map)
+		_map_wrap.add_child(_town_map)
 	_town_map.building_clicked.connect(Callable(self, "_on_building_clicked"))
 	_town_map.get_walker().arrived.connect(Callable(self, "_on_walker_arrived"))
 
-	content.add_child(_build_building_side_panel())
+	_build_enter_prompt()
+	content.add_child(_build_building_interior())
+	call_deferred("_layout_map_stage")
 
 	# ---- Log strip: latest 1-2 entries only ----
 	_log_label = UiBuilder.add_label(root, "", 11, UiTheme.MUTED)
@@ -178,7 +215,6 @@ func _ready() -> void:
 	dock.add_child(_more_box)
 	root.add_child(dock)
 
-	_apply_selected_building(&"guild", false)
 	refresh()
 
 
@@ -207,37 +243,224 @@ func _make_pill(parent: Control, text: String, accent: Color, tip: String) -> La
 	return lbl
 
 
-func _build_building_side_panel() -> PanelContainer:
+## V4-26: map wrap fills the content area; keep the 16:9 art stage centered
+## inside it so the backdrop and building anchors never stretch.
+func _layout_map_stage() -> void:
+	if _map_wrap == null or _town_map == null:
+		return
+	var w := _map_wrap.size.x
+	var h := _map_wrap.size.y
+	if w <= 0.0 or h <= 0.0:
+		return
+	var stage := Vector2(w, h)
+	if w / h > MAP_ASPECT_RATIO:
+		stage = Vector2(h * MAP_ASPECT_RATIO, h)
+	else:
+		stage = Vector2(w, w / MAP_ASPECT_RATIO)
+	var origin := Vector2((w - stage.x) * 0.5, (h - stage.y) * 0.5)
+	if _map_stage_frame != null:
+		_map_stage_frame.position = origin
+		_map_stage_frame.size = stage
+	if _town_map.position != origin:
+		_town_map.position = origin
+	if _town_map.size != stage:
+		_town_map.size = stage
+
+
+## V4-26: bottom-center confirmation card shown after the leader reaches a
+## building door: "是否进入【…】？" with 进入 / 暂不进入.
+func _build_enter_prompt() -> void:
+	var layer := VBoxContainer.new()
+	layer.name = "EnterPromptLayer"
+	layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.alignment = BoxContainer.ALIGNMENT_END
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.z_index = 30
+	_map_wrap.add_child(layer)
+
+	var margin := MarginContainer.new()
+	margin.name = "EnterPromptMargin"
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_bottom", 18)
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	layer.add_child(margin)
+
+	var center := CenterContainer.new()
+	center.name = "EnterPromptCenter"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(center)
+
+	_enter_prompt = PanelContainer.new()
+	_enter_prompt.name = "EnterPrompt"
+	_enter_prompt.custom_minimum_size = Vector2(400, 0)
+	_enter_prompt.visible = false
+	_enter_prompt.add_theme_stylebox_override("panel",
+		UiTheme.make_style(UiTheme.TOWN_BUBBLE_BG, UiTheme.TOWN_EDGE, 1, 10, 10))
+	center.add_child(_enter_prompt)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	_enter_prompt.add_child(box)
+
+	_enter_prompt_label = Label.new()
+	_enter_prompt_label.name = "EnterPromptLabel"
+	_enter_prompt_label.text = "是否进入？"
+	UiTheme.style_label(_enter_prompt_label, 15, UiTheme.GOLD)
+	_enter_prompt_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_enter_prompt_label.clip_text = true
+	box.add_child(_enter_prompt_label)
+
+	_enter_prompt_desc = Label.new()
+	_enter_prompt_desc.name = "EnterPromptDesc"
+	_enter_prompt_desc.text = ""
+	UiTheme.style_label(_enter_prompt_desc, 11, UiTheme.MUTED)
+	_enter_prompt_desc.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_enter_prompt_desc.clip_text = true
+	box.add_child(_enter_prompt_desc)
+
+	var buttons := HBoxContainer.new()
+	buttons.name = "EnterPromptButtons"
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_theme_constant_override("separation", 8)
+	box.add_child(buttons)
+
+	_enter_cancel_button = UiBuilder.add_button(buttons, "暂不进入", Callable(self, "_on_enter_cancel"), "normal")
+	_enter_cancel_button.name = "EnterCancelButton"
+	_enter_cancel_button.custom_minimum_size = Vector2(96, 0)
+	_enter_confirm_button = UiBuilder.add_button(buttons, "进入", Callable(self, "_on_enter_confirm"), "primary")
+	_enter_confirm_button.name = "EnterConfirmButton"
+	_enter_confirm_button.custom_minimum_size = Vector2(96, 0)
+	_enter_confirm_button.tooltip_text = "进入建筑（Enter）"
+	_enter_cancel_button.tooltip_text = "留在城邦地图（Esc）"
+
+
+## V4-26: building interior view — left: interior illustration (or a labeled
+## placeholder until interior_<id>.png lands); right: the building's function
+## options (the same six panels as before) + a leave button in the header.
+func _build_building_interior() -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.name = "BuildingSidePanel"
-	panel.custom_minimum_size = Vector2(390, 0)
+	panel.name = "BuildingInterior"
+	panel.visible = false
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.add_theme_stylebox_override("panel", UiTheme.make_style(
 		UiTheme.TOWN_SECTION_BG, UiTheme.TOWN_EDGE.darkened(0.35), 1, 10, 8))
 	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 4)
+	outer.add_theme_constant_override("separation", 6)
 	panel.add_child(outer)
+
+	var header := HBoxContainer.new()
+	header.name = "InteriorHeader"
+	header.add_theme_constant_override("separation", 10)
+	outer.add_child(header)
 
 	_panel_title = Label.new()
 	_panel_title.name = "BuildingPanelTitle"
-	_panel_title.text = "冒险者公会"
-	UiTheme.style_label(_panel_title, 15, UiTheme.GOLD)
+	_panel_title.text = ""
+	UiTheme.style_label(_panel_title, 16, UiTheme.GOLD)
 	_panel_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_panel_title.clip_text = true
-	outer.add_child(_panel_title)
+	header.add_child(_panel_title)
+
 	_panel_desc = Label.new()
 	_panel_desc.name = "BuildingPanelDesc"
 	_panel_desc.text = ""
+	_panel_desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UiTheme.style_label(_panel_desc, 11, UiTheme.MUTED)
-	_panel_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	outer.add_child(_panel_desc)
+	_panel_desc.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_panel_desc.clip_text = true
+	header.add_child(_panel_desc)
+
+	_interior_leave_button = UiBuilder.add_button(header, "离开建筑", Callable(self, "_on_leave_building"), "normal")
+	_interior_leave_button.name = "LeaveBuildingButton"
+	_interior_leave_button.tooltip_text = "返回城邦地图（Esc）"
+
+	var body := HBoxContainer.new()
+	body.name = "InteriorBody"
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	outer.add_child(body)
+
+	# ---- left: interior illustration (立绘) ----
+	_interior_art_frame = PanelContainer.new()
+	_interior_art_frame.name = "InteriorArtFrame"
+	_interior_art_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_interior_art_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_interior_art_frame.clip_contents = true
+	_interior_art_frame.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.PANEL_DARK, UiTheme.TOWN_EDGE.darkened(0.5), 1, 8, 0))
+	body.add_child(_interior_art_frame)
+
+	_interior_illustration = TextureRect.new()
+	_interior_illustration.name = "InteriorIllustration"
+	_interior_illustration.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_interior_illustration.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_interior_illustration.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_interior_illustration.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_interior_illustration.visible = false
+	_interior_art_frame.add_child(_interior_illustration)
+
+	_interior_placeholder = CenterContainer.new()
+	_interior_placeholder.name = "InteriorArtPlaceholder"
+	_interior_placeholder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_interior_art_frame.add_child(_interior_placeholder)
+	var placeholder_box := VBoxContainer.new()
+	placeholder_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	placeholder_box.add_theme_constant_override("separation", 6)
+	placeholder_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_interior_placeholder.add_child(placeholder_box)
+
+	_interior_placeholder_glyph = Label.new()
+	_interior_placeholder_glyph.name = "InteriorPlaceholderGlyph"
+	_interior_placeholder_glyph.text = "公"
+	_interior_placeholder_glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiTheme.style_label(_interior_placeholder_glyph, 84, UiTheme.GOLD)
+	placeholder_box.add_child(_interior_placeholder_glyph)
+
+	var placeholder_title := Label.new()
+	placeholder_title.name = "InteriorPlaceholderTitle"
+	placeholder_title.text = "建筑内部立绘占位"
+	placeholder_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UiTheme.style_label(placeholder_title, 15, UiTheme.MUTED)
+	placeholder_box.add_child(placeholder_title)
+
+	_interior_placeholder_path = Label.new()
+	_interior_placeholder_path.name = "InteriorPlaceholderPath"
+	_interior_placeholder_path.text = ""
+	_interior_placeholder_path.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_interior_placeholder_path.autowrap_mode = TextServer.AUTOWRAP_OFF
+	UiTheme.style_label(_interior_placeholder_path, 11, UiTheme.MUTED)
+	placeholder_box.add_child(_interior_placeholder_path)
+
+	var placeholder_hint := Label.new()
+	placeholder_hint.name = "InteriorPlaceholderHint"
+	placeholder_hint.text = "按 docs/ART_PROMPTS_V4-24_TOWN_MAP.md 交付 960×540 立绘后自动替换"
+	placeholder_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	placeholder_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	UiTheme.style_label(placeholder_hint, 11, UiTheme.MUTED)
+	placeholder_box.add_child(placeholder_hint)
+
+	# ---- right: function options ----
+	var options := PanelContainer.new()
+	options.name = "InteriorOptionsPanel"
+	options.custom_minimum_size = Vector2(400, 0)
+	options.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	options.add_theme_stylebox_override("panel", UiTheme.make_style(
+		UiTheme.TOWN_BUBBLE_BG, UiTheme.TOWN_EDGE.darkened(0.35), 1, 8, 8))
+	body.add_child(options)
+
+	var options_outer := VBoxContainer.new()
+	options_outer.add_theme_constant_override("separation", 4)
+	options.add_child(options_outer)
 
 	var scroll := ScrollContainer.new()
 	scroll.name = "BuildingPanelScroll"
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	outer.add_child(scroll)
+	options_outer.add_child(scroll)
 	_panel_stack = VBoxContainer.new()
 	_panel_stack.name = "BuildingPanelStack"
 	_panel_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -250,6 +473,10 @@ func _build_building_side_panel() -> PanelContainer:
 	_building_panels[&"shop"] = _build_shop_panel()
 	_building_panels[&"house"] = _build_house_panel()
 	_building_panels[&"gate"] = _build_gate_panel()
+	_interior_panel = panel
+	# Keep every interior descendant locally hidden while the interior is closed:
+	# layout checkers only consult each control's own `visible` flag.
+	_set_panel_visible(panel, false)
 	return panel
 
 
@@ -457,7 +684,12 @@ func refresh() -> void:
 			completed_any = true
 		rows.append(row)
 		_quest_box.add_child(row)
-	_fold_toggle.visible = hidden_count > 0
+	_quest_rows = rows
+	_quest_row_visible.clear()
+	for r in rows:
+		_quest_row_visible.append(r.visible)
+	_fold_toggle_should_show = hidden_count > 0
+	_fold_toggle.visible = _fold_toggle_should_show
 	if hidden_count > 0:
 		if locked_count == 0:
 			_fold_toggle.text = ("收起他城受理 ▴" if _fold_open else "他城受理（%d）▾") % hidden_count
@@ -524,6 +756,8 @@ func refresh() -> void:
 		var missing := _town_map.missing_asset_paths()
 		if not missing.is_empty():
 			print("[TownHub] town art placeholders active, pending assets: %s" % ", ".join(missing))
+
+	_apply_view_visibility()
 
 
 func _set_row_visible(row: HBoxContainer, vis: bool) -> void:
@@ -789,6 +1023,7 @@ func _status_color(status: String) -> Color:
 
 
 # ---------- V4-24: town map interaction ----------
+# ---------- V4-26: click map -> walk to door -> enter prompt -> interior ----------
 
 func _building_def(building_id: StringName) -> Dictionary:
 	for def in TownMap.BUILDINGS:
@@ -798,41 +1033,171 @@ func _building_def(building_id: StringName) -> Dictionary:
 
 
 func _on_building_clicked(building_id: StringName) -> void:
+	if _inside_building:
+		return
+	_hide_enter_prompt()
 	_pending_building = building_id
 	_town_map.walk_to_building(building_id)
 
 
 func _on_walker_arrived() -> void:
-	if _pending_building == &"" or _door_pause_active:
+	if _pending_building == &"" or _door_pause_active or _inside_building:
 		return
 	_door_pause_active = true
-	# Spec: pause ~0.2s at the door, then open the building panel.
+	# Spec: pause ~0.2s at the door, then ask whether to enter the building.
 	await get_tree().create_timer(DOOR_PAUSE_SECONDS).timeout
 	_door_pause_active = false
-	if _pending_building != &"":
-		_open_building_panel(_pending_building)
+	if _pending_building != &"" and not _inside_building:
+		_show_enter_prompt(_pending_building)
 
 
+## Show the "是否进入【…】？" card for the building the leader just reached.
+func _show_enter_prompt(building_id: StringName) -> void:
+	var def := _building_def(building_id)
+	if def.is_empty() or _enter_prompt == null:
+		return
+	_prompt_building = building_id
+	_enter_prompt_label.text = "是否进入【%s】？" % str(def.get("label", building_id))
+	_enter_prompt_desc.text = str(def.get("desc", ""))
+	_enter_prompt.set_meta("building_id", building_id)
+	_enter_prompt.visible = true
+	if _town_map != null:
+		_town_map.highlight_building(building_id, true)
+
+
+func _hide_enter_prompt() -> void:
+	_prompt_building = &""
+	if _enter_prompt != null:
+		_enter_prompt.visible = false
+
+
+func _on_enter_confirm() -> void:
+	var bid := _prompt_building if _prompt_building != &"" else _pending_building
+	if bid == &"":
+		return
+	_enter_building(bid)
+
+
+func _on_enter_cancel() -> void:
+	var was := _prompt_building if _prompt_building != &"" else _pending_building
+	_hide_enter_prompt()
+	_pending_building = &""
+	if was != &"" and _town_map != null and was != _selected_building:
+		_town_map.highlight_building(was, false)
+
+
+## Enter a building: hide the map stage, show the interior view (illustration +
+## function options). Direct jump used by tests and callers that skip the walk.
 func _open_building_panel(building_id: StringName) -> void:
-	_apply_selected_building(building_id, true)
+	_enter_building(building_id)
 
 
-func _apply_selected_building(building_id: StringName, refresh_after: bool) -> void:
+func _enter_building(building_id: StringName) -> void:
 	var def := _building_def(building_id)
 	if def.is_empty():
 		return
-	if _selected_building != building_id and _town_map != null:
+	_hide_enter_prompt()
+	_inside_building = true
+	_pending_building = &""
+	if _map_wrap != null:
+		_map_wrap.visible = false
+	_apply_selected_building(building_id, true)
+
+
+## Leave the building interior and return to the town map.
+func _on_leave_building() -> void:
+	_leave_building()
+
+
+func _leave_building() -> void:
+	if not _inside_building:
+		return
+	_inside_building = false
+	_pending_building = &""
+	_hide_enter_prompt()
+	if _selected_building != &"" and _town_map != null:
 		_town_map.highlight_building(_selected_building, false)
+	_selected_building = &""
+	if _map_wrap != null:
+		_map_wrap.visible = true
+	_layout_map_stage()
+	refresh()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	if _enter_prompt != null and _enter_prompt.visible:
+		_on_enter_cancel()
+		get_viewport().set_input_as_handled()
+	elif _inside_building:
+		_leave_building()
+		get_viewport().set_input_as_handled()
+
+
+func _apply_selected_building(building_id: StringName, refresh_after: bool = true) -> void:
+	var def := _building_def(building_id)
+	if def.is_empty():
+		return
+	if _town_map != null:
+		if _selected_building != &"" and _selected_building != building_id:
+			_town_map.highlight_building(_selected_building, false)
+		_town_map.highlight_building(building_id, true)
 	_selected_building = building_id
 	_panel_title.text = str(def.get("label", building_id))
 	_panel_desc.text = str(def.get("desc", ""))
-	for id in _building_panels:
-		var panel := _building_panels[id] as Control
-		_set_panel_visible(panel, id == building_id)
-	if _town_map != null:
-		_town_map.highlight_building(building_id, true)
 	if refresh_after:
 		refresh()
+	else:
+		_apply_view_visibility()
+
+
+## V4-26: single source of truth for map/interior visibility. Handles the
+## "layout checkers only read each control's own visible flag" rule by
+## recursively hiding the whole interior subtree while on the map, and by
+## restoring the dynamic fold/row bits after the recursive show indoors.
+func _apply_view_visibility() -> void:
+	if _interior_panel == null:
+		return
+	if not _inside_building or _selected_building == &"":
+		_set_panel_visible(_interior_panel, false)
+		return
+	_set_panel_visible(_interior_panel, true)
+	for id in _building_panels:
+		if id != _selected_building:
+			_set_panel_visible(_building_panels[id] as Control, false)
+	if _selected_building == &"guild":
+		if _fold_toggle != null:
+			_fold_toggle.visible = _fold_toggle_should_show
+		for i in range(mini(_quest_rows.size(), _quest_row_visible.size())):
+			_set_row_visible(_quest_rows[i], _quest_row_visible[i])
+	_refresh_interior_art(_building_def(_selected_building))
+
+
+## V4-26: swap the interior illustration for the selected building. When the
+## art file is missing the labeled placeholder (glyph + exact res:// path) is
+## shown instead and missing_asset_paths() reports it.
+func _refresh_interior_art(def: Dictionary) -> void:
+	var art_path := str(def.get("interior", ""))
+	var building_id := StringName(str(def.get("id", "")))
+	var accent: Color = def.get("accent", UiTheme.GOLD)
+	var tex: Texture2D = null
+	if art_path != "" and ResourceLoader.exists(art_path):
+		tex = load(art_path) as Texture2D
+	if _interior_art_frame != null:
+		_interior_art_frame.set_meta("asset_path", art_path)
+		_interior_art_frame.set_meta("building_id", building_id)
+	if _interior_illustration != null:
+		_interior_illustration.texture = tex
+		_interior_illustration.visible = tex != null
+	if _interior_placeholder != null:
+		_interior_placeholder.visible = tex == null
+	if _interior_placeholder_glyph != null:
+		_interior_placeholder_glyph.text = str(def.get("glyph", ""))
+		UiTheme.style_label(_interior_placeholder_glyph, 84, accent)
+	if _interior_placeholder_path != null:
+		_interior_placeholder_path.text = "占位路径：%s" % art_path
+		_interior_placeholder_path.tooltip_text = art_path
 
 
 ## Hide/show a building panel together with every descendant control. Hidden
