@@ -166,3 +166,8 @@ Gate after both batches: 25 steps (project_import + import_skills + 23 tests), 4
 - `TownMap.walk_to_building` now issues a single waypoint (the building door) from the walker's current foot position; the shared plaza corner waypoint is removed, so every building-to-building move is a direct straight line (no dog-leg through the plaza).
 - `PartyWalker.current_path()` added as a read-only route accessor for tests.
 - `test_v417_town_map` 131 -> 134 assertions: route has exactly one waypoint, that waypoint equals the target door, and a mid-walk sample stays collinear with the start->door line (perpendicular offset < 1px). scripts/combat/, GameSession.gd, SaveManager.gd untouched. Gate: 26 steps, 4719 assertions, `combined_exit_code=0`.
+
+### V4-25S Village backdrop swap + anchor realignment (fa9a241)
+- `assets/env/town_a_map.png` replaced with the new hand-drawn village screenshot (1344x756 JPEG -> LANCZOS 1280x720 PNG).
+- `TownMap.BUILDINGS` anchor/door pairs realigned to the new art: guild on the notice board (0.223, 0.32 / door 0.223, 0.44), church on its front door (0.50, 0.075 / door 0.48, 0.21), shop on the forge shed (0.859, 0.208 / door 0.855, 0.36), house on the south red-roof house (0.306, 0.71 / door 0.30, 0.82); inn terrace (0.60, 0.52) and gate tower (0.12, 0.60) kept. All doors remain below their anchors.
+- `docs/ART_PROMPTS_V4-24_TOWN_MAP.md` notes the swap + realignment. Other art untouched. Gate: 26 steps, 4719 assertions, `combined_exit_code=0`, `test_v417` 134/134.
