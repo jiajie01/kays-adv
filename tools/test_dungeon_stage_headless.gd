@@ -4,8 +4,10 @@ extends SceneTree
 ## Covers the skeleton/material contract, the biome strip periodicity, party foot
 ## anchoring, the real keyboard/action input path (which must never touch session
 ## business state), parallax rates and held scrolling, the encounter
-## highlight/latch/signal ladder, seamless off-screen tile recycling (no
-## background jump-cut), degenerate routes/sizes and endpoint clamping.
+## highlight/latch/signal ladder (including retreating off an already latched cue),
+## a strict per-frame recycling audit across thousands of scrolled frames (slot
+## swaps only happen off screen, plates stay stable, no viewport holes), the strip
+## period replay, degenerate routes/sizes and endpoint clamping.
 ##
 ## Every node lookup is null-checked before use so a broken build reports a
 ## failure instead of a SCRIPT ERROR that silently kills the coroutine.
@@ -15,6 +17,7 @@ var _failures: Array[String] = []
 
 const STAGE_SIZE: Vector2 = Vector2(1280.0, 320.0)
 const SMALL_SIZE: Vector2 = Vector2(360.0, 180.0)
+const TINY_SIZE: Vector2 = Vector2(240.0, 120.0)
 const SLOT_SENTINEL: int = -2147483648
 const BG_DIR: String = "res://assets/dungeon/backgrounds/"
 const ENEMY_NAMES: Array[String] = ["EncounterSilhouette", "EncounterMinionLeft", "EncounterMinionRight"]
@@ -156,6 +159,12 @@ func _on_screen(rect: Rect2, view_width: float) -> bool:
 	return rect.position.x < view_width and rect.position.x + rect.size.x > 0.0
 
 
+## Layout-friendly containment with a sub-pixel slack for container-driven rects.
+func _rect_encloses(outer: Rect2, inner: Rect2) -> bool:
+	return inner.position.x >= outer.position.x - 0.01 and inner.end.x <= outer.end.x + 0.01 \
+		and inner.position.y >= outer.position.y - 0.01 and inner.end.y <= outer.end.y + 0.01
+
+
 ## Autoload singletons are not compile-time identifiers in `--script` runs; resolve
 ## the active cycle day the same way the other dungeon tests reach GameState.
 func _current_cycle_day() -> int:
@@ -278,6 +287,9 @@ func _test_skeleton_contract() -> void:
 			_assert_eq(flat.border_width_left, 1, "EncounterBadge keeps a 1px side border")
 			_assert_eq(flat.corner_radius_top_left, 6.0, "EncounterBadge keeps a 6px radius")
 			_assert_eq(flat.content_margin_left, 6.0, "EncounterBadge keeps a 6px content margin")
+			_assert_eq(flat.content_margin_right, 6.0, "EncounterBadge keeps a 6px right content margin")
+			_assert_eq(flat.content_margin_top, 6.0, "EncounterBadge keeps a 6px top content margin")
+			_assert_eq(flat.content_margin_bottom, 6.0, "EncounterBadge keeps a 6px bottom content margin")
 	var hint := stage.find_child("EncounterHint", true, false) as Label
 	_assert_true(hint != null, "EncounterBadge owns the EncounterHint label")
 	if hint != null:
@@ -293,6 +305,14 @@ func _test_skeleton_contract() -> void:
 		_assert_true(_rect_inside(badge_rect, bounds), "EncounterBadge stays inside the stage rect")
 		_assert_true(badge.position.x + badge.size.x <= stage.size.x + 0.01,
 			"EncounterBadge right edge stays inside the stage")
+		var badge_global := badge.get_global_rect()
+		var hint_global := hint.get_global_rect()
+		_assert_true(_rect_encloses(badge_global, hint_global),
+			"the badge frame encloses its label inside the 6px content margins")
+		_assert_true(_rect_encloses(stage.get_global_rect(), badge_global),
+			"EncounterBadge stays inside the stage frame")
+		_assert_true(_rect_encloses(stage.get_global_rect(), hint_global),
+			"EncounterHint stays inside the stage frame")
 
 	var ground_strip := DungeonStage.ground_strip_texture()
 	_assert_true(ground_strip != null, "ground strip texture is generated")
@@ -608,6 +628,14 @@ func _test_input_path() -> void:
 	stage._process(0.45)
 	_assert_eq(int(stage.stage_state()["dust_active"]), 0, "foot dust expires after its lifetime with no more walking")
 
+	# Foot dust must follow the walk itself, not a `_process` tick.
+	stage.set_process(false)
+	for _i in range(6):
+		stage.advance_directional_scroll(1, 0.05)
+	var held_dust := int(stage.stage_state()["dust_active"])
+	stage.set_process(true)
+	_assert_true(held_dust > 0, "held scroll kicks up foot dust without a single `_process` tick")
+
 	# hidden stage: no walk at all
 	stage.visible = false
 	await process_frame
@@ -814,11 +842,55 @@ func _test_encounter_ladder() -> void:
 		stage.step_direction(1)
 	_assert_eq(fired, [2, 5] as Array[int], "a later encounter fires its own node index")
 
-	# Walking back re-arms the latch so a second approach fires again.
-	stage.move_to_waypoint(4)
+	# Retreating in place (no re-anchor) must disarm the latch again: three back
+	# steps pull the party 120px off the trigger point, back inside the highlight
+	# range, without ever firing the cue.
+	for _i in range(3):
+		stage.step_direction(-1)
+	var backed := stage.stage_state()
+	_assert_eq(fired, [2, 5] as Array[int], "retreating off the trigger never fires the cue")
+	_assert_eq(int(backed["party_facing"]), -1, "the retreat leaves the party facing left")
+	_assert_true(is_equal_approx(float(backed["encounter_remaining"]), DungeonStage.WALK_STEP * 3.0),
+		"three back steps leave 120px between the party and the trigger point")
+	stage.step_direction(1)
+	_assert_eq(fired, [2, 5] as Array[int], "walking back in one step never re-fires the cue")
+	var relit := stage.stage_state()
+	_assert_true(bool(relit["encounter_highlight"]),
+		"an un-latched approach lights the highlight band again")
+	if silhouette != null:
+		_assert_eq(silhouette.modulate, Color(0.95, 0.62, 0.22, 1.0),
+			"the re-armed silhouette glows gold again")
+	for _i in range(5):
+		stage.step_direction(1)
+	_assert_eq(fired, [2, 5, 5] as Array[int], "walking back onto the trigger point fires exactly one more cue")
+	_assert_false(bool(stage.stage_state()["encounter_highlight"]), "the re-fired cue latches again")
+
+	# The same re-arm has to work for held scroll, which never runs `_process`:
+	# three 48px ticks back, then three forward onto the trigger point.
+	for _i in range(3):
+		stage.advance_directional_scroll(-1, 0.2)
+	var held_back := stage.stage_state()
+	_assert_eq(fired, [2, 5, 5] as Array[int], "held-scroll retreat never fires the cue")
+	_assert_true(float(held_back["encounter_remaining"]) > DungeonStage.ENCOUNTER_TRIGGER_DISTANCE * 0.5,
+		"held-scroll retreat really backs off past half the trigger distance")
+	_assert_false(bool(held_back["encounter_highlight"]),
+		"held-scroll retreat leaves the 120px highlight band")
+	for _i in range(3):
+		stage.advance_directional_scroll(1, 0.2)
+	_assert_eq(fired, [2, 5, 5, 5] as Array[int], "the held-scroll approach fires exactly one more cue")
+
+	# A waypoint commit re-anchors the cue: the settle never fires, the next
+	# approach from the new anchor does.
+	stage.move_to_waypoint(1, false)
 	stage.advance_scroll(5.0)
-	_assert_true(_rearm_and_retrigger(stage, fired), "backing off past half the trigger distance re-arms the latch")
-	_assert_eq(fired, [2, 5, 5] as Array[int], "a re-armed approach fires again")
+	_assert_eq(fired.size(), 4, "the waypoint settle itself never fires the encounter cue")
+	_assert_eq(int(stage.stage_state()["waypoint_index"]), 1, "the waypoint commit moved the anchor")
+	_assert_true(bool(stage.stage_state()["encounter_hostile"]), "waypoint 1 still faces the battle outpost")
+	_assert_true(is_equal_approx(float(stage.stage_state()["encounter_remaining"]),
+		DungeonStage.ENCOUNTER_TRIGGER_DISTANCE), "the re-anchor re-arms the full trigger distance")
+	for _i in range(5):
+		stage.step_direction(1)
+	_assert_eq(fired, [2, 5, 5, 5, 2] as Array[int], "a re-anchored approach fires its own node index")
 
 	# set_encounter_text only rewrites the cue.
 	var before_text := stage.stage_state()
@@ -841,34 +913,70 @@ func _test_encounter_ladder() -> void:
 	stage.queue_free()
 
 
-func _rearm_and_retrigger(stage: DungeonStage, fired: Array[int]) -> bool:
-	var start_size := fired.size()
-	# Back off more than half the trigger distance so the latch disarms.
-	for _i in range(3):
-		stage.step_direction(-1)
-	var backed := stage.stage_state()
-	var backed_off := float(backed["encounter_remaining"]) > DungeonStage.ENCOUNTER_TRIGGER_DISTANCE * 0.5
-	if not backed_off:
-		return false
-	if bool(backed["encounter_highlight"]):
-		return false
-	for _i in range(9):
-		stage.step_direction(1)
-	return fired.size() == start_size + 1
-
-
 ## ---------- 7. seamless off-screen recycling ----------
+
+
+## Synthetic non-hostile route long enough that every parallax layer crosses many
+## tile slots (and at least one whole plate period) while the party walks it.
+func _long_route(count: int) -> Array[Dictionary]:
+	var kinds: Array[String] = ["camp", "treasure", "shrine", "exit", "crossroad"]
+	var nodes: Array[Dictionary] = []
+	for index in range(count):
+		nodes.append({"id": "long_route_%d" % index, "kind": kinds[index % kinds.size()]})
+	return nodes
+
+
+func _new_layer_audit() -> Dictionary:
+	return {"frames": 0, "recycles": 0, "left": 0, "right": 0, "violations": []}
+
+
+func _push_violation(layer: Dictionary, message: String) -> void:
+	var list := layer["violations"] as Array
+	if list.size() < 4:
+		list.append(message)
+
+
+func _rect_finite(rect: Rect2) -> bool:
+	return is_finite(rect.position.x) and is_finite(rect.position.y) \
+		and is_finite(rect.size.x) and is_finite(rect.size.y)
+
+
+func _rect_offscreen(rect: Rect2, view_width: float) -> bool:
+	return rect.position.x >= view_width or rect.position.x + rect.size.x <= 0.0
 
 
 func _snapshot_rig(rig: Control) -> Array:
 	var snapshot: Array = []
 	for tile in _rig_tiles(rig):
 		snapshot.append({
+			"node": tile,
 			"slot": int(tile.get_meta("world_slot", SLOT_SENTINEL)),
 			"rect": Rect2(tile.position, tile.size),
 			"texture": tile.texture,
+			"plate_key": str(tile.get_meta("plate_key", "")),
 		})
 	return snapshot
+
+
+func _take_frames(rigs: Dictionary) -> Dictionary:
+	var frames: Dictionary = {}
+	for kind in rigs:
+		frames[kind] = _snapshot_rig(rigs[kind] as Control)
+	return frames
+
+
+## Plates actually painted on screen, per layer, keyed by world slot. Sampling a
+## long sweep this way proves the strip loop without teleporting the camera.
+func _sample_slots(samples: Dictionary, rigs: Dictionary, view_width: float) -> void:
+	for kind in rigs:
+		var bucket := samples[kind] as Dictionary
+		for tile in _rig_tiles(rigs[kind] as Control):
+			if not _on_screen(Rect2(tile.position, tile.size), view_width):
+				continue
+			var slot := int(tile.get_meta("world_slot", SLOT_SENTINEL))
+			if slot == SLOT_SENTINEL:
+				continue
+			bucket[slot] = tile.texture
 
 
 ## Union of every tile rect must cover the whole viewport with no horizontal hole.
@@ -894,121 +1002,296 @@ func _span_less(a: Vector2, b: Vector2) -> bool:
 	return a.x < b.x
 
 
-## A tile that swapped textures this frame must have done so fully off screen.
-func _no_texture_jump(previous: Array, current: Array, view_width: float) -> bool:
-	if previous.size() != current.size() or current.is_empty():
-		return false
-	for index in range(current.size()):
-		var now := current[index] as Dictionary
-		var was := previous[index] as Dictionary
-		if now["texture"] == was["texture"]:
+## Strict per-frame audit of one layer. Every tile keeps its world slot or is
+## moved to a new one, and a slot swap is only legal while the tile sits fully
+## outside the viewport in both the old and the new frame. Tiles that keep their
+## slot must keep the exact same plate and may only slide by the camera delta.
+## `d_cam` is the parallax camera delta of this frame (`scroll delta * rate`).
+func _audit_layer(layer: Dictionary, layer_name: String, rig: Control, was_frame: Array,
+		now_frame: Array, view_width: float, d_cam: float, frame_label: String) -> void:
+	layer["frames"] = int(layer["frames"]) + 1
+	if not _rig_covers(rig, view_width):
+		_push_violation(layer, "%s: %s layer opened a viewport hole" % [frame_label, layer_name])
+	if was_frame.size() != now_frame.size():
+		_push_violation(layer, "%s: %s pool changed %d -> %d while scrolling"
+			% [frame_label, layer_name, was_frame.size(), now_frame.size()])
+	var slot_textures: Dictionary = {}
+	for entry in now_frame:
+		var entry_slot := int((entry as Dictionary)["slot"])
+		if entry_slot != SLOT_SENTINEL and not slot_textures.has(entry_slot):
+			slot_textures[entry_slot] = (entry as Dictionary)["texture"]
+	for index in range(mini(was_frame.size(), now_frame.size())):
+		var was := was_frame[index] as Dictionary
+		var now := now_frame[index] as Dictionary
+		var was_rect := was["rect"] as Rect2
+		var now_rect := now["rect"] as Rect2
+		if not (_rect_finite(was_rect) and _rect_finite(now_rect)):
+			_push_violation(layer, "%s: %s tile rect is not finite" % [frame_label, layer_name])
 			continue
-		if _on_screen(now["rect"] as Rect2, view_width):
-			return false
-	return true
+		var was_slot := int(was["slot"])
+		var now_slot := int(now["slot"])
+		if was_slot == now_slot:
+			if was_slot != SLOT_SENTINEL and was["texture"] != now["texture"]:
+				_push_violation(layer, "%s: %s slot %d was re-textured in place"
+					% [frame_label, layer_name, was_slot])
+			if _on_screen(was_rect, view_width) or _on_screen(now_rect, view_width):
+				var slide := now_rect.position.x - was_rect.position.x
+				# 0.05px absorbs float32 cancellation on slot*x - cam at world range.
+				if absf(slide + d_cam) > 0.05:
+					_push_violation(layer, "%s: %s slot %d slid %.2fpx but the camera moved %.2fpx"
+						% [frame_label, layer_name, was_slot, slide, -d_cam])
+			continue
+		if not (_rect_offscreen(was_rect, view_width) and _rect_offscreen(now_rect, view_width)):
+			_push_violation(layer, "%s: %s tile %s swapped slot %d -> %d on screen"
+				% [frame_label, layer_name, str((now["node"] as Node).name), was_slot, now_slot])
+		if was_slot == SLOT_SENTINEL:
+			continue
+		# Only a tile that teleports across the viewport is a real recycle; pool
+		# slack parked left of the window moves without recycling anything.
+		var was_right := was_rect.position.x >= view_width
+		var was_left := was_rect.position.x + was_rect.size.x <= 0.0
+		var now_right := now_rect.position.x >= view_width
+		var now_left := now_rect.position.x + now_rect.size.x <= 0.0
+		if was_left and now_right:
+			layer["recycles"] = int(layer["recycles"]) + 1
+			layer["right"] = int(layer["right"]) + 1
+		elif was_right and now_left:
+			layer["recycles"] = int(layer["recycles"]) + 1
+			layer["left"] = int(layer["left"]) + 1
+	# A slot's plate is a pure function of the slot index, so two frames must agree
+	# on it even when the tile that carries the slot was recycled in between.
+	for entry in was_frame:
+		var slot := int((entry as Dictionary)["slot"])
+		if slot == SLOT_SENTINEL or not slot_textures.has(slot):
+			continue
+		if (entry as Dictionary)["texture"] != slot_textures[slot]:
+			_push_violation(layer, "%s: %s slot %d paints two different plates"
+				% [frame_label, layer_name, slot])
 
 
-## Slots visible in both frames must keep the exact same texture reference.
-func _slot_texture_stable(previous: Array, current: Array, view_width: float) -> bool:
-	var before: Dictionary = {}
-	for entry in previous:
-		before[int((entry as Dictionary)["slot"])] = entry
-	var after: Dictionary = {}
-	for entry in current:
-		after[int((entry as Dictionary)["slot"])] = entry
-	for slot in before:
-		if not after.has(slot):
-			continue
-		var was := before[slot] as Dictionary
-		var now := after[slot] as Dictionary
-		if not (_on_screen(was["rect"] as Rect2, view_width) and _on_screen(now["rect"] as Rect2, view_width)):
-			continue
-		if was["texture"] != now["texture"]:
-			return false
-	return true
+func _audit_delta(audit: Dictionary, rigs: Dictionary, before: Dictionary, after: Dictionary,
+		view_width: float, scroll_before: float, scroll_after: float, frame_label: String) -> void:
+	var scroll_delta := scroll_after - scroll_before
+	for kind in rigs:
+		var rig := rigs[kind] as Control
+		var rate := float(rig.get_meta("parallax_rate", 1.0))
+		_audit_layer(audit[kind] as Dictionary, str(kind), rig, before[kind] as Array,
+			after[kind] as Array, view_width, scroll_delta * rate, frame_label)
+
+
+func _audited_step(audit: Dictionary, rigs: Dictionary, stage: DungeonStage, view_width: float,
+		direction: int, frame_label: String) -> void:
+	var before := _take_frames(rigs)
+	var scroll_before := float(stage.stage_state()["scroll_x"])
+	stage.step_direction(direction)
+	_audit_delta(audit, rigs, before, _take_frames(rigs), view_width, scroll_before,
+		float(stage.stage_state()["scroll_x"]), frame_label)
+
+
+func _audited_held(audit: Dictionary, rigs: Dictionary, stage: DungeonStage, view_width: float,
+		direction: int, delta: float, frame_label: String) -> void:
+	var before := _take_frames(rigs)
+	var scroll_before := float(stage.stage_state()["scroll_x"])
+	stage.advance_directional_scroll(direction, delta)
+	_audit_delta(audit, rigs, before, _take_frames(rigs), view_width, scroll_before,
+		float(stage.stage_state()["scroll_x"]), frame_label)
+
+
+func _audited_settle(audit: Dictionary, rigs: Dictionary, stage: DungeonStage, view_width: float,
+		delta: float, frame_label: String) -> void:
+	var before := _take_frames(rigs)
+	var scroll_before := float(stage.stage_state()["scroll_x"])
+	stage.advance_scroll(delta)
+	_audit_delta(audit, rigs, before, _take_frames(rigs), view_width, scroll_before,
+		float(stage.stage_state()["scroll_x"]), frame_label)
+
+
+## Same-direction walking until the stage bounds stop it, judged every frame.
+func _walk_to_bound(audit: Dictionary, rigs: Dictionary, stage: DungeonStage,
+		view_width: float, direction: int, frame_label: String) -> int:
+	var frames := 0
+	while frames < 40:
+		var scroll := float(stage.stage_state()["scroll_x"])
+		_audited_held(audit, rigs, stage, view_width, direction, 0.05,
+			"%s frame %d" % [frame_label, frames])
+		frames += 1
+		if is_equal_approx(float(stage.stage_state()["scroll_x"]), scroll):
+			break
+	return frames
+
+
+## Bidirectional walking around a node anchor: press steps plus held bursts.
+func _audit_anchor_activity(audit: Dictionary, rigs: Dictionary, stage: DungeonStage,
+		view_width: float, anchor: int) -> void:
+	for index in range(4):
+		_audited_step(audit, rigs, stage, view_width, 1 if index % 2 == 0 else -1,
+			"anchor %d step %d" % [anchor, index])
+	for index in range(3):
+		_audited_held(audit, rigs, stage, view_width, 1, 0.05, "anchor %d burst %d" % [anchor, index])
+	for index in range(3):
+		_audited_held(audit, rigs, stage, view_width, -1, 0.1, "anchor %d back %d" % [anchor, index])
 
 
 func _test_seamless_recycling() -> void:
 	var session := GameSession.new()
+	var route := _long_route(60)
 	var stage := _make_stage(STAGE_SIZE)
-	stage.setup(session.roster, session.dungeon_nodes, 1, "")
-	var far := stage.find_child("FarScrollRig", true, false) as Control
-	var mid := stage.find_child("MidScrollRig", true, false) as Control
-	_assert_true(far != null, "far rig is reachable for the recycling audit")
-	_assert_true(mid != null, "mid rig is reachable for the recycling audit")
-	if far == null or mid == null:
+	stage.setup(session.roster, route, 0, "")
+	var rigs := {
+		&"far": stage.find_child("FarScrollRig", true, false) as Control,
+		&"mid": stage.find_child("MidScrollRig", true, false) as Control,
+		&"ground": stage.find_child("GroundScrollRig", true, false) as Control,
+	}
+	for kind in rigs:
+		_assert_true(rigs[kind] != null, "%s rig is reachable for the recycling audit" % str(kind))
+	if rigs[&"far"] == null or rigs[&"mid"] == null or rigs[&"ground"] == null:
 		stage.queue_free()
+		await process_frame
 		return
-	var ground := stage.find_child("GroundScrollRig", true, false) as Control
-	_assert_true(ground != null, "ground rig is reachable for the recycling audit")
 	var view_width := stage.size.x
+	var audit := {
+		&"far": _new_layer_audit(), &"mid": _new_layer_audit(), &"ground": _new_layer_audit(),
+	}
+	var samples := {&"far": {}, &"mid": {}, &"ground": {}}
+	_sample_slots(samples, rigs, view_width)
+	var dts: Array[float] = [1.0 / 60.0, 0.05, 0.1, 1.0 / 30.0]
 
-	var waypoints: Array[int] = [0, 2, 4, 6]
-	var pattern_moves := 0
-	for waypoint in waypoints:
-		stage.move_to_waypoint(waypoint, true)
+	# Phase A: walk the whole route node by node the way gameplay commits: walk
+	# to the forward bound, commit the waypoint, then settle frame by frame.
+	for hop in range(route.size() - 1):
+		_audit_anchor_activity(audit, rigs, stage, view_width, hop)
+		_walk_to_bound(audit, rigs, stage, view_width, 1, "hop %d forward" % hop)
+		var before_commit := float(stage.stage_state()["scroll_x"])
+		stage.move_to_waypoint(hop + 1, false)
+		_assert_true(is_equal_approx(float(stage.stage_state()["scroll_x"]), before_commit),
+			"hop %d commits without shifting the scroll inside one frame" % hop)
+		_sample_slots(samples, rigs, view_width)
+		var settle_frames := 0
+		while bool(stage.stage_state()["animating"]) and settle_frames < 200:
+			_audited_settle(audit, rigs, stage, view_width, dts[settle_frames % dts.size()],
+				"hop %d settle %d" % [hop, settle_frames])
+			settle_frames += 1
+		_sample_slots(samples, rigs, view_width)
+		_assert_true(settle_frames > 0, "hop %d really animated its waypoint settle" % hop)
 		_assert_true(_state_scroll_valid(stage.stage_state()),
-			"waypoint %d teleport keeps a valid scroll window" % waypoint)
-		var far_prev := _snapshot_rig(far)
-		var mid_prev := _snapshot_rig(mid)
-		var ground_prev := _snapshot_rig(ground)
-		_assert_true(_rig_covers(far, view_width), "waypoint %d far layer tiles leave no hole" % waypoint)
-		_assert_true(_rig_covers(mid, view_width), "waypoint %d mid layer tiles leave no hole" % waypoint)
-		_assert_true(_rig_covers(ground, view_width), "waypoint %d ground layer tiles leave no hole" % waypoint)
-		for step in range(4):
-			pattern_moves += 1
-			if step % 2 == 0:
-				stage.step_direction(1)
-			else:
-				# A held-scroll burst crosses several tile slots at once.
-				for _i in range(6):
-					stage.advance_directional_scroll(1, 0.05)
-			var far_now := _snapshot_rig(far)
-			var mid_now := _snapshot_rig(mid)
-			var ground_now := _snapshot_rig(ground)
-			_assert_true(_rig_covers(far, view_width),
-				"waypoint %d step %d far layer never opens a hole" % [waypoint, step])
-			_assert_true(_rig_covers(mid, view_width),
-				"waypoint %d step %d mid layer never opens a hole" % [waypoint, step])
-			_assert_true(_rig_covers(ground, view_width),
-				"waypoint %d step %d ground layer never opens a hole" % [waypoint, step])
-			_assert_true(_no_texture_jump(far_prev, far_now, view_width),
-				"waypoint %d step %d far layer only re-textures off screen" % [waypoint, step])
-			_assert_true(_no_texture_jump(mid_prev, mid_now, view_width),
-				"waypoint %d step %d mid layer only re-textures off screen" % [waypoint, step])
-			_assert_true(_no_texture_jump(ground_prev, ground_now, view_width),
-				"waypoint %d step %d ground layer only re-textures off screen" % [waypoint, step])
-			_assert_true(_slot_texture_stable(far_prev, far_now, view_width),
-				"waypoint %d step %d far slots keep their plate across frames" % [waypoint, step])
-			_assert_true(_slot_texture_stable(mid_prev, mid_now, view_width),
-				"waypoint %d step %d mid slots keep their plate across frames" % [waypoint, step])
-			_assert_true(_slot_texture_stable(ground_prev, ground_now, view_width),
-				"waypoint %d step %d ground slots keep their strip across frames" % [waypoint, step])
-			far_prev = far_now
-			mid_prev = mid_now
-			ground_prev = ground_now
-	_assert_true(pattern_moves >= 16, "the recycling audit really walked a long distance")
+			"hop %d keeps a valid scroll window" % hop)
+
+	# Phase B: walk all the way back, which recycles every layer the other way.
+	for hop in range(route.size() - 2, -1, -1):
+		_audit_anchor_activity(audit, rigs, stage, view_width, hop)
+		_walk_to_bound(audit, rigs, stage, view_width, -1, "return %d backward" % hop)
+		var before_return := float(stage.stage_state()["scroll_x"])
+		stage.move_to_waypoint(hop, false)
+		_assert_true(is_equal_approx(float(stage.stage_state()["scroll_x"]), before_return),
+			"return hop %d commits without shifting the scroll inside one frame" % hop)
+		_sample_slots(samples, rigs, view_width)
+		var return_frames := 0
+		while bool(stage.stage_state()["animating"]) and return_frames < 200:
+			_audited_settle(audit, rigs, stage, view_width, dts[return_frames % dts.size()],
+				"return %d settle %d" % [hop, return_frames])
+			return_frames += 1
+		_sample_slots(samples, rigs, view_width)
+		_assert_true(return_frames > 0, "return hop %d really animated its waypoint settle" % hop)
+
+	# Phase C: explicit per-frame invariants while converging between distant
+	# waypoints with oversized frame steps (dt up to half a second).
+	var hop_stage := _make_stage(STAGE_SIZE)
+	hop_stage.setup(session.roster, session.dungeon_nodes, 0, "")
+	var hop_rigs := {
+		&"far": hop_stage.find_child("FarScrollRig", true, false) as Control,
+		&"mid": hop_stage.find_child("MidScrollRig", true, false) as Control,
+		&"ground": hop_stage.find_child("GroundScrollRig", true, false) as Control,
+	}
+	var hop_audit := {
+		&"far": _new_layer_audit(), &"mid": _new_layer_audit(), &"ground": _new_layer_audit(),
+	}
+	var hop_dts: Array[float] = [1.0 / 60.0, 0.05, 0.5, 0.1]
+	var hops: Array = [[0, 6], [6, 0], [2, 5], [5, 1]]
+	for hop_pair in hops:
+		var from_waypoint := int(hop_pair[0])
+		var to_waypoint := int(hop_pair[1])
+		hop_stage.move_to_waypoint(from_waypoint, false)
+		hop_stage.advance_scroll(5.0)
+		hop_stage.move_to_waypoint(to_waypoint, false)
+		var converged := 0
+		while bool(hop_stage.stage_state()["animating"]) and converged < 200:
+			_audited_settle(hop_audit, hop_rigs, hop_stage, view_width,
+				hop_dts[converged % hop_dts.size()],
+				"%d->%d converge frame %d" % [from_waypoint, to_waypoint, converged])
+			converged += 1
+		_assert_true(converged > 0,
+			"the %d->%d re-anchor really converges frame by frame" % [from_waypoint, to_waypoint])
+		_assert_true(is_equal_approx(float(hop_stage.stage_state()["scroll_x"]),
+			float(hop_stage.stage_state()["scroll_rest"])),
+			"the %d->%d settle lands exactly on the node anchor" % [from_waypoint, to_waypoint])
+
+	# Per-layer evidence: thousands of audited frames, many recycles both ways.
+	for kind in rigs:
+		var layer := audit[kind] as Dictionary
+		var layer_hops := hop_audit[kind] as Dictionary
+		var frames := int(layer["frames"]) + int(layer_hops["frames"])
+		var recycles := int(layer["recycles"]) + int(layer_hops["recycles"])
+		var left := int(layer["left"]) + int(layer_hops["left"])
+		var right := int(layer["right"]) + int(layer_hops["right"])
+		_assert_true(frames >= 500, "%s layer was audited over %d frames" % [str(kind), frames])
+		_assert_true(recycles >= 5, "%s layer recycled %d tiles across the sweep" % [str(kind), recycles])
+		_assert_true(left > 0, "%s layer also recycled while walking back (%d)" % [str(kind), left])
+		_assert_true(right > 0, "%s layer also recycled while walking on (%d)" % [str(kind), right])
+		var violations := (layer["violations"] as Array) + (layer_hops["violations"] as Array)
+		_assert_true(violations.is_empty(),
+			"%s layer never re-textured on screen or opened a hole: %s"
+				% [str(kind), str(violations)])
 
 	# Ground tiles stay glued to the party baseline while scrolling.
+	var ground := rigs[&"ground"] as Control
 	var baseline := float(stage.stage_state()["party_baseline_y"])
-	if ground != null:
-		for tile in _rig_tiles(ground):
-			_assert_true(is_equal_approx(tile.position.y, baseline - 4.0),
-				"ground tile %s starts at the party baseline" % str(tile.name))
-			_assert_true(tile.position.y + tile.size.y >= stage.size.y - 0.01,
-				"ground tile %s reaches the bottom edge of the stage" % str(tile.name))
+	for tile in _rig_tiles(ground):
+		_assert_true(is_equal_approx(tile.position.y, baseline - 4.0),
+			"ground tile %s starts at the party baseline" % str(tile.name))
+		_assert_true(tile.position.y + tile.size.y >= stage.size.y - 0.01,
+			"ground tile %s reaches the bottom edge of the stage" % str(tile.name))
 
-	# The strip repeats: one period later the same relative slot paints the same key.
-	var period := (stage.stage_state()["strip_keys"] as Array).size()
+	# Mid tiles carry the plate their slot resolves to.
+	var mid := rigs[&"mid"] as Control
 	for tile in _rig_tiles(mid):
 		var slot := int(tile.get_meta("world_slot", SLOT_SENTINEL))
+		if slot == SLOT_SENTINEL:
+			continue
 		_assert_eq(str(tile.get_meta("plate_key", "")), str(stage.call("_plate_key_for_slot", slot)),
 			"mid tile %s keeps slot->plate purity at long range" % str(tile.name))
-		_assert_eq(str(stage.call("_plate_key_for_slot", slot)),
-			str(stage.call("_plate_key_for_slot", slot + 2 * period)),
-			"mid slot %d replays its plate after two periods" % slot)
+
+	# The strip repeats: slots one whole period apart painted the very same plate.
+	var period := (stage.stage_state()["strip_keys"] as Array).size()
+	var mid_samples := samples[&"mid"] as Dictionary
+	var period_pairs := 0
+	for sampled in mid_samples:
+		var slot := int(sampled)
+		var twin := slot + period
+		if not mid_samples.has(twin):
+			continue
+		period_pairs += 1
+		var plate := mid_samples[slot] as Texture2D
+		_assert_eq(plate, mid_samples[twin] as Texture2D,
+			"mid slot %d replay slot %d paints the same plate" % [slot, twin])
+		_assert_true(plate == stage.call("_plate_texture", str(stage.call("_plate_key_for_slot", slot))),
+			"mid slot %d paints the plate its slot resolves to" % slot)
+	_assert_true(period_pairs >= 1,
+		"the sweep crossed a whole plate period (%d pairs, period %d)" % [period_pairs, period])
+	_assert_true(mid_samples.size() >= period,
+		"the sweep sampled %d mid slots, a whole period at least" % mid_samples.size())
+
+	# Far and ground layers paint one slot-independent plate by construction.
+	for kind in [&"far", &"ground"]:
+		var bucket := samples[kind] as Dictionary
+		var unique: Array = []
+		for sampled in bucket:
+			var plate := bucket[sampled] as Texture2D
+			if not unique.has(plate):
+				unique.append(plate)
+		_assert_eq(unique.size(), 1, "%s layer paints a single slot-independent plate" % str(kind))
 
 	stage.queue_free()
+	hop_stage.queue_free()
 	await process_frame
 
 
@@ -1119,6 +1402,13 @@ func _test_degenerate_routes() -> void:
 			"the badge stays inside the 360x180 stage rect")
 		_assert_true(small_badge.size.x <= minf(300.0, SMALL_SIZE.x * 0.32) + 0.5,
 			"the badge honours the width cap on a small stage")
+		var small_hint := small.find_child("EncounterHint", true, false) as Control
+		_assert_true(small_hint != null, "the 360x180 badge owns its label")
+		if small_hint != null:
+			_assert_true(_rect_encloses(small.get_global_rect(), small_hint.get_global_rect()),
+				"the 360x180 label stays inside the stage frame")
+			_assert_true(_rect_encloses(small_badge.get_global_rect(), small_hint.get_global_rect()),
+				"the 360x180 label stays inside its badge frame")
 	var small_group := small.find_child("EncounterGroup", true, false) as Control
 	if small_group != null:
 		_assert_true(_rect_inside(Rect2(small_group.position, small_group.size), small_bounds),
@@ -1142,6 +1432,44 @@ func _test_degenerate_routes() -> void:
 		small.step_direction(-1)
 	_assert_true(_state_scroll_valid(small.stage_state()), "small-stage back-walking respects the scroll window")
 	small.queue_free()
+	await process_frame
+
+	# Tiny stage: the sprite art is taller than the stage, so the root clip hides
+	# the overflow, but every foot anchor still lands on the reported baseline.
+	var tiny := _make_stage(TINY_SIZE)
+	tiny.setup(session.roster, session.dungeon_nodes, 2, "哥布林")
+	var tiny_state := tiny.stage_state()
+	_assert_true(_state_scroll_valid(tiny_state), "a 240x120 stage reports a valid scroll window")
+	var tiny_feet := tiny_state["party_foot_positions"] as Array
+	_assert_eq(tiny_feet.size(), _valid_roster_count(session.roster),
+		"a 240x120 stage still anchors every party sprite")
+	for foot in tiny_feet:
+		_assert_true(is_equal_approx((foot as Vector2).y, float(tiny_state["party_baseline_y"])),
+			"a 240x120 stage keeps the drawn foot exactly on the reported baseline")
+	var tiny_party := tiny.find_child("PartyStageRig", true, false) as Control
+	_assert_true(tiny_party != null, "a 240x120 stage owns the party rig")
+	if tiny_party != null:
+		for child in tiny_party.get_children():
+			var sprite := child as PixelUnitSprite
+			if sprite == null:
+				continue
+			_assert_true(sprite.position.y >= -0.01,
+				"tiny-stage sprite %s is never pushed above the stage top" % str(sprite.name))
+			_assert_true(is_equal_approx(sprite.position.y,
+				float(tiny_state["party_baseline_y"]) - DungeonStage.foot_local().y),
+				"tiny-stage sprite %s sits a foot-strike above the baseline" % str(sprite.name))
+	var tiny_badge := tiny.find_child("EncounterBadge", true, false) as Control
+	_assert_true(tiny_badge != null, "a 240x120 stage owns the encounter badge")
+	if tiny_badge != null:
+		var tiny_hint := tiny.find_child("EncounterHint", true, false) as Control
+		_assert_true(_rect_encloses(tiny.get_global_rect(), tiny_badge.get_global_rect()),
+			"the 240x120 badge stays inside the stage frame")
+		if tiny_hint != null:
+			_assert_true(_rect_encloses(tiny.get_global_rect(), tiny_hint.get_global_rect()),
+				"the 240x120 label stays inside the stage frame")
+			_assert_true(_rect_encloses(tiny_badge.get_global_rect(), tiny_hint.get_global_rect()),
+				"the 240x120 label stays inside its badge frame")
+	tiny.queue_free()
 	await process_frame
 
 

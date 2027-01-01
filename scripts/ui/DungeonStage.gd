@@ -127,7 +127,8 @@ var _enemy_cache: Dictionary = {}
 var _dust_particles: Array[TextureRect] = []
 var _dust_life: PackedFloat32Array = PackedFloat32Array()
 var _dust_velocity: Array[Vector2] = []
-var _dust_clock: float = 0.0
+var _dust_time: float = 0.0
+var _dust_time_reported: bool = false
 var _dust_cursor: int = 0
 var _dust_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -219,6 +220,7 @@ func advance_scroll(delta: float) -> void:
 	if delta <= 0.0:
 		return
 	if _animating:
+		var before := _scroll_x
 		var step := SCROLL_SETTLE_SPEED * delta
 		var gap := _target_scroll_x - _scroll_x
 		if absf(gap) <= step:
@@ -228,6 +230,8 @@ func advance_scroll(delta: float) -> void:
 			_set_party_state(IDLE_STATE, _party_state != IDLE_STATE)
 		else:
 			_scroll_x += signf(gap) * step
+		_report_walk_time(absf(_scroll_x - before) / SCROLL_SETTLE_SPEED)
+		_update_encounter_latch(0, _scroll_x - before)
 		_apply_presentation()
 	_tick_effects(delta)
 
@@ -244,11 +248,8 @@ func step_direction(direction: int) -> bool:
 	var moved := _scroll_x - before
 	_walk_hold = WALK_HOLD
 	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
-	if absf(moved) > 0.01:
-		_dust_clock = 0.0
-		_spawn_dust(2)
-		if direction > 0:
-			_check_encounter_trigger()
+	_report_walk_time(absf(moved) / SCROLL_SPEED)
+	_update_encounter_latch(signi(direction), moved)
 	_apply_presentation()
 	return true
 
@@ -267,8 +268,8 @@ func advance_directional_scroll(direction: int, delta: float) -> bool:
 	var moved := _scroll_x - before
 	_walk_hold = WALK_HOLD
 	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
-	if absf(moved) > 0.01 and dir > 0:
-		_check_encounter_trigger()
+	_report_walk_time(absf(moved) / SCROLL_SPEED)
+	_update_encounter_latch(dir, moved)
 	_apply_presentation()
 	return true
 
@@ -587,8 +588,8 @@ func _build_encounter_layer() -> void:
 	style.set_corner_radius_all(6)
 	style.content_margin_left = 6.0
 	style.content_margin_right = 6.0
-	style.content_margin_top = 3.0
-	style.content_margin_bottom = 3.0
+	style.content_margin_top = 6.0
+	style.content_margin_bottom = 6.0
 	_encounter_badge.add_theme_stylebox_override("panel", style)
 	_encounter_layer.add_child(_encounter_badge)
 
@@ -982,8 +983,9 @@ func _drop_party_sprites() -> void:
 			child.queue_free()
 
 
-## Foot anchors stay on one baseline; every sprite rect is clamped fully inside
-## the clipped stage rect so nothing can leak over the HUD frame.
+## Foot anchors stay on one baseline; sprite rects are clamped inside the stage
+## rect wherever it is tall enough, and the root clip hides the overflow when it
+## is not.
 func _apply_party_layout() -> void:
 	if _party_rig == null or not is_instance_valid(_party_rig):
 		return
@@ -997,6 +999,7 @@ func _apply_party_layout() -> void:
 	var foot := foot_local()
 	var half_w := extent.x * 0.5
 	var baseline := _party_baseline(view)
+	var max_origin_y := _party_max_origin_y(view)
 	var lane := _party_lane()
 	var drift := (_scroll_x - _camera_rest()) * PARTY_DRIFT
 	var span := float(maxi(0, _party_sprites.size() - 1)) * SPRITE_PITCH
@@ -1011,15 +1014,22 @@ func _apply_party_layout() -> void:
 		var foot_point := Vector2(first_x + float(i) * SPRITE_PITCH, baseline)
 		var origin := foot_point - foot
 		origin.x = clampf(origin.x, 0.0, maxf(0.0, view.x - extent.x))
-		origin.y = clampf(origin.y, 0.0, maxf(0.0, view.y - extent.y))
+		origin.y = clampf(origin.y, 0.0, max_origin_y)
 		sprite.position = origin
 
 
+## Highest legal sprite origin: the rect reaches the stage bottom here.
+func _party_max_origin_y(view: Vector2) -> float:
+	return maxf(0.0, view.y - sprite_size().y)
+
+
+## The baseline is expressed in stage space but derived from the sprite origin
+## bound, so `origin.y = baseline - foot_local().y` always holds and the drawn
+## foot anchor lands exactly on the reported baseline.
 func _party_baseline(view: Vector2) -> float:
 	var foot := foot_local()
-	var extent := sprite_size()
-	var lower := foot.y + 2.0
-	var upper := view.y - (extent.y - foot.y) - 2.0
+	var lower := foot.y
+	var upper := _party_max_origin_y(view) + foot.y
 	if upper <= lower:
 		return lower
 	return clampf(view.y * PARTY_BASELINE_RATIO, lower, upper)
@@ -1048,23 +1058,38 @@ func _apply_party_facing() -> void:
 
 
 func _tick_effects(delta: float) -> void:
+	var moving := _walk_hold > 0.0 or _animating or not _held_dirs.is_empty()
 	if delta > 0.0 and _walk_hold > 0.0:
 		_walk_hold = maxf(0.0, _walk_hold - delta)
 		if _walk_hold <= 0.0 and not _animating and _held_dirs.is_empty() and _party_state != IDLE_STATE:
 			_set_party_state(IDLE_STATE, true)
-	var moving := _walk_hold > 0.0 or _animating or not _held_dirs.is_empty()
-	if moving and delta > 0.0:
-		_dust_clock -= delta
-		var budget := 0
-		while _dust_clock <= 0.0 and budget < 8:
-			_spawn_dust(2)
-			_dust_clock += DUST_INTERVAL
-			budget += 1
-		if _dust_clock <= 0.0:
-			_dust_clock = DUST_INTERVAL
-	else:
-		_dust_clock = 0.0
+	# A scroll update that already reported the walking time it stands for owns
+	# this tick's dust; otherwise the gait clock keeps ticking through the hold.
+	if not _dust_time_reported and moving and delta > 0.0:
+		_dust_time += delta
+	_dust_time_reported = false
+	_drain_dust_time()
 	_advance_dust(delta)
+
+
+## Reports the walking time a displacement stands for, so every scroll path
+## (step, held key or waypoint settle) kicks up dust even when `_process` is off.
+func _report_walk_time(seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	_dust_time += seconds
+	_dust_time_reported = true
+	_drain_dust_time()
+
+
+func _drain_dust_time() -> void:
+	var budget := 0
+	while _dust_time >= DUST_INTERVAL and budget < 8:
+		_dust_time -= DUST_INTERVAL
+		_spawn_dust(2)
+		budget += 1
+	if _dust_time >= DUST_INTERVAL:
+		_dust_time = DUST_INTERVAL - 0.01
 
 
 func _spawn_dust(count: int) -> void:
@@ -1112,7 +1137,8 @@ func _advance_dust(delta: float) -> void:
 
 
 func _clear_dust() -> void:
-	_dust_clock = 0.0
+	_dust_time = 0.0
+	_dust_time_reported = false
 	for i in range(_dust_life.size()):
 		_dust_life[i] = 0.0
 	for particle in _dust_particles:
@@ -1166,11 +1192,14 @@ func _apply_encounter_layout() -> void:
 			Vector2(minion_size, minion_size), Vector2(group_w, group_h))
 	if _encounter_badge != null and is_instance_valid(_encounter_badge):
 		var badge_w := minf(300.0, view.x * 0.32)
-		var badge_h := 26.0
+		# 16px label + 6px content margins + 1px border on each side.
+		var badge_h := 30.0
 		if _encounter_hint != null and is_instance_valid(_encounter_hint):
 			_encounter_hint.custom_minimum_size = Vector2(maxf(0.0, badge_w - 12.0), 16.0)
 		_encounter_badge.size = Vector2(badge_w, badge_h)
-		_encounter_badge.position = Vector2(maxf(0.0, view.x - badge_w - 12.0), 12.0)
+		_encounter_badge.position = Vector2(
+			clampf(view.x - badge_w - 12.0, 0.0, maxf(0.0, view.x - badge_w)),
+			clampf(12.0, 0.0, maxf(0.0, view.y - badge_h)))
 
 
 func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, bounds: Vector2) -> void:
@@ -1272,24 +1301,24 @@ func _encounter_highlight() -> bool:
 	return _encounter_remaining() <= ENCOUNTER_HIGHLIGHT_RANGE
 
 
-## Only real forward walking fires the cue; waypoint settles never do. Backing
-## off past half the trigger distance re-arms the latch.
-func _check_encounter_trigger() -> void:
+## Keeps the encounter latch honest after any scroll update. Disarming depends on
+## position alone, so backing off past half the trigger distance re-arms the cue
+## whatever the heading; firing still needs a real forward walk onto the trigger
+## point, so waypoint settles never emit.
+func _update_encounter_latch(direction: int, moved: float) -> void:
 	var next := _next_node_index()
 	if next < 0:
 		_encounter_latched = false
 		return
 	var forward := _scroll_x - _camera_rest()
-	if not _has_hostile_ahead():
-		if forward < ENCOUNTER_TRIGGER_DISTANCE * 0.5:
-			_encounter_latched = false
-		return
-	if forward >= ENCOUNTER_TRIGGER_DISTANCE - 0.01:
-		if not _encounter_latched:
-			_encounter_latched = true
-			encounter_reached.emit(next)
-	elif forward < ENCOUNTER_TRIGGER_DISTANCE * 0.5:
+	if forward < ENCOUNTER_TRIGGER_DISTANCE * 0.5:
 		_encounter_latched = false
+	if not _has_hostile_ahead():
+		return
+	if direction > 0 and absf(moved) > 0.01 and not _encounter_latched \
+			and forward >= ENCOUNTER_TRIGGER_DISTANCE - 0.01:
+		_encounter_latched = true
+		encounter_reached.emit(next)
 
 
 func _anchor_x(index: int) -> float:
