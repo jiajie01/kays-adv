@@ -1106,6 +1106,65 @@ func _audited_settle(audit: Dictionary, rigs: Dictionary, stage: DungeonStage, v
 		float(stage.stage_state()["scroll_x"]), frame_label)
 
 
+## A waypoint commit must leave the scroll exactly where the party stood and then
+## glide onto the new anchor frame by frame, in either direction. Returns the
+## measured glide so the caller can assert on it.
+func _audit_waypoint_glide(audit: Dictionary, rigs: Dictionary, stage: DungeonStage,
+		view_width: float, to_waypoint: int, label: String) -> Dictionary:
+	var before := _take_frames(rigs)
+	var scroll_before := float(stage.stage_state()["scroll_x"])
+	stage.move_to_waypoint(to_waypoint, false)
+	var scroll_after := float(stage.stage_state()["scroll_x"])
+	_audit_delta(audit, rigs, before, _take_frames(rigs), view_width, scroll_before, scroll_after,
+		"%s commit" % label)
+	var target := float(stage.stage_state()["target_scroll_x"])
+	var heading := signf(target - scroll_before)
+	var previous := scroll_after
+	var frames := 0
+	var monotonic := true
+	var overshoot := false
+	while bool(stage.stage_state()["animating"]) and frames < 400:
+		_audited_settle(audit, rigs, stage, view_width, 0.05, "%s glide %d" % [label, frames])
+		var now := float(stage.stage_state()["scroll_x"])
+		var step := now - previous
+		if absf(step) > 0.0001:
+			if step * heading < 0.0:
+				monotonic = false
+			if (now - target) * heading > 0.0001:
+				overshoot = true
+		previous = now
+		frames += 1
+	return {
+		"scroll_before": scroll_before,
+		"scroll_after": scroll_after,
+		"end_scroll": float(stage.stage_state()["scroll_x"]),
+		"target": target,
+		"rest": float(stage.stage_state()["scroll_rest"]),
+		"frames": frames,
+		"monotonic": monotonic,
+		"overshoot": overshoot,
+		"settled": not bool(stage.stage_state()["animating"]),
+	}
+
+
+func _assert_glide_result(result: Dictionary, label: String) -> void:
+	var scroll_before := float(result["scroll_before"])
+	var end_scroll := float(result["end_scroll"])
+	var rest := float(result["rest"])
+	_assert_true(absf(float(result["scroll_after"]) - scroll_before) < 0.0001,
+		"%s leaves the scroll untouched inside the commit frame" % label)
+	_assert_true(int(result["frames"]) > 1,
+		"%s glides over %d frames instead of jumping in one" % [label, int(result["frames"])])
+	_assert_true(bool(result["monotonic"]), "%s glides monotonically towards the anchor" % label)
+	_assert_false(bool(result["overshoot"]), "%s never overshoots the anchor" % label)
+	_assert_true(bool(result["settled"]), "%s finishes its glide animation" % label)
+	_assert_true(absf(end_scroll - rest) < 0.01, "%s lands exactly on the anchor rest" % label)
+	_assert_true(absf(end_scroll - float(result["target"])) < 0.01,
+		"%s lands exactly on its scroll target" % label)
+	_assert_true(absf((end_scroll - scroll_before) - (rest - scroll_before)) < 0.01,
+		"%s travelled exactly the anchor distance" % label)
+
+
 ## Same-direction walking until the stage bounds stop it, judged every frame.
 func _walk_to_bound(audit: Dictionary, rigs: Dictionary, stage: DungeonStage,
 		view_width: float, direction: int, frame_label: String) -> int:
@@ -1225,6 +1284,62 @@ func _test_seamless_recycling() -> void:
 			float(hop_stage.stage_state()["scroll_rest"])),
 			"the %d->%d settle lands exactly on the node anchor" % [from_waypoint, to_waypoint])
 
+	# A waypoint commit must never teleport the camera: `move_to_waypoint(..., false)`
+	# keeps the scroll where the party stood and glides onto the new anchor.
+	var glide_stage := _make_stage(STAGE_SIZE)
+	glide_stage.setup(session.roster, session.dungeon_nodes, 0, "")
+	var glide_rigs := {
+		&"far": glide_stage.find_child("FarScrollRig", true, false) as Control,
+		&"mid": glide_stage.find_child("MidScrollRig", true, false) as Control,
+		&"ground": glide_stage.find_child("GroundScrollRig", true, false) as Control,
+	}
+	_assert_true(is_equal_approx(float(glide_stage.stage_state()["scroll_x"]),
+		float(glide_stage.stage_state()["scroll_rest"])), "setup anchors node 0 on its rest")
+	var hop_one := _audit_waypoint_glide(hop_audit, glide_rigs, glide_stage, view_width, 1, "0->1")
+	_assert_glide_result(hop_one, "the 0->1 waypoint commit")
+	_assert_true(absf((float(hop_one["end_scroll"]) - float(hop_one["scroll_before"]))
+		- DungeonStage.NODE_SPACING) <= 1.0,
+		"the 0->1 glide covers one whole NODE_SPACING instead of a single-frame clamp")
+	var hop_five := _audit_waypoint_glide(hop_audit, glide_rigs, glide_stage, view_width, 5, "1->5")
+	_assert_glide_result(hop_five, "the 1->5 multi-node commit")
+	_assert_true(absf(float(hop_five["scroll_before"]) - float(hop_one["end_scroll"])) < 0.01,
+		"the 1->5 commit starts from the settled 0->1 anchor")
+	_assert_true(int(hop_five["frames"]) > int(hop_one["frames"]),
+		"the multi-node commit glides longer than a single hop")
+
+	# The glide owns the keys until it lands; a press must not clamp the scroll
+	# mid-flight and strand the party off its anchor.
+	glide_stage.setup(session.roster, session.dungeon_nodes, 0, "")
+	glide_stage.move_to_waypoint(1, false)
+	var glide_press_before := float(glide_stage.stage_state()["scroll_x"])
+	glide_stage._input(_make_key(KEY_RIGHT, KEY_RIGHT))
+	glide_stage._input(_make_key(KEY_RIGHT, KEY_RIGHT, false))
+	_assert_true(is_equal_approx(float(glide_stage.stage_state()["scroll_x"]), glide_press_before),
+		"a key press never shifts the scroll while the commit glides")
+	_assert_true(bool(glide_stage.stage_state()["animating"]),
+		"the glide is still running after the ignored key press")
+	_assert_eq(str(glide_stage.stage_state()["party_state"]), "run",
+		"the party keeps its run gait through the glide")
+	var glide_frames := 0
+	while bool(glide_stage.stage_state()["animating"]) and glide_frames < 400:
+		glide_stage.advance_scroll(0.05)
+		glide_frames += 1
+	var glide_landed := glide_stage.stage_state()
+	_assert_true(is_equal_approx(float(glide_landed["scroll_x"]), float(glide_landed["scroll_rest"])),
+		"the ignored key press still let the glide land on the anchor")
+	var walk_from := float(glide_landed["scroll_x"])
+	glide_stage._input(_make_key(KEY_RIGHT, KEY_RIGHT))
+	glide_stage._input(_make_key(KEY_RIGHT, KEY_RIGHT, false))
+	_assert_true(float(glide_stage.stage_state()["scroll_x"]) > walk_from,
+		"keys walk again as soon as the glide has landed")
+
+	# Backward re-anchor: committing an earlier node slides the scroll left.
+	glide_stage.setup(session.roster, session.dungeon_nodes, 4, "")
+	var hop_back := _audit_waypoint_glide(hop_audit, glide_rigs, glide_stage, view_width, 1, "4->1")
+	_assert_glide_result(hop_back, "the 4->1 backward commit")
+	_assert_true(float(hop_back["end_scroll"]) < float(hop_back["scroll_before"]),
+		"the 4->1 glide runs leftwards from the old anchor")
+
 	# Per-layer evidence: thousands of audited frames, many recycles both ways.
 	for kind in rigs:
 		var layer := audit[kind] as Dictionary
@@ -1292,6 +1407,7 @@ func _test_seamless_recycling() -> void:
 
 	stage.queue_free()
 	hop_stage.queue_free()
+	glide_stage.queue_free()
 	await process_frame
 
 

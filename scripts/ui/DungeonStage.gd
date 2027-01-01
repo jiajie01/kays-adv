@@ -194,8 +194,9 @@ func set_encounter_text(text: String) -> void:
 
 
 ## Animate the scroll onto the node anchor after the business step committed.
-## Never swaps whole background plates: only the target scroll moves, and the
-## edge tiles recycle themselves as the layers slide.
+## Never swaps whole background plates: the current scroll stays exactly where the
+## party stood and only the target moves, so the layers glide over the whole
+## `NODE_SPACING` instead of teleporting into the new walk window.
 func move_to_waypoint(index: int, immediate: bool = false) -> void:
 	_build_skeleton()
 	_waypoint_index = clampi(index, 0, maxi(0, _nodes.size() - 1))
@@ -208,7 +209,6 @@ func move_to_waypoint(index: int, immediate: bool = false) -> void:
 		_scroll_x = _target_scroll_x
 		_animating = false
 	else:
-		_scroll_x = clampf(_scroll_x, _scroll_min(), _scroll_max())
 		_animating = true
 	_apply_presentation()
 
@@ -364,6 +364,8 @@ func _handle_direction_event(event: InputEvent) -> bool:
 			return false
 		var hold_key := "k:%d" % _key_identity(key_event)
 		if key_event.pressed and not key_event.echo:
+			if _glide_owns_keys():
+				return false
 			_held_dirs[hold_key] = direction
 			step_direction(direction)
 		elif not key_event.pressed:
@@ -380,12 +382,21 @@ func _handle_direction_event(event: InputEvent) -> bool:
 			return false
 		var action_key := "a:%s" % String(action_event.action)
 		if action_event.pressed:
+			if _glide_owns_keys():
+				return false
 			_held_dirs[action_key] = action_dir
 			step_direction(action_dir)
 		else:
 			_held_dirs.erase(action_key)
 		return true
 	return false
+
+
+## A walk cancels the waypoint glide and would clamp the scroll mid-flight, leaving
+## the party parked off its anchor, so the glide owns new presses until it lands.
+## Releases still fall through so a key held across the commit is never stuck.
+func _glide_owns_keys() -> bool:
+	return _animating
 
 
 ## Shared key -> direction table (←/→ arrows plus A/D).
