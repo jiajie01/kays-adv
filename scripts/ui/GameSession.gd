@@ -18,6 +18,10 @@ var quest_templates: Array[QuestData] = []
 var dungeon_nodes: Array[Dictionary] = []
 ## V4-08: quest-driven route template + Cycle Local consumable inventory.
 var route_id: StringName = &"standard_patrol"
+## V4-33: seed for the current expedition's procedural map variant.
+## 0 = exact RouteTemplates baseline (new session, legacy saves, gate tests).
+var map_seed: int = 0
+static var _map_seed_nonce: int = 0
 ## V4-13: current town the party is stationed in (city A departure -> city B arrival).
 var current_town_id: StringName = RouteTemplates.DEFAULT_TOWN_ID
 ## V4-21: true once the party chose the cave detour at the crossroad
@@ -110,7 +114,22 @@ func _init_quest_templates() -> void:
 
 
 func _init_dungeon_nodes() -> void:
-	dungeon_nodes = RouteTemplates.nodes_for(route_id)
+	dungeon_nodes = DungeonGenerator.generate(route_id, map_seed)
+
+
+## V4-33: apply a deterministic seed to the active route's node variants.
+func set_map_seed(seed: int) -> void:
+	map_seed = maxi(0, seed)
+	_init_dungeon_nodes()
+
+
+## V4-33: roll a fresh non-zero seed for a new expedition. The static nonce
+## guarantees distinct maps even when two runs start within the same second.
+func roll_new_map(seed_hint: int = 0) -> int:
+	_map_seed_nonce += 1
+	var candidate := int(Time.get_unix_time_from_system()) + _map_seed_nonce * 7919 + seed_hint * 2654435761
+	set_map_seed(maxi(1, candidate))
+	return map_seed
 
 
 ## ---------- V4-08: route templates, pre-boss shrine and consumables ----------
@@ -124,7 +143,7 @@ func set_route(next_route: StringName, force: bool = false) -> bool:
 	if route_id == next_route and current_node < 0 and not expedition_active:
 		return true
 	route_id = next_route
-	dungeon_nodes = RouteTemplates.nodes_for(route_id)
+	_init_dungeon_nodes()
 	side_branch_taken = false
 	current_node = -1
 	log_event("路线切换为「%s」。" % RouteTemplates.route_label(route_id))

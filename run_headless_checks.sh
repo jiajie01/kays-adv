@@ -61,6 +61,7 @@ V410_OBSERVATIONS_TEST="res://tools/test_v410_headless.gd"
 V413_INTERCITY_TEST="res://tools/test_v413_intercity_headless.gd"
 V416_MARKET_TEST="res://tools/test_v416_town_market_headless.gd"
 V417_TOWN_MAP_TEST="res://tools/test_v417_town_map_headless.gd"
+V433_SEEDED_MAP_TEST="res://tools/test_v433_seeded_map_headless.gd"
 
 IMPORT_LOG="$LOG_DIR/import_skills.log"
 COMBAT_LOG="$LOG_DIR/test_combat.log"
@@ -87,6 +88,7 @@ V410_OBSERVATIONS_LOG="$LOG_DIR/test_v410_observations.log"
 V413_INTERCITY_LOG="$LOG_DIR/test_v413_intercity.log"
 V416_MARKET_LOG="$LOG_DIR/test_v416_town_market.log"
 V417_TOWN_MAP_LOG="$LOG_DIR/test_v417_town_map.log"
+V433_SEEDED_MAP_LOG="$LOG_DIR/test_v433_seeded_map.log"
 
 run_step() {
   local name="$1"
@@ -136,6 +138,7 @@ v410_observations_code=0
 v413_intercity_code=0
 v416_market_code=0
 v417_town_map_code=0
+v433_seeded_map_code=0
 
 run_step "import_skills" "$IMPORT_SCRIPT" "$IMPORT_LOG" || import_code=$?
 if [ "$import_project_code" -ne 0 ]; then import_code=$import_project_code; fi
@@ -165,6 +168,8 @@ run_step "test_v413_intercity" "$V413_INTERCITY_TEST" "$V413_INTERCITY_LOG" || v
 run_step "test_v416_town_market" "$V416_MARKET_TEST" "$V416_MARKET_LOG" || v416_market_code=$?
 # Gate step 25: V4-24 TownHub map rebuild (bit 16777216 = 2^24).
 run_step "test_v417_town_map" "$V417_TOWN_MAP_TEST" "$V417_TOWN_MAP_LOG" || v417_town_map_code=$?
+# Gate step 26: V4-33 seeded dungeon map variants (bit 33554432 = 2^25).
+run_step "test_v433_seeded_map" "$V433_SEEDED_MAP_TEST" "$V433_SEEDED_MAP_LOG" || v433_seeded_map_code=$?
 
 summary_code=0
 if [ "$import_code" -ne 0 ]; then summary_code=$((summary_code | 1)); fi
@@ -194,6 +199,8 @@ if [ "$v413_intercity_code" -ne 0 ]; then summary_code=$((summary_code | 4194304
 if [ "$v416_market_code" -ne 0 ]; then summary_code=$((summary_code | 8388608)); fi
 # Bitmask bit 24 (value 16777216) corresponds to gate step 25 (test_v417_town_map).
 if [ "$v417_town_map_code" -ne 0 ]; then summary_code=$((summary_code | 16777216)); fi
+# Bitmask bit 25 (value 33554432) corresponds to gate step 26 (test_v433_seeded_map).
+if [ "$v433_seeded_map_code" -ne 0 ]; then summary_code=$((summary_code | 33554432)); fi
 
 echo ""
 echo "=== Headless Checks Summary ==="
@@ -223,6 +230,7 @@ printf "  %-18s exit=%d  log=%s\n" "test_v410_observations" "$v410_observations_
 printf "  %-18s exit=%d  log=%s\n" "test_v413_intercity" "$v413_intercity_code" "$V413_INTERCITY_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_v416_town_market" "$v416_market_code" "$V416_MARKET_LOG"
 printf "  %-18s exit=%d  log=%s\n" "test_v417_town_map" "$v417_town_map_code" "$V417_TOWN_MAP_LOG"
-echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring, 8192=v402_encounters, 16384=v403_balance, 32768=v404_art, 65536=v405_audio, 131072=v406_camp_dialogue, 262144=v407_refactor, 524288=v408_route_items, 1048576=v409_full_cycle, 2097152=v410_observations, 4194304=v413_intercity, 8388608=v416_town_market, 16777216=v417_town_map)"
+printf "  %-18s exit=%d  log=%s\n" "test_v433_seeded_map" "$v433_seeded_map_code" "$V433_SEEDED_MAP_LOG"
+echo "  combined_exit_code=$summary_code (bitmask: 1=import, 2=combat, 4=cycle_quest, 8=dungeon, 16=scenes, 32=ui_playthrough, 64=save, 128=p1_feedback, 256=p2_companions, 512=t20_content, 1024=o04_design, 2048=o01_visual, 4096=p0_wiring, 8192=v402_encounters, 16384=v403_balance, 32768=v404_art, 65536=v405_audio, 131072=v406_camp_dialogue, 262144=v407_refactor, 524288=v408_route_items, 1048576=v409_full_cycle, 2097152=v410_observations, 4194304=v413_intercity, 8388608=v416_town_market, 16777216=v417_town_map, 33554432=v433_seeded_map)"
 
 exit "$summary_code"

@@ -211,6 +211,8 @@ func capture_session_snapshot(session) -> Dictionary:
 		"economy_cycle_number": int(session.economy_cycle_number),
 		# V4-08: route template + Cycle Local consumables and once-per-cycle shrine claims.
 		"route_id": route_id_str,
+		# V4-33: seed of the procedural map variant; 0 = legacy fixed template.
+		"map_seed": int(session.map_seed),
 		"current_route_id": route_id_str,
 		"current_node_id": current_node_id_str,
 		# V4-13: stationed town (city A departure -> city B arrival) persisted too.
@@ -335,7 +337,10 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 	var snap_route := resolve_snapshot_route_id(snap)
 	if snap_route != &"":
 		session.route_id = snap_route
-		session.dungeon_nodes = RouteTemplates.nodes_for(snap_route)
+		# V4-33: rebuild the exact seeded variant; legacy saves carry map_seed=0
+		# and therefore restore the original fixed template.
+		var snap_seed := maxi(0, _safe_int(snap.get("map_seed", 0), 0))
+		session.set_map_seed(snap_seed)
 	# V4-13: restore the stationed town (legacy sidecars without the field keep city A).
 	var snap_town := StringName(str(snap.get("current_town_id", "")))
 	if RouteTemplates.is_valid_town(snap_town):

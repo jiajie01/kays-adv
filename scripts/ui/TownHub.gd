@@ -34,6 +34,8 @@ var _prompt_building: StringName = &""
 var _inside_building: bool = false
 var _door_pause_active: bool = false
 var _map_missing_logged: bool = false
+## V4-33: hint passed to GameSession.roll_new_map on each fresh expedition.
+var _map_entry_nonce: int = 0
 
 
 ## V4-28: the split modules own the underscore state (resource pills, quest box,
@@ -527,6 +529,10 @@ func _on_enter_dungeon() -> void:
 	# of a free node rewind; only a fresh expedition starts before node 0.
 	if not session.expedition_active:
 		session.current_node = -1
+		# V4-33: a fresh expedition rolls a new map seed; resuming mid-run or
+		# restoring a save never re-rolls, so the map stays stable within a run.
+		_map_entry_nonce += 1
+		session.roll_new_map(_map_entry_nonce)
 	session.expedition_active = true
 	session.pending_boss_id = &""
 	session.pending_encounter_id = &""
