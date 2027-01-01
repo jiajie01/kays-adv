@@ -375,6 +375,17 @@ Boss 曲线调整（`scripts/combat/BossPhaseController.gd`；下表为 2 人队
 - **行数契约改为职责断言**：`tools/test_v407_refactor_headless.gd` 删除 `BattleScene.gd` 的 1100..1450 行硬区间，改为按职责断言——`BattleScene` 源码不含 `create_tween(` / `preview_order(`，`BattleFXLayer` 含 `create_tween(`，`BattlePreviewController` 含 `preview_order(`；文件再增长时不会再因为「多写两行」触发门禁红灯，而职责越界仍会立刻失败。
 - **门禁**：`test_v407` 214→**217 断言**（−1 行数断言 +4 职责断言），`test_dungeon` 270→**272 断言**（`QuestCatalog` id 与模板数一致性、全覆盖、`has_quest` 正/负例；`test_v416_town_market` 保持 131 断言）。26 步门禁全绿（`combined_exit_code=0`，0 `SCRIPT ERROR`，总断言 **4777**）。`scripts/combat/`、`data/`、`.tscn` 与存档双轨零改动。
 
+### 2.20 城邦顶栏三段式通栏（V4-29）
+
+- **通栏样式与挂载位置**：`UiTheme.make_town_nav_bar()` 返回 `TownNavBar`（`Panel`，高 60px，`clip_contents=true`，`z_index=20`），由 `TownHubHud.build_header(host)` 直接挂到 `TownHub` 根节点，使用 `PRESET_TOP_WIDE` 铺满宽度、贴屏幕顶边 `y=0`，不再缩在背景板 16px 内边距里。样式 = `town_nav_frame_box()` 暗金 2px 描边 + 内层 `NavGradient`（`GradientTexture2D`，`TOWN_NAV_TOP → TOWN_NAV_BOTTOM` 竖向暖木微渐变）。内容区 `MarginContainer.margin_top` 调为 `60 + 8 = 68`，主区地图与室内视图从顶栏下方开始排布。
+- **三段式分区**（`TownNavSections` HBox，左右各由弹性 spacer 配平）：
+  - 左段 `TownNameplate`：`TownNameLabel`（`城邦 · 据点`，15 号 GOLD）+ `summary_label`（`第 N 轮回 · 第 M 天`，10 号 MUTED）；铭牌 `custom_minimum_size.x = 132` 保证 CJK 字形不被压扁。
+  - 中段 `TownNavCenter`：共享一张统一底色底板（`town_resource_bar_box()`），内部横排 4 个资源胶囊（`ResourcePills` 的 `gold_pill/rep_pill/legacy_pill/supply_pill`，字段与文本格式不变）+ 竖分隔线 + `QuickNav` 轻量按钮 `NavMapButton`（地图）/ `NavQuestButton`（委托）/ `NavFitButton`（整备）/ `NavMenuButton`（菜单 ▾/▴）。回调：地图 = 在室内时离开回地图，否则 `refresh()`；委托 = 直接进入公会 `guild`；整备 = 直接进入整备所 `shop`；菜单 = 复用底部「更多」折叠菜单 `toggle_more()`（存读档仍在该菜单内）。
+  - 右段 `TownPortraitRow`：凯（`TownPortraitHero1`）与溟月（`TownPortraitMingyue`）两个 44×44 头像框 + 紧凑音效开关 `TownNavSoundButton`（`♪ 开`/`♪ 关`，与菜单内 `TownSoundButton` 和全局 `MuteButton` 同步）+ 齿轮 `TownNavGearButton`（`≡`，同菜单回调）。
+- **严禁立绘溢出的实现**：城镇不再挂载 64px 高的 `PartySpriteStrip`（旧实现把精灵台挂在顶栏上沿外，脚底贴在顶栏底边）；营地 / 迷宫 / 转职界面保持原样。头像框使用普通 `Panel`（而非 `PanelContainer`，后者会强制子控件铺满尺寸导致手动裁剪失效）+ `clip_contents=true`；内部 `PortraitArt` 用半身立绘 `assets/battle/halfbody/hero_1.png`（按 `job_id` 选 `hero_1_mage.png` / `hero_1_archer.png`）与 `hero_2.png`，固定放大偏移到头部/肩部构图，再被 44×44 框精确裁切。成员缺失或阵亡仅压暗（`modulate.a=0.52`），不消失也不改变框位。
+- **移除项与城邦切换**：删除 `TownBgPreview` 缩略图与 `AvatarReserve` 空白占位；城邦切换由 `_sync_town_map_backdrop()` 只调 `_town_map.set_town(...)`，换地图主底图 `assets/env/town_a_map.png` / `town_b_map.png` 并同步铭牌标题。
+- **门禁**：`test_o01_visual` 111→112、`test_v417_town_map` 202→225（新增通栏高度/贴顶/三段存在/无缩略图/头像裁剪与包含/快捷跳转/音效同步等 23 条），`test_v413_intercity` 与 `test_v416_town_market` 同步改读铭牌标题与地图主底图。26 步门禁全绿（`combined_exit_code=0`，总断言 **4805**，0 `SCRIPT ERROR`）。`scripts/combat/`、`data/`、`scenes/town/TownHub.tscn`（头部纯代码构建，场景无需改）与双轨存档零改动。
+
 ---
 
 ## 三、 探索、委托与轮回系统
