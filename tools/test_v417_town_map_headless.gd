@@ -186,6 +186,13 @@ func _test_live_town_map() -> void:
 				"V4-24 walker leader binds to roster head")
 			_assert_eq(sprite.row_index, PixelUnitSprite.ROW_IDLE,
 				"V4-24 idle leader uses the idle row")
+		_assert_eq(TownMap.PARTY_START_BUILDING, &"gate",
+			"V4-27 party start building is the gate station")
+		_assert_true(walker.position.distance_to(map.building_door(&"gate")) < 2.0,
+			"V4-27 party leader starts on the gate station doorstep (got %s, gate %s)" % [
+				str(walker.position), str(map.building_door(&"gate"))])
+		_assert_false(bool(map.get("_party_left_start")),
+			"V4-27 party has not left the start point before any walk")
 
 	# ---- V4-26: map fills the main area, no persistent side panel ----
 	var map_wrap := town.get("_map_wrap") as Control
@@ -465,6 +472,18 @@ func _test_live_town_map() -> void:
 		"V4-26 every interior descendant is locally hidden while on the map")
 	_check_bounds(town, "after leaving guild interior")
 	await process_frame
+
+	# ---- V4-27: re-entering the town screen parks the leader back at the gate ----
+	walker.position = map.building_door(&"inn")
+	town.visible = false
+	main.call("show_screen", &"town")
+	await process_frame
+	_assert_true(walker.position.distance_to(map.building_door(&"gate")) < 2.0,
+		"V4-27 re-entering town restores the gate station start position (got %s)" % str(walker.position))
+	map.reset_party_to_start()
+	await process_frame
+	_assert_true(walker.position.distance_to(map.building_door(&"gate")) < 2.0,
+		"V4-27 reset_party_to_start parks the leader on the gate doorstep")
 
 	# ---- layout + save isolation ----
 	_check_bounds(town, "after map interactions")

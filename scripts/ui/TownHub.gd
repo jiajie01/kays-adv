@@ -96,6 +96,18 @@ var _church_upgrade_btn: Button
 var _inn_supply_status: Label
 
 
+## V4-27: every time the town screen becomes visible again (returning from the
+## dungeon / job screen), park the party leader on the gate station doorstep
+## unless the player is currently inside a building interior.
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_VISIBILITY_CHANGED:
+		return
+	if not is_node_ready() or not is_visible_in_tree():
+		return
+	if _town_map != null and not _inside_building:
+		_town_map.reset_party_to_start()
+
+
 func _ready() -> void:
 	var root := UiBuilder.make_root(self, 6)
 

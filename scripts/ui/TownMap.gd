@@ -75,6 +75,9 @@ const BUILDINGS: Array[Dictionary] = [
 ]
 
 const PLAZA_POINT := Vector2(0.5, 0.62)
+## V4-27: the party leader spawns each town visit at the gate station doorstep
+## (城门·驿站), so the party arrives in town through the gate.
+const PARTY_START_BUILDING: StringName = &"gate"
 
 const MAP_TEX_PATHS: Dictionary = {
 	&"city_a": "res://assets/env/town_a_map.png",
@@ -99,6 +102,7 @@ var _walker: PartyWalker
 var _building_nodes: Dictionary = {}
 var _current_town: StringName = &"city_a"
 var _map_texture_missing: bool = false
+var _party_left_start: bool = false
 
 
 func _ready() -> void:
@@ -190,6 +194,21 @@ func highlight_building(building_id: StringName, on: bool) -> void:
 	frame.add_theme_stylebox_override("panel", dup)
 
 
+## V4-27: foot position where the party leader starts in this town (gate
+## station doorstep, map-local pixels).
+func party_start_point() -> Vector2:
+	return building_door(PARTY_START_BUILDING)
+
+
+## V4-27: snap the leader back to the gate station doorstep and idle there.
+func reset_party_to_start() -> void:
+	if _walker == null:
+		return
+	_walker.stop()
+	_party_left_start = false
+	_walker.position = party_start_point()
+
+
 ## V4-25R: walk the leader straight to the building door from wherever it
 ## currently stands (single waypoint, no plaza detour / no corner cutting).
 func walk_to_building(building_id: StringName) -> void:
@@ -198,6 +217,7 @@ func walk_to_building(building_id: StringName) -> void:
 	var node := _building_nodes.get(building_id) as Dictionary
 	if node.is_empty():
 		return
+	_party_left_start = true
 	var door := _to_local(node["door"] as Vector2)
 	_walker.walk_path(PackedVector2Array([door]))
 
@@ -374,4 +394,8 @@ func _relayout() -> void:
 		var node := _building_nodes[id] as Dictionary
 		var building := node["node"] as Control
 		building.position = _to_local(node["anchor"] as Vector2) - Vector2(ICON_SIZE.x * 0.5, 0.0)
-	# Walker keeps its own foot position; nothing to rescale.
+	# Walker keeps its own foot position; nothing to rescale. Until the player
+	# starts walking, keep it parked on the gate station doorstep so the start
+	# position follows the current map size (V4-27).
+	if _walker != null and not _party_left_start and not _walker.is_walking:
+		_walker.position = party_start_point()
