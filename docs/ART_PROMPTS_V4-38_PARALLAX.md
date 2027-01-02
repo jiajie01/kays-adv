@@ -1,5 +1,12 @@
 # V4-38 · 长幅横向卷轴视差分层美术提示词 · Nano Banana
 
+> **状态（2027-01-02，V4-39 接线）**：四张素材已生成、后处理并落盘接线完成——
+> `par_far_1.png`（1440×480，替换远层 `bg_forest_4`）、`par_mid_1.png`（1440×480，备用中景板块）、
+> `par_front_1.png`（1440×480 RGBA，亮度模糊 + smoothstep 抠黑，新增 `FrontScrollRig` 1.35× 前景遮挡层）、
+> `par_ground_1.png`（2048×160 RGBA 顶边渐入 + 96px 首尾交叉淡化，`ground_strip_texture()` 优先加载）。
+> `par_mid_1.png` 本批未进滚动带（`BIOME_CYCLE` 键校验与 `mid_bg_key` 契约锁定 `bg_*` 前缀），留作后续中景板块替换素材。
+
+
 > 目标：把迷宫探索卷轴从"单层中景手绘板平铺"升级为**远景 / 中景 / 前景 / 地面**四层视差，让横向卷动时景深层次更接近《暗黑地牢》。逐条可直接复制到 Nano Banana。
 > 风格基线沿用 `docs/ART_PROMPTS_FOREST_NANOBANANA.md` 第 2 节「森林风格锁定段」（暗黑奇幻 2D 手绘横版插画、细密勾线、多层景深、体积青雾、冷青绿 vs 暖金提灯）。本批四张素材与已落盘的 `bg_forest_*.png` / `bg_ruins_*.png` 必须**同一画风**，落盘后与现有背景同屏混用时不能有风格跳变。
 

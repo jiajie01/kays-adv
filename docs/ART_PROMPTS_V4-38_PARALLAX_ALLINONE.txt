@@ -1,0 +1,54 @@
+========================================
+V4-38 四层视差素材 · Nano Banana 一体化提示词
+========================================
+用法：每张图复制一个【提示词块】整段粘贴（主体 + 风格锁定 + 负向词已拼好）。
+规格：L1/L2/L3 按 16:9 出图后我方取中部 3:1 横条缩至 1440×480；L4 取约 12:1 超宽条缩至 2048×160。
+要求：四张必须同一画风（与已落盘 bg_forest_1/2.png 同屏不跳变）；每张生成 3~5 次候选挑一组。
+通用禁项：无人物、无怪物、无文字、无 UI、无光晕圆盘（光晕由代码叠加）。
+
+────────────────────────────────────────
+【L1 · 远景雾林层】→ par_far_1.png
+────────────────────────────────────────
+
+超宽 3:1 横版暗黑森林远景层：画面是笼罩在青灰体积雾中的远处森林穹顶与层叠树影，成排的高大针叶与阔叶树只呈现深青绿剪影轮廓，越远越淡、雾越浓；中层有一两道极淡的冷青色雾带横向贯穿全幅，树影在雾后若隐若现；顶部隐约有交错的枝干穹顶轮廓，底部被浓雾吞没；整体低对比、低饱和、无明显光源，左右两侧雾层厚度和树影密度接近以形成横向无缝循环；不要近景树干、不要石碑、不要亮色光源。
+
+风格锁定：暗黑奇幻 2D 手绘游戏场景插画（Darkest Dungeon 式横版纵深），细密清晰的手绘勾线、多层景深与体积雾、平涂兼轻微手绘笔触，低饱和暗色调；冷青绿森林雾气与局部暖金提灯光，四角压暗；无人物、无怪物、无文字、无 UI 框；画面为横向卷轴的一层背景，左右边缘元素结构接近以便无缝循环。
+
+Negative prompt: text, letters, numbers, runes, watermark, logo, UI frame, characters, people, monsters, creatures, faces, 3D render, photorealistic, bright cartoon, neon, oversaturated, flat geometric shapes, centered hero object, strong single focal point, cropped subject, visible frame edges
+
+────────────────────────────────────────
+【L2 · 中景古树石碑层（主视差）】→ par_mid_1.png
+注意：左右两缘不要放大物；画面中下部留暗净林地（给小队与道路）；不要画石板小径。
+────────────────────────────────────────
+
+超宽 3:1 横版暗黑森林中景层：数棵巨大扭曲的远古树木自画面左右两侧生长并向顶部长出交错的干枯枝冠，树干带盘曲树根与垂挂的青苔藤蔓；中景散落两三块倾斜的风化石碑与一截断裂的残垣矮墙，被藤蔓覆盖；林地覆盖暗绿苔藓与腐叶，较远处有体积青雾在林间流动；局部树干裂缝与残垣缝隙透出极暗的暖橙余烬微光（不要画成明显光晕圆盘）；整体暗调、手绘勾线清晰；画面最左与最右各以一棵粗大暗树干的边缘收尾、结构对称度接近，便于无缝循环；画面中下部相对空旷暗沉，不放大石或主体。
+
+风格锁定：暗黑奇幻 2D 手绘游戏场景插画（Darkest Dungeon 式横版纵深），细密清晰的手绘勾线、多层景深与体积雾、平涂兼轻微手绘笔触，低饱和暗色调；冷青绿森林雾气与局部暖金提灯光，四角压暗；无人物、无怪物、无文字、无 UI 框；画面为横向卷轴的一层背景，左右边缘元素结构接近以便无缝循环。
+
+Negative prompt: text, letters, numbers, runes, watermark, logo, UI frame, characters, people, monsters, creatures, faces, 3D render, photorealistic, bright cartoon, neon, oversaturated, flat geometric shapes, centered hero object, strong single focal point, cropped subject, visible frame edges
+
+────────────────────────────────────────
+【L3 · 前景遮挡剪影层（最快视差）】→ par_front_1.png
+注意：主体之外必须接近纯黑 #000000；只在上缘/左右放树干枝叶，中央下方大片留黑；不要亮雾/光斑。
+────────────────────────────────────────
+
+超宽 3:1 横版暗黑森林前景遮挡层：画面四周（尤其上缘与左右两侧）是贴近镜头的粗大黑色树干边缘、低垂的干枯枝丫与垂挂藤蔓剪影，枝叶轮廓清晰、略有虚化景深；接近镜头的树皮纹理以极暗的深褐灰表现，几乎黑成剪影；画面中央与下半部分保持接近纯黑 #000000 的暗底，只留极少量随风垂落的细枝；不画雾、不画光、不画林地、不画任何亮部；左右两缘各以一段粗树干边缘收尾且形态接近，便于横向无缝循环。
+
+风格锁定：暗黑奇幻 2D 手绘游戏场景插画（Darkest Dungeon 式横版纵深），细密清晰的手绘勾线、多层景深与体积雾、平涂兼轻微手绘笔触，低饱和暗色调；冷青绿森林雾气与局部暖金提灯光，四角压暗；无人物、无怪物、无文字、无 UI 框；画面为横向卷轴的一层背景，左右边缘元素结构接近以便无缝循环。
+
+Negative prompt: text, letters, numbers, runes, watermark, logo, UI frame, characters, people, monsters, creatures, faces, 3D render, photorealistic, bright cartoon, neon, oversaturated, flat geometric shapes, centered hero object, strong single focal point, cropped subject, visible frame edges
+
+────────────────────────────────────────
+【L4 · 地面泥径层（队伍脚下）】→ par_ground_1.png
+────────────────────────────────────────
+
+超宽 12:1 横版林间地面层：湿泥与碎石混合的林间小路横向贯穿全幅，路面有被踩踏的凹痕、浅水洼与散落的枯叶，两侧是暗绿苔藓覆盖的岩石与盘曲树根边缘；色调为深褐泥与暗绿苔的冷暖混合，局部有极淡的暖色反光水洼（不要画成光源）；上缘向上自然渐隐融入雾气（更上半部更暗更透），下缘压暗成暗褐剪影；整体纹理细密手绘，左右首尾的岩石与路面纹理连续、可横向无缝循环；不要人物、不要脚印之外的生物、不要光斑圆盘。
+
+风格锁定：暗黑奇幻 2D 手绘游戏场景插画（Darkest Dungeon 式横版纵深），细密清晰的手绘勾线、多层景深与体积雾、平涂兼轻微手绘笔触，低饱和暗色调；冷青绿森林雾气与局部暖金提灯光，四角压暗；无人物、无怪物、无文字、无 UI 框；画面为横向卷轴的一层背景，左右边缘元素结构接近以便无缝循环。
+
+Negative prompt: text, letters, numbers, runes, watermark, logo, UI frame, characters, people, monsters, creatures, faces, 3D render, photorealistic, bright cartoon, neon, oversaturated, flat geometric shapes, centered hero object, strong single focal point, cropped subject, visible frame edges
+
+========================================
+生成完成后把 4 张原图（16:9 原始分辨率即可）发回，由我来做：
+中部裁条 → LANCZOS 缩放 → L3 黑底转透明 → 落盘 assets/dungeon/backgrounds/ → 接线 DungeonStage 四层视差滚动 → 跑门禁验证。
+========================================

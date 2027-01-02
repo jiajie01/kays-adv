@@ -19,7 +19,14 @@ const BG_DIR: String = "res://assets/dungeon/backgrounds/"
 const ENEMY_DIR: String = "res://assets/battle/enemies/"
 const FRAME_RECT: Rect2 = Rect2(0, 0, 64, 64)
 const DEFAULT_BG_KEY: String = "bg_forest_1"
-const FAR_PLATE_KEY: String = "bg_forest_4"
+## V4-39: the far layer uses the dedicated 3:1 parallax plate (zero vertical
+## stretch on the ~3:1 stage), falling back to the old 4:1 forest board.
+const FAR_PLATE_KEY: String = "par_far_1"
+## V4-39: foreground occlusion layer (fastest parallax, alpha-keyed silhouette).
+const FRONT_PLATE_KEY: String = "par_front_1"
+## V4-39: hand-painted ground strip; ground_strip_texture() prefers it and
+## falls back to the procedural strip when the file is missing.
+const GROUND_PLATE_KEY: String = "par_ground_1"
 ## Kind -> plate used when a route node carries no explicit bg_key (seed 0 keeps
 ## the bare RouteTemplates nodes, whose scenery key is empty).
 const KIND_BG_KEYS: Dictionary = {
@@ -72,9 +79,12 @@ const PARTY_DRIFT: float = 0.22
 const FAR_PARALLAX: float = 0.25
 const MID_PARALLAX: float = 0.55
 const GROUND_PARALLAX: float = 1.0
+## V4-39: foreground occlusion scrolls faster than the camera (rushes past).
+const FRONT_PARALLAX: float = 1.35
 const FAR_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
 const MID_TINT: Color = Color(0.74, 0.80, 0.86, 1.0)
 const GROUND_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
+const FRONT_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
 const BACKDROP_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
 const MIST_ALPHA: float = 0.16
 
@@ -314,6 +324,7 @@ func stage_state() -> Dictionary:
 			"far": _layer_offset(&"far"),
 			"mid": _layer_offset(&"mid"),
 			"ground": _layer_offset(&"ground"),
+			"front": _layer_offset(&"front"),
 		},
 		"party_foot_positions": feet,
 		"party_baseline_y": _party_baseline(view),
@@ -503,6 +514,9 @@ func _build_skeleton() -> void:
 	_build_rig(&"mid", "MidScrollRig", MID_PARALLAX)
 	_build_mist_overlay()
 	_build_rig(&"ground", "GroundScrollRig", GROUND_PARALLAX)
+	# V4-39: the occlusion layer must paint over the party rig (which lives
+	# inside GroundScrollRig) but under the encounter UI layer built next.
+	_build_rig(&"front", "FrontScrollRig", FRONT_PARALLAX)
 	_build_party_rig()
 	_build_encounter_layer()
 	_refresh_encounter()
@@ -714,6 +728,8 @@ func _texture_for_slot(kind: StringName, slot: int) -> Texture2D:
 			return ground_strip_texture()
 		&"far":
 			return _plate_texture(FAR_PLATE_KEY)
+		&"front":
+			return _plate_texture(FRONT_PLATE_KEY)
 		_:
 			return _plate_texture(_plate_key_for_slot(slot))
 
@@ -724,6 +740,8 @@ func _slot_plate_key(kind: StringName, slot: int) -> String:
 			return "ground_strip"
 		&"far":
 			return FAR_PLATE_KEY
+		&"front":
+			return FRONT_PLATE_KEY
 		_:
 			return _plate_key_for_slot(slot)
 
@@ -755,8 +773,10 @@ func _backdrop_texture() -> Texture2D:
 
 func _tile_width(kind: StringName, view: Vector2) -> float:
 	match kind:
-		&"far":
-			return maxf(360.0, view.x * 0.5)
+		&"far", &"front":
+			# V4-39: 3:1 parallax plates tile at full view width so the ~3:1
+			# stage view shows them at ~1:1 with no vertical stretch.
+			return maxf(360.0, view.x)
 		&"mid":
 			return maxf(360.0, view.x * 0.6)
 		_:
@@ -765,7 +785,7 @@ func _tile_width(kind: StringName, view: Vector2) -> float:
 
 func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
 	match kind:
-		&"far":
+		&"far", &"front":
 			return 0.0
 		&"mid":
 			return 0.0
@@ -775,7 +795,10 @@ func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
 
 func _tile_height(kind: StringName, view: Vector2, baseline: float, tile_y: float) -> float:
 	match kind:
-		&"far":
+		&"far", &"front":
+			# The parallax plates cover the whole stage height (3:1 art on a
+			# ~3:1 view), so the forest dome and the foreground branches both
+			# reach the frame edges.
 			return view.y
 		&"mid":
 			# The hand-drawn mid plates cover the whole stage height, so the forest
@@ -791,6 +814,8 @@ func _rig_tint(kind: StringName) -> Color:
 			return FAR_TINT
 		&"mid":
 			return MID_TINT
+		&"front":
+			return FRONT_TINT
 		_:
 			return GROUND_TINT
 
@@ -951,7 +976,7 @@ func _apply_presentation() -> void:
 	var view := _view_size()
 	_base_backdrop.position = Vector2.ZERO
 	_base_backdrop.size = view
-	for kind in [&"far", &"mid", &"ground"]:
+	for kind in [&"far", &"mid", &"ground", &"front"]:
 		var rig := _rig_nodes.get(kind) as Control
 		if rig == null or not is_instance_valid(rig):
 			continue
@@ -1565,6 +1590,18 @@ static func dust_texture() -> Texture2D:
 static func ground_strip_texture() -> Texture2D:
 	if _ground_strip_cache != null:
 		return _ground_strip_cache
+	# V4-39: prefer the hand-painted ground plate; bake it into an ImageTexture
+	# so callers (and tests) keep working against a single cached instance.
+	var plate_path := "res://assets/dungeon/backgrounds/%s.png" % GROUND_PLATE_KEY
+	if ResourceLoader.exists(plate_path):
+		var plate := load(plate_path) as Texture2D
+		if plate != null:
+			var img := plate.get_image()
+			if img != null:
+				if img.get_format() != Image.FORMAT_RGBA8:
+					img.convert(Image.FORMAT_RGBA8)
+				_ground_strip_cache = ImageTexture.create_from_image(img)
+				return _ground_strip_cache
 	var w := 128
 	var h := 32
 	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)

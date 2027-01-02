@@ -206,7 +206,7 @@ func _test_skeleton_contract() -> void:
 		_assert_true(backdrop.size.is_equal_approx(stage.size), "StageBaseBackdrop fills the stage rect")
 		_assert_true(backdrop.modulate.b > backdrop.modulate.r, "StageBaseBackdrop is tinted a cool slate")
 
-	for rig_name in ["FarScrollRig", "MidScrollRig", "GroundScrollRig"]:
+	for rig_name in ["FarScrollRig", "MidScrollRig", "GroundScrollRig", "FrontScrollRig"]:
 		var rig := stage.find_child(rig_name, true, false) as Control
 		_assert_true(rig != null, "stage owns %s" % rig_name)
 		if rig == null:
@@ -400,6 +400,46 @@ func _test_strip_keys() -> void:
 		for tile in _rig_tiles(ground):
 			_assert_eq(tile.texture, DungeonStage.ground_strip_texture(),
 				"ground tile %s reuses the single seamless strip" % str(tile.name))
+
+	# ---- V4-39: dedicated parallax plates ----
+	_assert_true(DungeonStage.FRONT_PARALLAX > DungeonStage.GROUND_PARALLAX,
+		"the front occlusion layer scrolls faster than the camera")
+	_assert_true(ResourceLoader.exists(
+		"res://assets/dungeon/backgrounds/%s.png" % DungeonStage.FAR_PLATE_KEY),
+		"V4-39 far parallax plate %s.png is on disk" % DungeonStage.FAR_PLATE_KEY)
+	var front_path := "res://assets/dungeon/backgrounds/%s.png" % DungeonStage.FRONT_PLATE_KEY
+	_assert_true(ResourceLoader.exists(front_path),
+		"V4-39 front occlusion plate %s.png is on disk" % DungeonStage.FRONT_PLATE_KEY)
+	var front := stage.find_child("FrontScrollRig", true, false) as Control
+	if front != null:
+		_assert_true(is_equal_approx(float(front.get_meta("parallax_rate", 0.0)), DungeonStage.FRONT_PARALLAX),
+			"FrontScrollRig carries the V4-39 front parallax rate")
+		for tile in _rig_tiles(front):
+			_assert_true(str((tile.texture as Texture2D).resource_path).contains(DungeonStage.FRONT_PLATE_KEY),
+				"front tile %s really loaded the %s plate" % [str(tile.name), DungeonStage.FRONT_PLATE_KEY])
+		var front_img: Image = null
+		if ResourceLoader.exists(front_path):
+			var front_tex := load(front_path) as Texture2D
+			if front_tex != null:
+				front_img = front_tex.get_image()
+		_assert_true(front_img != null and front_img.detect_alpha() != Image.ALPHA_NONE,
+			"V4-39 front plate is alpha-keyed (not an opaque black plate)")
+		if front_img != null:
+			var mid_pixel := front_img.get_pixel(int(front_img.get_width() * 0.5), int(front_img.get_height() * 0.72))
+			_assert_true(mid_pixel.a < 0.2,
+				"V4-39 front plate keeps the lower centre clear for the party rig")
+	# Draw order: backdrop < far < mid < ground/party < front < encounter UI.
+	var child_names: Array[String] = []
+	for child in stage.get_children():
+		child_names.append(str(child.name))
+	_assert_true(child_names.find("FrontScrollRig") > child_names.find("GroundScrollRig"),
+		"V4-39 FrontScrollRig paints over the party rig")
+	_assert_true(child_names.find("StageEncounterLayer") > child_names.find("FrontScrollRig"),
+		"V4-39 encounter UI paints over the front occlusion layer")
+	if ResourceLoader.exists("res://assets/dungeon/backgrounds/%s.png" % DungeonStage.GROUND_PLATE_KEY):
+		var strip_img := DungeonStage.ground_strip_texture().get_image()
+		_assert_true(strip_img != null and strip_img.get_height() == 160 and strip_img.get_width() == 2048,
+			"V4-39 ground strip bakes the hand-painted 2048x160 plate")
 
 	# The seamless strip must join itself: the wrap-around column step may not be
 	# larger than the biggest interior column step.
