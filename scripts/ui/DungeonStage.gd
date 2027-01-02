@@ -161,6 +161,79 @@ const GROUND_VERGE_SOFT: float = 3.0
 ## Far rows of the baked road plate cool down and lose contrast, near rows keep it.
 const GROUND_FAR_DARKEN: float = 0.82
 
+## --- V4-55 transition chunks, seam props and contact shadows ---
+## V4-55: two different neighbouring biome plates used to butt together as a hard
+## cut. Every such pair now owns one reusable transition chunk (480x120 — the
+## native aspect of the bg_* pool, so `_tile_width`, the pool size and the layout
+## algorithm stay untouched), and the strip reads plate -> chunk -> plate.
+## Review round 3: the key is a pure function of the DIRECTED pair, so A->B and
+## B->A are two different chunks. One texture per directed pair still serves every
+## slot that walks that pair the same way, on any route and in any stage instance;
+## what it can no longer do is serve the opposite walk, which needs the mirror art.
+const TRANSITION_CHUNK_PREFIX: String = "par_chunk_"
+const TRANSITION_CHUNK_SIZE: Vector2i = Vector2i(480, 120)
+## The chunk mirrors the previous plate's right edge onto its left half and the
+## next plate's left edge onto its right half, then cross-fades across the middle.
+const TRANSITION_CHUNK_MIX_START: float = 0.20
+const TRANSITION_CHUNK_MIX_END: float = 0.80
+## A cool fog band pressed over the middle hides the cross-fade line.
+const TRANSITION_CHUNK_SEAM_RATIO: float = 0.10
+const TRANSITION_CHUNK_SEAM_ALPHA: float = 0.55
+const TRANSITION_CHUNK_SEAM_COLOR: Color = Color(0.30, 0.40, 0.43)
+## The lowest rows converge on one road tint, so the chunk base never steps
+## against its neighbours' bases along the shared horizon.
+const TRANSITION_CHUNK_BASE_RATIO: float = 0.12
+const TRANSITION_CHUNK_BASE_ALPHA: float = 0.45
+const TRANSITION_CHUNK_BASE_COLOR: Color = Color(0.15, 0.14, 0.10)
+## Debug-only placeholder label: default font, 10px, <= 0.22 alpha, centred on the
+## chunk it names. It prints the SHORT key (no `res://` prefix) and only shows up
+## when the project runs inside the editor, never in a plain debug run.
+const PLACEHOLDER_LABEL_FONT_SIZE: int = 10
+const PLACEHOLDER_LABEL_ALPHA: float = 0.20
+const PLACEHOLDER_LABEL_HEIGHT: float = 13.0
+## Chunk labels sit 0.55 of the stage height down the frame, a few pixels above the
+## shared horizon on every calibrated viewport.
+const PLACEHOLDER_LABEL_HEIGHT_RATIO: float = 0.55
+## Prop labels tuck just above the prop base instead of riding the horizon row.
+const PROP_LABEL_BASE_LIFT: float = 4.0
+
+## V4-55 seam props: one prop rides every transition chunk slot on the mid
+## parallax plane. The four silhouettes rotate by chunk ordinal, never per frame.
+const PROP_KEYS: Array[String] = [
+	"par_prop_root_1", "par_prop_bush_1", "par_prop_stele_1", "par_prop_lamp_1",
+]
+const PROP_SIZE: Vector2i = Vector2i(96, 128)
+const PROP_ASPECT: float = 0.75
+const PROP_HEIGHT_RATIO: float = 0.55
+const PROP_MAX_VIEW_RATIO: float = 0.45
+const PROP_MIN_HEIGHT: float = 28.0
+## Review round 2: the prop base belongs ON the horizon (brief: horizon_y +/- 1px),
+## not on the party's sunk dirt line 3px below it.
+const PROP_BASE_SINK: float = 0.5
+## Props ride the mid plane, so they take a slightly cooler, dimmer tint than the
+## camera-true road and sit between the mid plates and the party.
+const PROP_TINT: Color = Color(0.90, 0.94, 0.96, 1.0)
+
+## V4-55 shadows: the battle contact shadow calibrated onto the stage foot lines.
+const SHADOW_TEXTURE_PATH: String = "res://assets/battle/shadow.png"
+const SHADOW_MODULATE: Color = Color(1.0, 1.0, 1.0, 0.55)
+const PARTY_SHADOW_WIDTH_RATIO: float = 0.62
+## Review round 3: the enemy shadow is measured off the silhouettes the cue really
+## draws (their visible horizontal bbox) plus a 6% bleed, so group-local padding no
+## longer widens it into a dark band behind the line-up.
+const ENEMY_SHADOW_WIDTH_RATIO: float = 1.06
+## shadow.png is 32x12, so every shadow sprite keeps a 2.667:1 footprint.
+const SHADOW_ASPECT: float = 32.0 / 12.0
+const SHADOW_MIN_WIDTH: float = 12.0
+## Review round 2: shadow.png alone is a 32x12 rounded blob, and stretching it with
+## NEAREST read as a blocky rectangle under the feet. Drawing an 8x bilinear
+## upscale of the same art keeps the NEAREST contract and turns the steps into a
+## soft ellipse edge at every shadow size.
+const SHADOW_SMOOTH_FACTOR: int = 8
+## Gain applied while masking shadow.png, so its 165/255 peak becomes ~0.9 before
+## SHADOW_MODULATE (0.55) scales the drawn ellipse back to the brief's opacity.
+const SHADOW_ALPHA_GAIN: float = 1.4
+
 const FAR_TINT: Color = Color(0.13, 0.21, 0.26, 1.0)
 const MID_TINT: Color = Color(0.74, 0.80, 0.86, 1.0)
 const GROUND_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
@@ -208,6 +281,18 @@ var _roster: Array = []
 var _nodes: Array[Dictionary] = []
 var _encounter_text: String = ""
 var _strip_keys: Array[String] = []
+## V4-55: plate/chunk slot sequence derived from `_strip_keys`
+## (`plate0, chunk(0->1), plate1, …`) — the scroll period is its size.
+var _strip_slot_keys: Array[String] = []
+## chunk key -> the two bg keys it blends, in walk order (`[from, to]`).
+var _chunk_pairs: Dictionary = {}
+## chunk key -> first-occurrence ordinal inside the current slot sequence.
+var _chunk_ordinals: Dictionary = {}
+var _strip_epoch: int = 0
+var _segments_cache: Array[Dictionary] = []
+var _gaps_cache: Array[Dictionary] = []
+var _segments_epoch: int = -1
+var _gaps_epoch: int = -1
 var _waypoint_index: int = -1
 var _party_facing: int = 1
 var _party_state: StringName = IDLE_STATE
@@ -242,6 +327,9 @@ var _curtain_stall: float = 0.0
 
 var _base_backdrop: TextureRect = null
 var _rig_nodes: Dictionary = {}
+## V4-55: seam prop plane (mid parallax rate, above the mid tiles + bands).
+var _prop_rig: Control = null
+var _prop_nodes: Array[TextureRect] = []
 var _mist_overlay: TextureRect = null
 ## V4-53: gradient band + edge vignette that close the parallax seams.
 var _seam_mist: Sprite2D = null
@@ -262,6 +350,11 @@ var _encounter_minion_right: TextureRect = null
 var _encounter_badge: PanelContainer = null
 var _encounter_hint: Label = null
 var _party_sprites: Array[PixelUnitSprite] = []
+## V4-55: one contact shadow per party sprite, drawn under the party rig.
+var _party_shadow_layer: Control = null
+var _party_shadows: Array[TextureRect] = []
+## V4-55: one contact shadow under the encounter group's silhouettes.
+var _enemy_shadow: TextureRect = null
 var _plate_cache: Dictionary = {}
 var _enemy_cache: Dictionary = {}
 var _dust_particles: Array[TextureRect] = []
@@ -283,6 +376,13 @@ static var _blend_strip_cache: Texture2D = null
 static var _mid_root_cache: Texture2D = null
 static var _mid_fog_cache: Texture2D = null
 static var _front_fringe_cache: Texture2D = null
+static var _shadow_texture_cache: Texture2D = null
+static var _shadow_draw_cache: Texture2D = null
+## V4-55: chunk art is a pure function of its directed pair, so one cache serves
+## every stage instance (and every route) in the process.
+static var _chunk_art_cache: Dictionary = {}
+static var _prop_texture_cache: Dictionary = {}
+static var _gaps_reported: bool = false
 
 
 func _ready() -> void:
@@ -666,6 +766,19 @@ func stage_state() -> Dictionary:
 		"dust_active": _dust_active(),
 		"mid_bg_key": _mid_center_key(),
 		"strip_keys": _strip_keys,
+		# V4-55 transition chunk / seam prop / contact shadow contract.
+		"strip_slot_keys": _strip_slot_keys,
+		"transition_chunk_keys": _transition_chunk_keys(),
+		"chunk_texture_cache_size": _chunk_texture_cache_size(),
+		"prop_keys": _prop_keys(),
+		"prop_rects": _prop_rects(),
+		"prop_layer_index_vs_mid": _prop_layer_index_vs_mid(),
+		"biome_segments": biome_segments(),
+		"asset_gap_paths": _asset_gap_paths(),
+		"party_shadow_rects": _party_shadow_rects(),
+		"enemy_shadow_rect": _enemy_shadow_rect(),
+		"shadow_texture_path": SHADOW_TEXTURE_PATH,
+		"placeholder_labels_enabled": placeholder_labels_enabled(),
 		"party_state": String(_party_state),
 		"transitioning": _transitioning,
 		"fade_alpha": _fade_alpha,
@@ -819,6 +932,9 @@ func _bind_state(roster: Array, nodes: Array[Dictionary], current_node: int, enc
 	_build_strip_keys()
 	if previous_strip != _strip_keys:
 		_invalidate_plate_slots()
+	# V4-55: the slot sequence (plate / chunk interleave) is a pure function of
+	# the plate strip, so it is rebuilt right after it.
+	_build_strip_slot_keys()
 	_rebuild_party()
 	_refresh_encounter()
 	_party_facing = 1
@@ -864,6 +980,9 @@ func _build_skeleton() -> void:
 	_build_rig(&"far", "FarScrollRig", FAR_PARALLAX)
 	_build_rig(&"mid", "MidScrollRig", MID_PARALLAX)
 	_build_mid_bands()
+	# V4-55: the seam props paint over the mid plane and its root/fog bands but
+	# stay behind the blend band and the road.
+	_build_prop_rig()
 	_build_rig(&"blend", "BlendScrollRig", BLEND_PARALLAX)
 	_build_mist_overlay()
 	_build_rig(&"ground", "GroundScrollRig", GROUND_PARALLAX)
@@ -897,6 +1016,22 @@ func _build_rig(kind: StringName, rig_name: String, rate: float) -> void:
 	rig.set_meta("tile_serial", 0)
 	add_child(rig)
 	_rig_nodes[kind] = rig
+
+
+## V4-55: dedicated prop plane for the seam props. It is NOT a sixth plate rig:
+## it never joins `_rig_nodes`, so the five-plane tile pools, the recycling audit
+## and `_tile_count(MidScrollRig)` keep their pre-V4-55 values.
+func _build_prop_rig() -> void:
+	_prop_rig = Control.new()
+	_prop_rig.name = "PropScrollRig"
+	_prop_rig.position = Vector2.ZERO
+	_prop_rig.size = _view_size()
+	_prop_rig.clip_contents = true
+	_prop_rig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_prop_rig.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_prop_rig.set_meta("parallax_rate", MID_PARALLAX)
+	_prop_rig.set_meta("tile_serial", 0)
+	add_child(_prop_rig)
 
 
 func _build_mist_overlay() -> void:
@@ -982,6 +1117,14 @@ func _build_party_rig() -> void:
 	_foot_dust.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_party_rig.add_child(_foot_dust)
 	_build_dust_pool()
+	# V4-55: contact shadows live in their own layer under the standing sprites,
+	# inside PartyStageRig, so they ride the camera-true ground scroll.
+	_party_shadow_layer = Control.new()
+	_party_shadow_layer.name = "PartyShadowLayer"
+	_party_shadow_layer.position = Vector2.ZERO
+	_party_shadow_layer.size = _view_size()
+	_party_shadow_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_party_rig.add_child(_party_shadow_layer)
 
 
 func _build_dust_pool() -> void:
@@ -1032,6 +1175,18 @@ func _build_encounter_layer() -> void:
 	_encounter_group = Control.new()
 	_encounter_group.name = "EncounterGroup"
 	_encounter_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# V4-55: the shared contact shadow paints under the three silhouettes, so the
+	# enemy line-up stands on the same shadow.png footprint as the party.
+	_enemy_shadow = TextureRect.new()
+	_enemy_shadow.name = "EncounterContactShadow"
+	_enemy_shadow.texture = shadow_draw_texture()
+	_enemy_shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_enemy_shadow.stretch_mode = TextureRect.STRETCH_SCALE
+	_enemy_shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_enemy_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_enemy_shadow.modulate = SHADOW_MODULATE
+	_enemy_shadow.visible = false
+	_encounter_layer.add_child(_enemy_shadow)
 	_encounter_layer.add_child(_encounter_group)
 
 	_encounter_silhouette = _make_silhouette("EncounterSilhouette", str(ENEMY_FILES[&"battle"]))
@@ -1134,6 +1289,207 @@ func _build_strip_keys() -> void:
 	_strip_keys = out
 
 
+## V4-55: derive the slot sequence `plate0, chunk(0->1), plate1, chunk(1->2), …`
+## from the plate strip. A pair of identical neighbours inserts no chunk; the
+## last plate still gets a chunk towards the first, so the loop stays seamless in
+## both directions. Every chunk key keeps its first-occurrence ordinal, which is
+## what rotates the four seam props deterministically.
+func _build_strip_slot_keys() -> void:
+	_strip_slot_keys = []
+	_chunk_pairs = {}
+	_chunk_ordinals = {}
+	_strip_epoch += 1
+	_segments_epoch = -1
+	_gaps_epoch = -1
+	if _strip_keys.is_empty():
+		return
+	var count := _strip_keys.size()
+	for i in range(count):
+		var from_key := _strip_keys[i]
+		_strip_slot_keys.append(from_key)
+		var to_key := _strip_keys[(i + 1) % count]
+		if from_key == to_key:
+			continue
+		var chunk_key := _transition_chunk_key(from_key, to_key)
+		_strip_slot_keys.append(chunk_key)
+		if not _chunk_pairs.has(chunk_key):
+			# Directed: [from, to] in the order the strip walks them, so the left
+			# half always continues `from` and the right half always `to`.
+			_chunk_pairs[chunk_key] = [from_key, to_key]
+		if not _chunk_ordinals.has(chunk_key):
+			_chunk_ordinals[chunk_key] = _chunk_ordinals.size()
+	_report_parallax_gaps()
+
+
+## V4-55: `bg_forest_1 -> bg_ruins_1` becomes `par_chunk_forest_1_ruins_1`. The two
+## stripped keys keep their own suffix and are joined in WALK order, so the key is
+## one-to-one with the directed pair and A->B / B->A never collide: the chunk art
+## continues `from`'s right edge on its left half, which only holds one way round.
+func _transition_chunk_key(from_key: String, to_key: String) -> String:
+	return TRANSITION_CHUNK_PREFIX + _strip_bg_prefix(from_key) + "_" + _strip_bg_prefix(to_key)
+
+
+func _strip_bg_prefix(key: String) -> String:
+	return key.trim_prefix("bg_")
+
+
+## The pair a chunk key stands for. Route slots answer from `_chunk_pairs`; any
+## other key is decoded back out of its own name, so a chunk borrowed from another
+## route still paints that route's art instead of a fog stand-in.
+func _chunk_pair_for(chunk_key: String) -> Array[String]:
+	var known: Variant = _chunk_pairs.get(chunk_key, null)
+	if known is Array and (known as Array).size() >= 2:
+		var pair := known as Array
+		return [str(pair[0]), str(pair[1])]
+	return _chunk_pair_from_key(chunk_key)
+
+
+## Splits `par_chunk_<a>_<b>` back into two plate keys. Both halves carry underscores
+## themselves, so every split point is tried and the first one whose halves are real
+## plates wins (that also resolves `cave_2_forest_1` without guessing).
+static func _chunk_pair_from_key(chunk_key: String) -> Array[String]:
+	var out: Array[String] = []
+	if not chunk_key.begins_with(TRANSITION_CHUNK_PREFIX):
+		return out
+	var suffix := chunk_key.trim_prefix(TRANSITION_CHUNK_PREFIX)
+	for i in range(1, suffix.length() - 1):
+		if suffix[i] != "_":
+			continue
+		var a := "bg_" + suffix.substr(0, i)
+		var b := "bg_" + suffix.substr(i + 1)
+		if _is_plate_key(a) and _is_plate_key(b):
+			return [a, b]
+	return out
+
+
+## A plate key is valid when the bg art is loadable. Transition chunks register
+## themselves under `par_chunk_*`, so they can never answer for a plate.
+static func _is_plate_key(key: String) -> bool:
+	if key.is_empty() or key.begins_with(TRANSITION_CHUNK_PREFIX):
+		return false
+	return ResourceLoader.exists(BG_DIR + key + ".png")
+
+
+## One `[parallax] missing art: N` line per process, naming the count of finished
+## slices the parallax art pipeline still owes.
+func _report_parallax_gaps() -> void:
+	if _gaps_reported or _strip_keys.is_empty():
+		return
+	_gaps_reported = true
+	print("[parallax] missing art: %d" % parallax_asset_gaps().size())
+
+
+## V4-55 public read-only contract: one row per transition segment
+## (`from -> chunk -> to`), derived from the plate strip. Nothing here generates
+## art, so repeated calls return identical fields for the same route.
+func biome_segments() -> Array[Dictionary]:
+	if _segments_epoch != _strip_epoch:
+		_rebuild_biome_segments()
+	return _segments_cache.duplicate(true)
+
+
+func _rebuild_biome_segments() -> void:
+	_segments_cache = []
+	_segments_epoch = _strip_epoch
+	var count := _strip_keys.size()
+	for i in range(count):
+		var from_key := _strip_keys[i]
+		var to_key := _strip_keys[(i + 1) % count]
+		if from_key == to_key:
+			continue
+		var chunk_key := _transition_chunk_key(from_key, to_key)
+		var chunk_path := BG_DIR + chunk_key + ".png"
+		var prop_key := _prop_key_for_chunk(chunk_key)
+		var prop_path := BG_DIR + prop_key + ".png"
+		_segments_cache.append({
+			"from": from_key,
+			"to": to_key,
+			"chunk_key": chunk_key,
+			"chunk_path": chunk_path,
+			"placeholder": not _parallax_art_on_disk(chunk_path),
+			"prop_key": prop_key,
+			"prop_path": prop_path,
+			"prop_placeholder": not _parallax_art_on_disk(prop_path),
+		})
+
+
+## V4-55 public read-only contract: every finished slice the parallax art pass
+## still owes (the transition chunks of this route plus the four seam props).
+func parallax_asset_gaps() -> Array[Dictionary]:
+	if _gaps_epoch != _strip_epoch:
+		_rebuild_parallax_asset_gaps()
+	return _gaps_cache.duplicate(true)
+
+
+func _rebuild_parallax_asset_gaps() -> void:
+	_gaps_cache = []
+	_gaps_epoch = _strip_epoch
+	for chunk_key in _transition_chunk_keys():
+		var path := BG_DIR + chunk_key + ".png"
+		if _parallax_art_on_disk(path):
+			continue
+		_gaps_cache.append({
+			"path": path,
+			"kind": "chunk",
+			"expected_size": TRANSITION_CHUNK_SIZE,
+			"fallback": "procedural",
+		})
+	for prop_key in PROP_KEYS:
+		var path := BG_DIR + prop_key + ".png"
+		if _parallax_art_on_disk(path):
+			continue
+		_gaps_cache.append({
+			"path": path,
+			"kind": "prop",
+			"expected_size": PROP_SIZE,
+			"fallback": "procedural",
+		})
+
+
+## Filesystem truth for the parallax art pass. The generated chunk stand-ins register
+## themselves under the path they replace, so `ResourceLoader.exists()` answers
+## "yes" for art that has not landed yet; the gap list has to ask the file itself.
+static func _parallax_art_on_disk(path: String) -> bool:
+	return FileAccess.file_exists(path)
+
+
+## Deduplicated chunk keys of the current route, in first-occurrence order.
+func _transition_chunk_keys() -> Array[String]:
+	var out: Array[String] = []
+	for key in _strip_slot_keys:
+		if key.begins_with(TRANSITION_CHUNK_PREFIX) and not out.has(key):
+			out.append(key)
+	return out
+
+
+## Prop plane index relative to the mid plane: +1 means the props paint directly
+## over the mid tiles (and their root/fog bands) and under every later plane.
+func _prop_layer_index_vs_mid() -> int:
+	var mid := _rig_nodes.get(&"mid") as Control
+	if _prop_rig == null or not is_instance_valid(_prop_rig):
+		return 0
+	if mid == null or not is_instance_valid(mid):
+		return 0
+	return _prop_rig.get_index() - mid.get_index()
+
+
+func _asset_gap_paths() -> Array[String]:
+	var out: Array[String] = []
+	for entry in parallax_asset_gaps():
+		out.append(str(entry["path"]))
+	return out
+
+
+## Chunk art this route has already cached (never above `_transition_chunk_keys()`,
+## even when earlier routes in the same process filled the shared cache).
+func _chunk_texture_cache_size() -> int:
+	var count := 0
+	for key in _transition_chunk_keys():
+		if _chunk_art_cache.has(key):
+			count += 1
+	return count
+
+
 func _bg_key_for_node(node: Dictionary) -> String:
 	if node.is_empty():
 		return ""
@@ -1152,11 +1508,11 @@ func _bg_key_for_node(node: Dictionary) -> String:
 
 
 ## Pure function of the world slot: identical slots must always resolve to the
-## same plate, so the strip loops seamlessly in both directions.
+## same plate (or transition chunk), so the strip loops seamlessly both ways.
 func _plate_key_for_slot(slot: int) -> String:
-	if _strip_keys.is_empty():
+	if _strip_slot_keys.is_empty():
 		return DEFAULT_BG_KEY
-	return _strip_keys[posmod(slot, _strip_keys.size())]
+	return _strip_slot_keys[posmod(slot, _strip_slot_keys.size())]
 
 
 func _texture_for_slot(kind: StringName, slot: int) -> Texture2D:
@@ -1188,6 +1544,8 @@ func _slot_plate_key(kind: StringName, slot: int) -> String:
 
 
 func _plate_texture(key: String) -> Texture2D:
+	if key.begins_with(TRANSITION_CHUNK_PREFIX):
+		return _transition_chunk_texture(key)
 	if _plate_cache.has(key):
 		return _plate_cache[key] as Texture2D
 	var texture: Texture2D = null
@@ -1207,6 +1565,406 @@ func _backdrop_texture() -> Texture2D:
 		if texture != null:
 			return texture
 	return _fog_texture()
+
+
+## ---------- V4-55 transition chunks ----------
+
+
+## Chunk art is a pure function of the directed pair, so one process-wide cache
+## serves every slot that walks the pair the same way: a chunk slot always repaints
+## the very same Texture2D instance. A finished `par_chunk_*.png` wins; until it
+## lands the generated stand-in carries the path it stands in for, so the stage
+## still reports every visible mid tile as a backgrounds/ plate (the art gap list
+## keeps reporting that path as missing until the file is on disk).
+func _transition_chunk_texture(chunk_key: String) -> Texture2D:
+	var cached: Variant = _chunk_art_cache.get(chunk_key, null)
+	if cached is Texture2D:
+		return cached as Texture2D
+	var path := BG_DIR + chunk_key + ".png"
+	var texture: Texture2D = null
+	if ResourceLoader.exists(path):
+		texture = load(path) as Texture2D
+	if texture == null:
+		# An unresolvable key (not a route slot and a name that no two plate keys
+		# split into) falls back to fog WITHOUT touching the process-wide cache, so
+		# the route that really owns the pair still paints its own art later.
+		if _chunk_pair_for(chunk_key).is_empty():
+			return _fog_texture()
+		var image := _build_transition_chunk_image(chunk_key)
+		if image == null or image.is_empty():
+			return _fog_texture()
+		texture = ImageTexture.create_from_image(image)
+		texture.resource_path = path
+	_chunk_art_cache[chunk_key] = texture
+	return texture
+
+
+## The chunk itself, in walk direction: column 0 continues the FROM plate's last
+## column (its right edge mirrored), the last column continues the TO plate's first
+## column (its left edge mirrored), and the two halves cross-fade across the middle
+## under a cool fog band. Because the key is directed, this holds for the strip's
+## actual walk order — the reverse pair owns its own chunk instead of reusing this
+## one with its edges swapped. It keeps the 480x120 size of every bg_* plate, so
+## the mid rig's aspect, tile width, pool size and horizon maths never move.
+func _build_transition_chunk_image(chunk_key: String) -> Image:
+	var w := TRANSITION_CHUNK_SIZE.x
+	var h := TRANSITION_CHUNK_SIZE.y
+	var pair := _chunk_pair_for(chunk_key)
+	var from_key := "" if pair.is_empty() else str(pair[0])
+	var to_key := "" if pair.is_empty() else str(pair[1])
+	var from_img := _plate_source_image(from_key)
+	var to_img := _plate_source_image(to_key)
+	var from_w := maxi(1, from_img.get_width())
+	var to_w := maxi(1, to_img.get_width())
+	var from_h := maxi(1, from_img.get_height())
+	var to_h := maxi(1, to_img.get_height())
+	var from_data := from_img.get_data()
+	var to_data := to_img.get_data()
+	if from_data.size() < from_w * from_h * 4 or to_data.size() < to_w * to_h * 4:
+		return Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var out_data := PackedByteArray()
+	out_data.resize(w * h * 4)
+	var seam_half := maxf(2.0, float(w) * TRANSITION_CHUNK_SEAM_RATIO)
+	var base_top := float(h) * (1.0 - TRANSITION_CHUNK_BASE_RATIO)
+	for x in range(w):
+		var t := float(x) / float(maxi(1, w - 1))
+		var mix := smoothstep(TRANSITION_CHUNK_MIX_START, TRANSITION_CHUNK_MIX_END, t)
+		# Both edges are mirrored onto the chunk, so column 0 repeats the previous
+		# plate's right edge and column w-1 the next plate's left edge.
+		var from_x := clampi(from_w - 1 - x, 0, from_w - 1)
+		var to_x := clampi((w - 1 - x) * to_w / w, 0, to_w - 1)
+		var seam := TRANSITION_CHUNK_SEAM_ALPHA * (1.0 - smoothstep(0.0, seam_half,
+			absf(float(x) - float(w) * 0.5)))
+		for y in range(h):
+			var from_y := clampi(y * from_h / h, 0, from_h - 1)
+			var to_y := clampi(y * to_h / h, 0, to_h - 1)
+			var from_i := (from_y * from_w + from_x) * 4
+			var to_i := (to_y * to_w + to_x) * 4
+			var r := lerpf(float(from_data[from_i]) / 255.0,
+				float(to_data[to_i]) / 255.0, mix)
+			var g := lerpf(float(from_data[from_i + 1]) / 255.0,
+				float(to_data[to_i + 1]) / 255.0, mix)
+			var b := lerpf(float(from_data[from_i + 2]) / 255.0,
+				float(to_data[to_i + 2]) / 255.0, mix)
+			var a := lerpf(float(from_data[from_i + 3]) / 255.0,
+				float(to_data[to_i + 3]) / 255.0, mix)
+			if seam > 0.0:
+				r = lerpf(r, TRANSITION_CHUNK_SEAM_COLOR.r, seam)
+				g = lerpf(g, TRANSITION_CHUNK_SEAM_COLOR.g, seam)
+				b = lerpf(b, TRANSITION_CHUNK_SEAM_COLOR.b, seam)
+			if float(y) >= base_top:
+				var base_t := smoothstep(0.0, 1.0,
+					(float(y) - base_top) / maxf(1.0, float(h - 1) - base_top))
+				var base_a := base_t * TRANSITION_CHUNK_BASE_ALPHA
+				r = lerpf(r, TRANSITION_CHUNK_BASE_COLOR.r, base_a)
+				g = lerpf(g, TRANSITION_CHUNK_BASE_COLOR.g, base_a)
+				b = lerpf(b, TRANSITION_CHUNK_BASE_COLOR.b, base_a)
+			var out_i := (y * w + x) * 4
+			out_data[out_i] = int(round(clampf(r, 0.0, 1.0) * 255.0))
+			out_data[out_i + 1] = int(round(clampf(g, 0.0, 1.0) * 255.0))
+			out_data[out_i + 2] = int(round(clampf(b, 0.0, 1.0) * 255.0))
+			out_data[out_i + 3] = int(round(clampf(a, 0.0, 1.0) * 255.0))
+	return Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, out_data)
+
+
+## A bg plate as a readable RGBA8 image (the fog fallback keeps the chunk opaque
+## when a route ever names a plate that is not on disk).
+func _plate_source_image(key: String) -> Image:
+	var texture: Texture2D = null
+	if not key.is_empty():
+		var path := BG_DIR + key + ".png"
+		if ResourceLoader.exists(path):
+			texture = load(path) as Texture2D
+	if texture == null:
+		texture = _fog_texture()
+	var image := texture.get_image() if texture != null else null
+	if image == null:
+		image = Image.create_empty(1, 1, false, Image.FORMAT_RGBA8)
+		image.fill(_fog_texture_color())
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+static func _fog_texture_color() -> Color:
+	return Color(0.075, 0.10, 0.14, 1.0)
+
+
+## ---------- V4-55 seam props ----------
+
+
+## A prop belongs to a transition chunk by chunk ordinal, so a chunk always wears
+## the same silhouette wherever its pair appears.
+func _prop_key_for_chunk(chunk_key: String) -> String:
+	if not _chunk_ordinals.has(chunk_key):
+		return PROP_KEYS[0]
+	return PROP_KEYS[posmod(int(_chunk_ordinals[chunk_key]), PROP_KEYS.size())]
+
+
+## Empty for every plate slot: props only stand on transition chunks.
+func _prop_key_for_slot(slot: int) -> String:
+	if _strip_slot_keys.is_empty():
+		return ""
+	var key := _plate_key_for_slot(slot)
+	if not key.begins_with(TRANSITION_CHUNK_PREFIX):
+		return ""
+	return _prop_key_for_chunk(key)
+
+
+func _is_chunk_slot(slot: int) -> bool:
+	return _plate_key_for_slot(slot).begins_with(TRANSITION_CHUNK_PREFIX)
+
+
+## The chunk slots the prop plane has to cover for the current scroll — the same
+## off-screen window `_layout_rig` recycles on, restricted to chunk slots.
+func _prop_window_slots() -> Array[int]:
+	var out: Array[int] = []
+	if _strip_slot_keys.is_empty():
+		return out
+	var view := _view_size()
+	var baseline := _party_baseline(view)
+	var tile_y := _tile_y(&"mid", view, baseline)
+	var tile_h := _tile_height(&"mid", view, baseline, tile_y)
+	var tile_w := _tile_width(&"mid", tile_h)
+	if tile_w <= 0.0:
+		return out
+	var cam := _scroll_x * MID_PARALLAX
+	var min_slot := int(floor(cam / tile_w)) - 1
+	var max_slot := int(ceil((cam + view.x) / tile_w)) + 1
+	for slot in range(min_slot, max_slot + 1):
+		if _is_chunk_slot(slot):
+			out.append(slot)
+	return out
+
+
+## Props scale off the horizon but never take more than 45% of the stage height.
+func _prop_height(view: Vector2) -> float:
+	var height := minf(_horizon_y(view) * PROP_HEIGHT_RATIO, view.y * PROP_MAX_VIEW_RATIO)
+	return maxf(PROP_MIN_HEIGHT, height)
+
+
+## The prop base lands on the shared horizon line itself (PROP_BASE_SINK keeps the
+## last texture row right on it, inside the brief's +/-1px budget).
+func _prop_top(view: Vector2, prop_h: float) -> float:
+	return _horizon_y(view) + PROP_BASE_SINK - prop_h
+
+
+static func prop_texture(key: String) -> Texture2D:
+	if _prop_texture_cache.has(key):
+		return _prop_texture_cache[key] as Texture2D
+	var image := _build_prop_image(key)
+	var texture := ImageTexture.create_from_image(image)
+	_prop_texture_cache[key] = texture
+	return texture
+
+
+## Four distinguishable hard-edged pixel silhouettes, every one rooted on the
+## bottom row so one anchor rule (`_prop_top`) serves all of them.
+static func _build_prop_image(key: String) -> Image:
+	var image := Image.create_empty(PROP_SIZE.x, PROP_SIZE.y, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	match key:
+		"par_prop_root_1":
+			_paint_prop_root(image, PROP_SIZE.x, PROP_SIZE.y)
+		"par_prop_bush_1":
+			_paint_prop_bush(image, PROP_SIZE.x, PROP_SIZE.y)
+		"par_prop_stele_1":
+			_paint_prop_stele(image, PROP_SIZE.x, PROP_SIZE.y)
+		_:
+			_paint_prop_lamp(image, PROP_SIZE.x, PROP_SIZE.y)
+	return image
+
+
+## Review round 2: the seam props are hard-edged, alpha-keyed silhouettes in the
+## stage's own cool palette (deep teal bark, moss green foliage) so they read as
+## part of the parallax band instead of a brown UI block. Every silhouette still
+## bases on the bottom row, which keeps the single `_prop_top` anchor valid.
+## A bowed trunk stub with surface roots that curve out and taper onto the ground.
+static func _paint_prop_root(img: Image, w: int, h: int) -> void:
+	var bark := Color(0.150, 0.180, 0.168, 1.0)
+	var bark_dark := Color(0.092, 0.118, 0.112, 1.0)
+	var bark_lit := Color(0.232, 0.272, 0.242, 1.0)
+	var moss := Color(0.148, 0.222, 0.164, 1.0)
+	var soil := Color(0.068, 0.088, 0.082, 1.0)
+	var cx := int(w * 0.5)
+	var top := int(h * 0.26)
+	for y in range(top, h):
+		var t := float(y - top) / float(maxi(1, h - 1 - top))
+		# The trunk leans: its centre bows a few pixels as it leaves the ground.
+		var bow := int(round(7.0 * sin(PI * t * 0.5)))
+		var half := int(round(lerpf(5.0, 11.0, t)))
+		var centre := cx - 2 + bow
+		_prop_rect(img, centre - half, y, centre + half, y, bark)
+		_prop_rect(img, centre - half, y, centre - half + 1, y, bark_lit)
+		_prop_rect(img, centre + half - 1, y, centre + half, y, bark_dark)
+	# Five roots: quadratic curves that leave the trunk together and fan out, each
+	# sample drawn as a shrinking disc so the tips really taper to one pixel.
+	# Each control point sits BELOW the chord, so the root dives off the trunk and
+	# then flattens along the ground line instead of radiating as a straight spoke.
+	var root_points := [
+		[Vector2(cx - 3, h * 0.78), Vector2(cx - 26, h * 0.99), Vector2(w * 0.04, h * 0.97), 7.0],
+		[Vector2(cx + 3, h * 0.78), Vector2(cx + 26, h * 0.99), Vector2(w * 0.96, h * 0.97), 7.0],
+		[Vector2(cx - 5, h * 0.86), Vector2(cx - 24, h), Vector2(w * 0.18, h * 0.98), 5.5],
+		[Vector2(cx + 5, h * 0.86), Vector2(cx + 24, h), Vector2(w * 0.82, h * 0.98), 5.5],
+		[Vector2(cx, h * 0.92), Vector2(cx - 8, h * 1.01), Vector2(w * 0.36, h * 0.99), 4.5],
+	]
+	for spec in root_points:
+		_prop_curve(img, spec[0], spec[1], spec[2], bark, float(spec[3]), 1.0)
+	for spec in root_points:
+		_prop_curve(img, spec[0] + Vector2(1.0, 1.0), spec[1] + Vector2(1.0, 1.0),
+			spec[2] + Vector2(0.0, -1.0), bark_dark, maxf(1.0, float(spec[3]) - 3.0), 1.0)
+	# The soil line darkens where the trunk meets the ground.
+	_prop_rect(img, cx - 14, h - 6, cx + 14, h - 1, soil)
+	_prop_disc(img, int(w * 0.20), h - 3, 4, soil)
+	_prop_disc(img, int(w * 0.80), h - 3, 4, soil)
+	_prop_disc(img, cx - 5, int(h * 0.55), 3, moss)
+	_prop_disc(img, cx + 4, int(h * 0.66), 2, moss)
+	_prop_disc(img, cx - 12, int(h * 0.88), 2, moss)
+
+
+## An irregular leafy clump: overlapping blobs, ragged leaf tips, a wider base.
+static func _paint_prop_bush(img: Image, w: int, h: int) -> void:
+	var dark := Color(0.080, 0.128, 0.100, 1.0)
+	var body := Color(0.128, 0.200, 0.148, 1.0)
+	var lit := Color(0.194, 0.282, 0.188, 1.0)
+	var tip := Color(0.228, 0.318, 0.208, 1.0)
+	var soil := Color(0.068, 0.088, 0.082, 1.0)
+	_prop_disc(img, int(w * 0.36), int(h * 0.90), 16, dark)
+	_prop_disc(img, int(w * 0.64), int(h * 0.88), 15, dark)
+	_prop_disc(img, int(w * 0.50), int(h * 0.78), 18, body)
+	_prop_disc(img, int(w * 0.27), int(h * 0.74), 12, body)
+	_prop_disc(img, int(w * 0.73), int(h * 0.73), 12, body)
+	_prop_disc(img, int(w * 0.42), int(h * 0.62), 13, lit)
+	_prop_disc(img, int(w * 0.61), int(h * 0.59), 9, lit)
+	# Ragged leaf tips poke out of the crown in different directions.
+	var tips := [
+		[Vector2(w * 0.24, h * 0.66), Vector2(w * 0.14, h * 0.56), 4.0],
+		[Vector2(w * 0.36, h * 0.56), Vector2(w * 0.33, h * 0.45), 4.0],
+		[Vector2(w * 0.50, h * 0.54), Vector2(w * 0.51, h * 0.42), 4.5],
+		[Vector2(w * 0.64, h * 0.56), Vector2(w * 0.70, h * 0.46), 4.0],
+		[Vector2(w * 0.76, h * 0.64), Vector2(w * 0.86, h * 0.56), 4.0],
+	]
+	for spec in tips:
+		_prop_curve(img, spec[0], (spec[0] + spec[1]) * 0.5 + Vector2(0.0, -3.0),
+			spec[1], tip, float(spec[2]), 1.0)
+	_prop_rect(img, int(w * 0.26), h - 4, int(w * 0.74), h - 1, soil)
+	_prop_disc(img, int(w * 0.20), h - 2, 3, soil)
+
+
+## A weathered marker: narrower crown, wider base, rounded top, a carved rune groove
+## and rubble. The left face keeps the shadow, the right edge keeps the light.
+static func _paint_prop_stele(img: Image, w: int, h: int) -> void:
+	var stone := Color(0.235, 0.268, 0.250, 1.0)
+	var stone_lit := Color(0.318, 0.348, 0.312, 1.0)
+	var stone_dark := Color(0.118, 0.148, 0.142, 1.0)
+	var rune := Color(0.072, 0.100, 0.100, 1.0)
+	var moss := Color(0.148, 0.228, 0.166, 1.0)
+	var soil := Color(0.068, 0.088, 0.082, 1.0)
+	var cx := int(w * 0.5)
+	var crown := int(h * 0.28)
+	var plinth_top := int(h * 0.86)
+	for y in range(crown, plinth_top):
+		var t := float(y - crown) / float(maxi(1, plinth_top - crown))
+		var half := int(round(lerpf(12.0, 19.0, t)))
+		_prop_rect(img, cx - half, y, cx + half, y, stone)
+		_prop_rect(img, cx - half, y, cx - half + 2, y, stone_dark)
+		_prop_rect(img, cx + half - 1, y, cx + half, y, stone_lit)
+	# A slab keeps a flat cap with rounded corners, not a dome.
+	_prop_rect(img, cx - 12, crown - 5, cx + 12, crown + 1, stone)
+	_prop_disc(img, cx - 11, crown - 4, 3, stone)
+	_prop_disc(img, cx + 11, crown - 4, 3, stone)
+	_prop_rect(img, cx - 12, crown - 5, cx - 9, crown + 1, stone_dark)
+	# Carved rune groove: one vertical channel with a short cross notch.
+	_prop_rect(img, cx - 1, int(h * 0.36), cx + 1, int(h * 0.60), rune)
+	_prop_rect(img, cx - 5, int(h * 0.44), cx + 3, int(h * 0.45), rune)
+	_prop_rect(img, cx - 3, int(h * 0.52), cx + 3, int(h * 0.53), rune)
+	# Plinth, rubble and the dark soil contact.
+	_prop_rect(img, int(w * 0.26), int(h * 0.86), int(w * 0.74), int(h * 0.97), stone_dark)
+	_prop_rect(img, int(w * 0.26), int(h * 0.86), int(w * 0.74), int(h * 0.88), stone)
+	_prop_disc(img, int(w * 0.22), int(h * 0.95), 4, stone_dark)
+	_prop_disc(img, int(w * 0.78), int(h * 0.94), 3, stone_dark)
+	_prop_disc(img, int(w * 0.64), int(h * 0.98), 2, stone_dark)
+	_prop_rect(img, int(w * 0.22), h - 3, int(w * 0.80), h - 1, soil)
+	_prop_disc(img, int(w * 0.34), int(h * 0.90), 3, moss)
+	_prop_disc(img, int(w * 0.30), int(h * 0.97), 2, moss)
+
+
+## A thin iron lamp post with a lantern box: the seam's only light source, so its
+## core glows in #F29D38 while the iron stays in the same cool teal as the props.
+static func _paint_prop_lamp(img: Image, w: int, h: int) -> void:
+	var iron := Color(0.126, 0.152, 0.148, 1.0)
+	var iron_dark := Color(0.082, 0.102, 0.102, 1.0)
+	var iron_lit := Color(0.202, 0.228, 0.214, 1.0)
+	var warm := Color(0.949, 0.616, 0.219, 1.0)
+	var warm_core := Color(1.0, 0.804, 0.455, 1.0)
+	var glow := Color(0.949, 0.616, 0.219, 0.42)
+	var glow_soft := Color(0.949, 0.616, 0.219, 0.22)
+	var cx := int(w * 0.5)
+	for y in range(int(h * 0.30), int(h * 0.94)):
+		_prop_rect(img, cx - 2, y, cx + 1, y, iron)
+		_prop_rect(img, cx - 2, y, cx - 2, y, iron_lit)
+	# Lantern frame and its low-alpha light.
+	_prop_rect(img, cx - 9, int(h * 0.14), cx + 9, int(h * 0.30), iron)
+	_prop_rect(img, cx - 9, int(h * 0.14), cx + 9, int(h * 0.16), iron_lit)
+	_prop_rect(img, cx - 7, int(h * 0.17), cx + 7, int(h * 0.28), glow)
+	_prop_rect(img, cx - 4, int(h * 0.19), cx + 4, int(h * 0.26), warm)
+	_prop_rect(img, cx - 2, int(h * 0.21), cx + 2, int(h * 0.24), warm_core)
+	_prop_rect(img, cx - 13, int(h * 0.17), cx - 10, int(h * 0.27), glow_soft)
+	_prop_rect(img, cx + 10, int(h * 0.17), cx + 13, int(h * 0.27), glow_soft)
+	_prop_rect(img, cx - 7, int(h * 0.12), cx + 7, int(h * 0.14), iron)
+	_prop_rect(img, cx - 3, int(h * 0.09), cx + 3, int(h * 0.12), iron_lit)
+	# Short foot bar and the dark ground contact.
+	_prop_rect(img, cx - 12, int(h * 0.92), cx + 12, int(h * 0.97), iron_dark)
+	_prop_rect(img, cx - 12, int(h * 0.92), cx + 12, int(h * 0.93), iron_lit)
+	_prop_rect(img, cx - 14, h - 3, cx + 14, h - 1, iron_dark)
+
+
+static func _prop_put(img: Image, x: int, y: int, color: Color) -> void:
+	if img == null:
+		return
+	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+		return
+	img.set_pixel(x, y, color)
+
+
+static func _prop_rect(img: Image, x0: int, y0: int, x1: int, y1: int, color: Color) -> void:
+	for y in range(mini(y0, y1), maxi(y0, y1) + 1):
+		for x in range(mini(x0, x1), maxi(x0, x1) + 1):
+			_prop_put(img, x, y, color)
+
+
+static func _prop_disc(img: Image, cx: int, cy: int, radius: int, color: Color) -> void:
+	var rr := radius * radius
+	for dy in range(-radius, radius + 1):
+		for dx in range(-radius, radius + 1):
+			if dx * dx + dy * dy <= rr:
+				_prop_put(img, cx + dx, cy + dy, color)
+
+
+static func _prop_stroke(img: Image, x0: int, y0: int, x1: int, y1: int, color: Color,
+		thickness: int = 1) -> void:
+	var steps := maxi(absi(x1 - x0), absi(y1 - y0))
+	if steps <= 0:
+		_prop_rect(img, x0, y0, x0 + maxi(0, thickness - 1), y0 + maxi(0, thickness - 1),
+			color)
+		return
+	for s in range(steps + 1):
+		var t := float(s) / float(steps)
+		var x := int(round(lerpf(float(x0), float(x1), t)))
+		var y := int(round(lerpf(float(y0), float(y1), t)))
+		_prop_rect(img, x, y, x + maxi(0, thickness - 1), y + maxi(0, thickness - 1), color)
+
+
+## Quadratic curve stamped as shrinking discs: straight strokes read as a table
+## edge, a sampled curve with a tapering radius reads as a root.
+static func _prop_curve(img: Image, p0: Vector2, p1: Vector2, p2: Vector2, color: Color,
+		width_start: float, width_end: float) -> void:
+	var steps := 28
+	for s in range(steps + 1):
+		var t := float(s) / float(steps)
+		var point := p0.lerp(p1, t).lerp(p1.lerp(p2, t), t)
+		var half := maxi(0, int(round(lerpf(width_start, width_end, t) * 0.5)))
+		_prop_disc(img, int(round(point.x)), int(round(point.y)), half, color)
 
 
 ## ---------- parallax tile pool ----------
@@ -1299,7 +2057,7 @@ func _layout_rig(kind: StringName, rig: Control, rate: float) -> void:
 	var min_slot := int(floor(cam / tile_w)) - 1
 	var max_slot := int(ceil((cam + view.x) / tile_w)) + 1
 	var pool := int(ceil(view.x / tile_w)) + 4
-	_ensure_tile_pool(rig, pool, tile_w, tile_h, tile_y)
+	_ensure_tile_pool(kind, rig, pool, tile_w, tile_h, tile_y)
 
 	var kept: Array = []
 	var claimed: Dictionary = {}
@@ -1349,7 +2107,8 @@ func _layout_rig(kind: StringName, rig: Control, rate: float) -> void:
 	rig.set_meta("last_cam", cam)
 
 
-func _ensure_tile_pool(rig: Control, pool: int, tile_w: float, tile_h: float, tile_y: float) -> void:
+func _ensure_tile_pool(kind: StringName, rig: Control, pool: int, tile_w: float, tile_h: float,
+		tile_y: float) -> void:
 	var current := _tile_count(rig)
 	while current < pool:
 		var serial := int(rig.get_meta("tile_serial", 0))
@@ -1365,6 +2124,10 @@ func _ensure_tile_pool(rig: Control, pool: int, tile_w: float, tile_h: float, ti
 		tile.size = Vector2(tile_w, tile_h)
 		tile.modulate = Color(1.0, 1.0, 1.0, 0.0)
 		rig.add_child(tile)
+		# V4-55: transition chunks are placeholders until the art pass lands, so
+		# each mid tile carries the (debug-only) path label it may need.
+		if kind == &"mid":
+			_make_placeholder_label(tile)
 		var party := rig.get_node_or_null("PartyStageRig")
 		if party != null:
 			rig.move_child(tile, party.get_index())
@@ -1389,6 +2152,261 @@ func _tile_count(rig: Control) -> int:
 	return count
 
 
+## ---------- V4-55 placeholder labels + prop plane ----------
+
+
+## Placeholder labels are editor-only. `OS.has_feature("editor")` is true for every
+## run of the tools binary — including a plain `godot --path .` launch — and the
+## engine consumes its own `--editor-pid` / `--remote-debug` markers, so neither
+## tells an art-review session apart from a playtest. The labels therefore also
+## need an explicit opt-in: `KAYS_ART_LABELS=1` or `--art-labels` after `--`.
+static func art_label_opt_in() -> bool:
+	if OS.has_environment("KAYS_ART_LABELS"):
+		return OS.get_environment("KAYS_ART_LABELS") == "1"
+	return OS.get_cmdline_user_args().has("--art-labels")
+
+
+static func placeholder_labels_enabled() -> bool:
+	return placeholder_labels_visible(OS.has_feature("editor"), art_label_opt_in(),
+		true, true)
+
+
+## Pure form of the label rule, so the gating truth table is testable without an
+## editor session: editor feature AND art-review opt-in AND a missing placeholder
+## AND an on-screen rect.
+static func placeholder_labels_visible(editor_feature: bool, opt_in: bool,
+		missing: bool, on_screen: bool) -> bool:
+	return editor_feature and opt_in and missing and on_screen
+
+
+## Editor-only art-gap label: default font, 10px, <= 0.22 alpha, centred on the
+## placeholder it names. It is a node (not baked pixels), so a build that never
+## sees the editor simply keeps it hidden and no extra resource is involved.
+func _make_placeholder_label(parent: Control) -> Label:
+	var label := Label.new()
+	label.name = "PlaceholderLabel"
+	label.add_theme_font_size_override("font_size", PLACEHOLDER_LABEL_FONT_SIZE)
+	label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.clip_text = true
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.modulate = Color(1.0, 1.0, 1.0, PLACEHOLDER_LABEL_ALPHA)
+	label.visible = false
+	# Top-left anchors, not PRESET_FULL_RECT: `_sync_placeholder_label` gives the
+	# label its own rect, and unresizing anchored children would only trip the
+	# non-equal-opposite-anchor warning.
+	parent.add_child(label)
+	label.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	label.position = Vector2.ZERO
+	label.size = parent.size
+	return label
+
+
+## `key` is the SHORT art key (no `res://` prefix, no extension): the chunk key or
+## the prop key. It is kept in meta, so the name is readable even while hidden.
+func _set_placeholder_label(owner: Control, key: String, missing: bool, is_prop: bool) -> void:
+	owner.set_meta("placeholder_key", key)
+	owner.set_meta("placeholder_missing", missing)
+	owner.set_meta("placeholder_kind", "prop" if is_prop else "chunk")
+	_sync_placeholder_label(owner)
+
+
+## Where the label lives, in stage coordinates. A chunk label is centred on the
+## on-screen part of its chunk at 0.55 of the stage height (a few pixels above the
+## shared horizon); a prop label tucks just above the prop base. The label is
+## never wider than its placeholder, so it cannot spill into a neighbouring chunk.
+func _placeholder_label_rect(owner: Control) -> Rect2:
+	if owner == null or not is_instance_valid(owner):
+		return Rect2()
+	var view := _view_size()
+	var span := Rect2(owner.position, owner.size).intersection(Rect2(Vector2.ZERO, view))
+	if span.size.x < 2.0 or span.size.y < 2.0:
+		return Rect2()
+	var height := minf(PLACEHOLDER_LABEL_HEIGHT, span.size.y)
+	if str(owner.get_meta("placeholder_kind", "chunk")) == "prop":
+		var y := span.end.y - PROP_LABEL_BASE_LIFT - height
+		return Rect2(Vector2(span.position.x, y), Vector2(span.size.x, height))
+	var centre_y := view.y * PLACEHOLDER_LABEL_HEIGHT_RATIO
+	return Rect2(Vector2(span.position.x, centre_y - height * 0.5),
+		Vector2(span.size.x, height))
+
+
+## Debug labels follow their placeholder on screen and clip themselves to the stage:
+## the pools park half their nodes outside the view, and the layout audit walks
+## every visible label looking for overflow. Geometry is refreshed even while the
+## label is hidden, so the editor feature is the only thing gating visibility.
+func _sync_placeholder_label(owner: Control) -> void:
+	if owner == null or not is_instance_valid(owner):
+		return
+	var label := owner.get_node_or_null("PlaceholderLabel") as Label
+	if label == null or not is_instance_valid(label):
+		return
+	var key := str(owner.get_meta("placeholder_key", ""))
+	var rect := _placeholder_label_rect(owner)
+	var shown := placeholder_labels_enabled() and key != "" \
+		and bool(owner.get_meta("placeholder_missing", false)) \
+		and rect.size.x >= 2.0 and rect.size.y >= 2.0
+	if rect.size.x >= 2.0 and rect.size.y >= 2.0:
+		label.position = rect.position - owner.position
+		label.size = rect.size
+	label.text = key if shown else ""
+	label.visible = shown
+
+
+## Art this key still owes on disk: transition chunks and the four seam props are
+## placeholders until the art pass lands them, every real plate is already loaded.
+func _placeholder_art_missing(key: String) -> bool:
+	if not key.begins_with(TRANSITION_CHUNK_PREFIX) and not PROP_KEYS.has(key):
+		return false
+	return not _parallax_art_on_disk(BG_DIR + key + ".png")
+
+
+func _layout_prop_rig() -> void:
+	if _prop_rig == null or not is_instance_valid(_prop_rig):
+		return
+	var view := _view_size()
+	var baseline := _party_baseline(view)
+	var tile_y := _tile_y(&"mid", view, baseline)
+	var tile_h := _tile_height(&"mid", view, baseline, tile_y)
+	var tile_w := _tile_width(&"mid", tile_h)
+	if tile_w <= 0.0:
+		return
+	var cam := _scroll_x * MID_PARALLAX
+	var slots := _prop_window_slots()
+	var prop_h := _prop_height(view)
+	var prop_w := prop_h * PROP_ASPECT
+	_ensure_prop_pool(maxi(2, slots.size() + 2), prop_w, prop_h)
+	var claimed: Dictionary = {}
+	for prop in _prop_nodes:
+		if not is_instance_valid(prop):
+			continue
+		var slot := int(prop.get_meta("prop_slot", SLOT_SENTINEL))
+		if slot != SLOT_SENTINEL and slots.has(slot) and not claimed.has(slot):
+			claimed[slot] = prop
+	var free_slots: Array[int] = []
+	for slot in slots:
+		if not claimed.has(slot):
+			free_slots.append(slot)
+	var claimed_nodes: Dictionary = {}
+	for slot in claimed:
+		claimed_nodes[claimed[slot]] = true
+	var free_props: Array[TextureRect] = []
+	for prop in _prop_nodes:
+		if is_instance_valid(prop) and not claimed_nodes.has(prop):
+			free_props.append(prop)
+	free_props.sort_custom(_sort_tiles_by_x)
+	var last_cam := float(_prop_rig.get_meta("last_cam", cam))
+	var forward := cam >= last_cam
+	var pairs := mini(free_props.size(), free_slots.size())
+	for i in range(pairs):
+		var target := free_slots[i]
+		if forward:
+			# Same recycle direction rule as `_layout_rig`: props sliding out on
+			# one side travel to the free slots on the other side.
+			target = free_slots[free_slots.size() - 1 - i]
+		_place_prop(free_props[i], target, prop_w, prop_h, cam, tile_w)
+	var top := _prop_top(view, prop_h)
+	for i in range(pairs, free_props.size()):
+		var prop := free_props[i]
+		prop.set_meta("prop_slot", SLOT_SENTINEL)
+		prop.position = Vector2(-100000.0 - float(i - pairs) * prop_w, top)
+		prop.visible = false
+		_sync_placeholder_label(prop)
+	for slot in claimed:
+		_slide_prop(claimed[slot] as TextureRect, int(slot), prop_w, prop_h, cam, tile_w)
+	_prop_rig.set_meta("last_cam", cam)
+
+
+func _ensure_prop_pool(pool: int, prop_w: float, prop_h: float) -> void:
+	while _prop_nodes.size() < pool:
+		var prop := TextureRect.new()
+		prop.name = "SeamProp_%d" % _prop_nodes.size()
+		prop.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		prop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		prop.stretch_mode = TextureRect.STRETCH_SCALE
+		prop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		prop.modulate = Color(1.0, 1.0, 1.0, 0.0)
+		prop.position = Vector2(-100000.0, 0.0)
+		prop.size = Vector2(prop_w, prop_h)
+		prop.visible = false
+		prop.set_meta("prop_slot", SLOT_SENTINEL)
+		prop.set_meta("prop_key", "")
+		_prop_rig.add_child(prop)
+		_make_placeholder_label(prop)
+		_prop_nodes.append(prop)
+	while _prop_nodes.size() > pool:
+		var victim := _prop_nodes[_prop_nodes.size() - 1]
+		_prop_nodes.resize(_prop_nodes.size() - 1)
+		_prop_rig.remove_child(victim)
+		victim.queue_free()
+
+
+func _place_prop(prop: TextureRect, slot: int, prop_w: float, prop_h: float, cam: float,
+		tile_w: float) -> void:
+	if prop == null or not is_instance_valid(prop):
+		return
+	var key := _prop_key_for_slot(slot)
+	if str(prop.get_meta("prop_key", "")) != key:
+		prop.texture = prop_texture(key)
+		prop.set_meta("prop_key", key)
+		_set_placeholder_label(prop, key, _placeholder_art_missing(key), true)
+	prop.set_meta("prop_slot", slot)
+	_slide_prop(prop, slot, prop_w, prop_h, cam, tile_w)
+
+
+func _slide_prop(prop: TextureRect, slot: int, prop_w: float, prop_h: float, cam: float,
+		tile_w: float) -> void:
+	if prop == null or not is_instance_valid(prop):
+		return
+	# Horizontally centred on the chunk slot, base edge on the shared dirt line.
+	var centre := (float(slot) + 0.5) * tile_w - cam
+	prop.position = Vector2(centre - prop_w * 0.5, _prop_top(_view_size(), prop_h))
+	prop.size = Vector2(prop_w, prop_h)
+	prop.modulate = PROP_TINT
+	prop.visible = true
+	_sync_placeholder_label(prop)
+
+
+## The prop standing on each chunk slot of the layout window, in slot order.
+func _prop_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var slots := _prop_window_slots()
+	for slot in slots:
+		var node := _prop_node_for_slot(slot)
+		if node == null:
+			continue
+		out.append({
+			"slot": slot,
+			"key": str(node.get_meta("prop_key", "")),
+			"rect": Rect2(node.position, node.size),
+		})
+	return out
+
+
+func _prop_node_for_slot(slot: int) -> TextureRect:
+	for prop in _prop_nodes:
+		if is_instance_valid(prop) and int(prop.get_meta("prop_slot", SLOT_SENTINEL)) == slot:
+			return prop
+	return null
+
+
+func _prop_keys() -> Array[String]:
+	var out: Array[String] = []
+	for entry in _prop_entries():
+		out.append(str(entry["key"]))
+	return out
+
+
+func _prop_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for entry in _prop_entries():
+		out.append(entry["rect"] as Rect2)
+	return out
+
+
 ## A route change rebuilds the strip; the live tiles must forget their slots so
 ## the next layout re-tints/re-textures them against the new plate sequence.
 func _invalidate_plate_slots() -> void:
@@ -1402,6 +2420,13 @@ func _invalidate_plate_slots() -> void:
 				tile.set_meta("world_slot", SLOT_SENTINEL)
 		# A route change is a re-anchor, so the recycling direction restarts flat.
 		rig.set_meta("last_cam", _scroll_x * float(rig.get_meta("parallax_rate", 1.0)))
+	# V4-55: the prop plane re-anchors with the plates it hangs off.
+	if _prop_rig != null and is_instance_valid(_prop_rig):
+		_prop_rig.set_meta("last_cam", _scroll_x * MID_PARALLAX)
+		for prop in _prop_nodes:
+			if is_instance_valid(prop):
+				prop.set_meta("prop_slot", SLOT_SENTINEL)
+				prop.visible = false
 
 
 func _sort_tiles_by_x(a: Variant, b: Variant) -> bool:
@@ -1419,8 +2444,11 @@ func _place_tile(kind: StringName, tile: TextureRect, slot: int, tile_w: float,
 	var previous := int(tile.get_meta("world_slot", SLOT_SENTINEL))
 	tile.set_meta("world_slot", slot)
 	if previous != slot:
+		var key := _slot_plate_key(kind, slot)
 		tile.texture = _texture_for_slot(kind, slot)
-		tile.set_meta("plate_key", _slot_plate_key(kind, slot))
+		tile.set_meta("plate_key", key)
+		if kind == &"mid":
+			_set_placeholder_label(tile, key, _placeholder_art_missing(key), false)
 	_slide_tile(kind, tile, slot, tile_w, tile_h, tile_y, cam)
 
 
@@ -1431,6 +2459,7 @@ func _slide_tile(kind: StringName, tile: TextureRect, slot: int, tile_w: float,
 	tile.position = Vector2(float(slot) * tile_w - cam, tile_y)
 	tile.size = Vector2(tile_w + 1.0, tile_h)
 	tile.modulate = _rig_tint(kind)
+	_sync_placeholder_label(tile)
 
 
 func _apply_presentation() -> void:
@@ -1449,6 +2478,12 @@ func _apply_presentation() -> void:
 	if _mist_overlay != null and is_instance_valid(_mist_overlay):
 		_mist_overlay.position = Vector2.ZERO
 		_mist_overlay.size = view
+	# V4-55: the seam props recycle on the same window as the mid tiles underneath
+	# them; they are laid out right after that pool so they never join it.
+	if _prop_rig != null and is_instance_valid(_prop_rig):
+		_prop_rig.position = Vector2.ZERO
+		_prop_rig.size = view
+		_layout_prop_rig()
 	# V4-54: the short fringes are re-ordered above the tiles they just re-pooled.
 	_sync_mid_bands(view)
 	_sync_seam_mist(view)
@@ -1520,7 +2555,25 @@ func _mid_center_key() -> String:
 			if tile.position.x <= center and tile.position.x + tile.size.x >= center:
 				var key := str(tile.get_meta("plate_key", ""))
 				if not key.is_empty():
-					return key
+					# Review round 3: this key keeps its old "biome plate" value
+					# domain. A frame centre over a transition chunk reports the
+					# plate the walk came from, never a par_chunk_ key.
+					if not key.begins_with(TRANSITION_CHUNK_PREFIX):
+						return key
+					return _nearest_plate_key_for_slot(
+						int(tile.get_meta("world_slot", SLOT_SENTINEL)))
+	return _plate_key_for_slot(0)
+
+
+## The last plate slot at or before `slot`; chunks always follow a plate, so one
+## step back is enough, but the loop also survives an all-chunk sequence.
+func _nearest_plate_key_for_slot(slot: int) -> String:
+	if _strip_slot_keys.is_empty() or slot == SLOT_SENTINEL:
+		return _plate_key_for_slot(0)
+	for step in range(_strip_slot_keys.size()):
+		var key := _plate_key_for_slot(slot - step)
+		if not key.begins_with(TRANSITION_CHUNK_PREFIX):
+			return key
 	return _plate_key_for_slot(0)
 
 
@@ -1551,6 +2604,10 @@ func _rebuild_party() -> void:
 			StringName(str(entry.get("job_id", ""))), &"", bool(entry.get("apology", false)))
 		sprite.play_state(_party_state if _party_state != &"" else IDLE_STATE, true)
 		_party_sprites.append(sprite)
+	# V4-55: one shadow.png contact shadow per standing sprite, drawn under them.
+	_sync_party_shadow_pool(_party_sprites.size())
+	for sprite in _party_sprites:
+		_mute_sprite_contact_shadow(sprite)
 	_apply_party_facing()
 
 
@@ -1575,6 +2632,9 @@ func _apply_party_layout() -> void:
 	if _foot_dust != null and is_instance_valid(_foot_dust):
 		_foot_dust.position = Vector2.ZERO
 		_foot_dust.size = view
+	if _party_shadow_layer != null and is_instance_valid(_party_shadow_layer):
+		_party_shadow_layer.position = Vector2.ZERO
+		_party_shadow_layer.size = view
 	var extent := sprite_size()
 	var foot := foot_local()
 	var half_w := extent.x * 0.5
@@ -1600,6 +2660,139 @@ func _apply_party_layout() -> void:
 		origin.x = clampf(origin.x, 0.0, maxf(0.0, view.x - extent.x))
 		origin.y = clampf(origin.y, 0.0, max_origin_y)
 		sprite.position = origin
+	_apply_party_shadow_layout()
+
+
+## V4-55: each standing sprite carries one shadow.png contact shadow, centred on
+## its drawn foot column with its bottom edge FOOT_CONTACT_SINK below the foot
+## line. The shadow rides PartyStageRig, so it scrolls with the party rig.
+func _apply_party_shadow_layout() -> void:
+	for sprite in _party_sprites:
+		_mute_sprite_contact_shadow(sprite)
+	for index in range(_party_shadows.size()):
+		var shadow := _party_shadows[index]
+		if shadow == null or not is_instance_valid(shadow):
+			continue
+		if index >= _party_sprites.size():
+			shadow.visible = false
+			continue
+		var sprite := _party_sprites[index]
+		if sprite == null or not is_instance_valid(sprite):
+			shadow.visible = false
+			continue
+		var foot := sprite.position + sprite.get_foot_anchor()
+		var width := maxf(SHADOW_MIN_WIDTH, sprite.size.x * PARTY_SHADOW_WIDTH_RATIO)
+		var height := width / SHADOW_ASPECT
+		shadow.size = Vector2(width, height)
+		shadow.position = Vector2(foot.x - width * 0.5, foot.y + FOOT_CONTACT_SINK - height)
+		shadow.modulate = SHADOW_MODULATE
+		shadow.visible = true
+
+
+## V4-55: read-only art hook. shadow.png is used in place; the soft dust gradient
+## is the fallback so a missing file never punches a hole in the foot line.
+static func shadow_texture() -> Texture2D:
+	if _shadow_texture_cache != null:
+		return _shadow_texture_cache
+	if ResourceLoader.exists(SHADOW_TEXTURE_PATH):
+		_shadow_texture_cache = load(SHADOW_TEXTURE_PATH) as Texture2D
+	if _shadow_texture_cache == null:
+		_shadow_texture_cache = dust_texture()
+	return _shadow_texture_cache
+
+
+## Review round 2: the drawn shadow. shadow.png is only 32x12, so NEAREST-stretching
+## it under a hero or a whole enemy line-up surfaced the raw texel steps as a blocky
+## rectangle. An 8x bilinear upscale of the same art keeps the NEAREST draw contract
+## and gives every shadow size a soft ellipse edge.
+static func shadow_draw_texture() -> Texture2D:
+	if _shadow_draw_cache != null:
+		return _shadow_draw_cache
+	var base := shadow_texture()
+	if base == null:
+		return null
+	var image := base.get_image()
+	if image == null or image.is_empty():
+		_shadow_draw_cache = base
+		return _shadow_draw_cache
+	# `base` may be an ImageTexture that hands back its live image; the mask below
+	# must never touch the cached source.
+	image = image.duplicate() as Image
+	var factor := SHADOW_SMOOTH_FACTOR
+	image.resize(image.get_width() * factor, image.get_height() * factor,
+		Image.INTERPOLATE_BILINEAR)
+	# shadow.png's own blob is a rounded rectangle; masking its alpha into a radial
+	# ellipse turns every stretched shadow into a soft oval with fading rim.
+	var smooth_w := image.get_width()
+	var smooth_h := image.get_height()
+	for y in range(smooth_h):
+		for x in range(smooth_w):
+			var ux := (float(x) + 0.5) / float(smooth_w) * 2.0 - 1.0
+			var uy := (float(y) + 0.5) / float(smooth_h) * 2.0 - 1.0
+			var dist := sqrt(ux * ux + uy * uy)
+			var mask := 1.0 - smoothstep(0.60, 1.0, dist)
+			var px := image.get_pixel(x, y)
+			# shadow.png peaks at alpha 165; normalising it to ~0.9 lets the 0.55
+			# SHADOW_MODULATE land the visible ellipse at the brief's 0.55.
+			px.a = clampf(px.a * mask * SHADOW_ALPHA_GAIN, 0.0, 1.0)
+			image.set_pixel(x, y, px)
+	_shadow_draw_cache = ImageTexture.create_from_image(image)
+	return _shadow_draw_cache
+
+
+## Review round 3: the party owns exactly one calibrated contact shadow, the one in
+## PartyShadowLayer. The standing sprite's own PixelUnitSprite `ContactShadow` is
+## muted to alpha 0 so the two do not stack into a darker double blob; the node, its
+## `visible` flag and its foot-anchored position stay exactly as V4-53 handed them
+## over, because other callers audit that node.
+func _mute_sprite_contact_shadow(sprite: PixelUnitSprite) -> void:
+	if sprite == null or not is_instance_valid(sprite):
+		return
+	var shadow := sprite.get_shadow_node() as Sprite2D
+	if shadow == null or not is_instance_valid(shadow):
+		return
+	if shadow.modulate.a > 0.0:
+		shadow.modulate = Color(1.0, 1.0, 1.0, 0.0)
+
+
+func _sync_party_shadow_pool(count: int) -> void:
+	if _party_shadow_layer == null or not is_instance_valid(_party_shadow_layer):
+		return
+	while _party_shadows.size() > count:
+		var victim := _party_shadows[_party_shadows.size() - 1]
+		_party_shadows.resize(_party_shadows.size() - 1)
+		_party_shadow_layer.remove_child(victim)
+		victim.queue_free()
+	var texture := shadow_draw_texture()
+	while _party_shadows.size() < count:
+		var shadow := TextureRect.new()
+		shadow.name = "PartyShadow_%d" % _party_shadows.size()
+		shadow.texture = texture
+		shadow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		shadow.stretch_mode = TextureRect.STRETCH_SCALE
+		# V4-55: pixel art shadow — same Nearest contract as the party and the
+		# enemy silhouettes.
+		shadow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		shadow.modulate = SHADOW_MODULATE
+		shadow.visible = false
+		_party_shadow_layer.add_child(shadow)
+		_party_shadows.append(shadow)
+
+
+func _party_shadow_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for shadow in _party_shadows:
+		if shadow == null or not is_instance_valid(shadow) or not shadow.visible:
+			continue
+		out.append(Rect2(shadow.position, shadow.size))
+	return out
+
+
+func _enemy_shadow_rect() -> Rect2:
+	if _enemy_shadow == null or not is_instance_valid(_enemy_shadow):
+		return Rect2()
+	return Rect2(_enemy_shadow.position, _enemy_shadow.size)
 
 
 ## Highest legal sprite origin: the rect reaches the stage bottom here.
@@ -1823,6 +3016,49 @@ func _apply_encounter_layout() -> void:
 		_scout_marker.position = Vector2(
 			clampf(view.x * 0.56, 0.0, maxf(0.0, view.x - marker_w)),
 			clampf(view.y * 0.30, 0.0, maxf(0.0, view.y - 24.0)))
+	# V4-55: one contact shadow under the whole enemy line-up. Review round 3 sizes
+	# it off the silhouettes the cue actually draws (see `_apply_enemy_shadow_layout`).
+	_apply_enemy_shadow_layout(view)
+
+
+## Review round 3: the enemy shadow hugs the visible silhouette span — width =
+## span * 1.06, centre = span centre, bottom edge on the shared enemy foot line.
+## The group Control keeps a wide left gutter for the cue layout, so driving the
+## shadow off the group rect painted a dark band wider than the enemies.
+func _apply_enemy_shadow_layout(view: Vector2) -> void:
+	if _enemy_shadow == null or not is_instance_valid(_enemy_shadow):
+		return
+	if _encounter_group == null or not is_instance_valid(_encounter_group):
+		return
+	var span := _enemy_silhouette_span()
+	var shadow_w := clampf(span.size.x * ENEMY_SHADOW_WIDTH_RATIO, SHADOW_MIN_WIDTH,
+		maxf(SHADOW_MIN_WIDTH, view.x))
+	var shadow_h := shadow_w / SHADOW_ASPECT
+	_enemy_shadow.size = Vector2(shadow_w, shadow_h)
+	_enemy_shadow.position = Vector2(
+		clampf(_encounter_group.position.x + span.get_center().x - shadow_w * 0.5, 0.0,
+			maxf(0.0, view.x - shadow_w)),
+		_enemy_baseline(view) - shadow_h)
+	_enemy_shadow.modulate = SHADOW_MODULATE
+
+
+## Horizontal span of the silhouettes the cue draws, in group-local x. Hidden slots
+## drop out of the span; if the cue draws none yet the group width stands in.
+func _enemy_silhouette_span() -> Rect2:
+	var min_x := INF
+	var max_x := -INF
+	var drawn := 0
+	for node in [_encounter_silhouette, _encounter_minion_left, _encounter_minion_right]:
+		var rect := node as TextureRect
+		if rect == null or not is_instance_valid(rect) or not rect.visible:
+			continue
+		drawn += 1
+		min_x = minf(min_x, rect.position.x)
+		max_x = maxf(max_x, rect.position.x + rect.size.x)
+	if drawn == 0 or min_x == INF or max_x <= min_x:
+		var group_w := _encounter_group.size.x if is_instance_valid(_encounter_group) else 0.0
+		return Rect2(Vector2.ZERO, Vector2(group_w, 0.0))
+	return Rect2(min_x, 0.0, max_x - min_x, 0.0)
 
 
 func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, bounds: Vector2) -> void:
@@ -1841,7 +3077,6 @@ func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, boun
 func _refresh_encounter() -> void:
 	_encounter_hostile = _has_hostile_ahead()
 	_update_encounter_visuals()
-
 
 func _update_encounter_visuals() -> void:
 	if _encounter_group == null or not is_instance_valid(_encounter_group):
@@ -1875,6 +3110,11 @@ func _update_encounter_visuals() -> void:
 				silhouette.modulate = tint
 	if _encounter_mist != null and is_instance_valid(_encounter_mist):
 		_encounter_mist.visible = _encounter_group.visible
+	# V4-55: the enemy contact shadow follows the line-up in and out of the cue, and
+	# re-fits the silhouettes the cue just revealed or hid.
+	_apply_enemy_shadow_layout(_view_size())
+	if _enemy_shadow != null and is_instance_valid(_enemy_shadow):
+		_enemy_shadow.visible = _encounter_group.visible
 	if _encounter_hint != null and is_instance_valid(_encounter_hint):
 		_encounter_hint.text = _encounter_text
 		_encounter_hint.add_theme_color_override("font_color", HINT_COLOR)

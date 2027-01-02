@@ -46,6 +46,7 @@ func _run_all_tests() -> void:
 	_test_encounter_silhouette_roster()
 	_test_v453_horizon_seam_and_ground_contact()
 	_test_v454_five_layer_depth_and_kerb()
+	_test_v455_chunk_props_and_gaps()
 
 	print("=== Dungeon Stage Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -362,14 +363,23 @@ func _test_strip_keys() -> void:
 	for family in ["forest", "ruins", "cave", "swamp"]:
 		_assert_true(bool(families[family]), "strip_keys carries a %s plate" % family)
 
-	var period := keys.size()
+	# V4-55: the slot sequence (plate / transition chunk interleave) is the scroll
+	# period now; `strip_keys` still lists the plates the loop is built from.
+	var slot_any: Variant = key_state["strip_slot_keys"]
+	_assert_true(slot_any is Array, "strip_slot_keys is an Array")
+	var slot_keys := slot_any as Array
+	_assert_true(slot_keys.size() >= keys.size(),
+		"strip_slot_keys carries the plates plus their transition chunks")
+	var period := slot_keys.size()
 	for slot in [0, 3, -7, 11, -23, 97]:
 		var plate := str(stage.call("_plate_key_for_slot", int(slot)))
 		_assert_eq(plate, str(stage.call("_plate_key_for_slot", int(slot) + period)),
-			"slot %d repeats after one strip period" % int(slot))
+			"slot %d repeats after one slot period" % int(slot))
 		_assert_eq(plate, str(stage.call("_plate_key_for_slot", int(slot) - 2 * period)),
-			"slot %d repeats after two negative periods" % int(slot))
-		_assert_true(keys.has(plate), "slot %d resolves to a key from the strip" % int(slot))
+			"slot %d repeats after two negative slot periods" % int(slot))
+		_assert_true(slot_keys.has(plate), "slot %d resolves to a key from the slot sequence" % int(slot))
+		if not plate.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX):
+			_assert_true(keys.has(plate), "plate slot %d still resolves to a plate of the strip" % int(slot))
 
 	var mid := stage.find_child("MidScrollRig", true, false) as Control
 	_assert_true(mid != null, "mid rig is reachable for the plate audit")
@@ -379,9 +389,18 @@ func _test_strip_keys() -> void:
 			var tile_key := str(tile.get_meta("plate_key", ""))
 			_assert_eq(tile_key, str(stage.call("_plate_key_for_slot", slot)),
 				"mid tile %s paints the plate its slot demands" % str(tile.name))
-			_assert_true(str((tile.texture as Texture2D).resource_path).contains(tile_key),
-				"mid tile %s really loaded the %s plate" % [str(tile.name), tile_key])
+			if tile_key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX):
+				# A transition chunk is generated (no `.png` on disk yet), so the
+				# proof is the cached texture instance, not a resource path.
+				_assert_true(tile.texture == stage.call("_plate_texture", tile_key),
+					"mid tile %s paints the cached %s transition chunk"
+						% [str(tile.name), tile_key])
+			else:
+				_assert_true(str((tile.texture as Texture2D).resource_path).contains(tile_key),
+					"mid tile %s really loaded the %s plate" % [str(tile.name), tile_key])
 	_assert_true(str(key_state["mid_bg_key"]).begins_with("bg_"), "stage reports the mid plate under the screen centre")
+	_assert_false(str(key_state["mid_bg_key"]).begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX),
+		"mid_bg_key keeps its old plate value domain (never a transition chunk)")
 	var center_x := stage.size.x * 0.5
 	var center_tile: TextureRect = null
 	for tile in _rig_tiles(mid):
@@ -390,9 +409,15 @@ func _test_strip_keys() -> void:
 			break
 	_assert_true(center_tile != null, "a mid tile covers the screen centre")
 	if center_tile != null:
-		_assert_eq(str(key_state["mid_bg_key"]),
-			str(stage.call("_plate_key_for_slot", int(center_tile.get_meta("world_slot", 0)))),
-			"mid_bg_key names the plate drawn under the centre")
+		var center_slot := int(center_tile.get_meta("world_slot", 0))
+		var center_key := str(stage.call("_plate_key_for_slot", center_slot))
+		var expect_mid_bg := center_key
+		if center_key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX):
+			# N1: a chunk under the centre reports the plate the walk came from, so
+			# consumers of the old key never see a par_chunk_ name.
+			expect_mid_bg = str(stage.call("_nearest_plate_key_for_slot", center_slot))
+		_assert_eq(str(key_state["mid_bg_key"]), expect_mid_bg,
+			"mid_bg_key names the plate drawn under the centre (or the one the chunk follows)")
 
 	var far := stage.find_child("FarScrollRig", true, false) as Control
 	if far != null:
@@ -1348,7 +1373,8 @@ func _audit_anchor_activity(audit: Dictionary, rigs: Dictionary, stage: DungeonS
 func _test_seamless_recycling() -> void:
 	var session := GameSession.new()
 	# V4-42: aspect-true mid tiles are wider than the old squeezed ones, so the
-	# sweep needs a longer route to cross a whole strip period (15 slots).
+	# sweep needs a longer route to cross a whole slot period (the V4-55 plate /
+	# transition-chunk sequence, 30 slots on the default strip).
 	var route := _long_route(90)
 	var stage := _make_stage(STAGE_SIZE)
 	stage.setup(session.roster, route, 0, "")
@@ -1551,8 +1577,9 @@ func _test_seamless_recycling() -> void:
 		_assert_eq(str(tile.get_meta("plate_key", "")), str(stage.call("_plate_key_for_slot", slot)),
 			"mid tile %s keeps slot->plate purity at long range" % str(tile.name))
 
-	# The strip repeats: slots one whole period apart painted the very same plate.
-	var period := (stage.stage_state()["strip_keys"] as Array).size()
+	# The strip repeats: slots one whole slot period apart (plates and their
+	# V4-55 transition chunks interleaved) painted the very same plate.
+	var period := (stage.stage_state()["strip_slot_keys"] as Array).size()
 	var mid_samples := samples[&"mid"] as Dictionary
 	var period_pairs := 0
 	for sampled in mid_samples:
@@ -2664,3 +2691,1289 @@ func _row_luminance(img: Image, y: int) -> float:
 	if count <= 0:
 		return -1.0
 	return total / float(count)
+
+
+## V4-55: the plate strip interleaves generated transition chunks one-for-one, one
+## cached chunk texture serves both directions of a pair, a seam prop stands on
+## every chunk slot of the mid window, and every character stands on a shadow.png
+## contact shadow. The chunk / prop art is still a placeholder, so the art gap list
+## and the debug path labels have to say so.
+func _test_v455_chunk_props_and_gaps() -> void:
+	var session := GameSession.new()
+	var views: Array[Vector2] = [
+		Vector2(1280.0, 420.0), Vector2(960.0, 300.0), Vector2(1600.0, 520.0),
+	]
+	var chunk_textures: Dictionary = {}
+	# Review round 3 (N6): how many labels the OPEN gate state actually showed across
+	# the audited viewports. The closed state is asserted unconditionally per view.
+	var open_gate_labels := 0
+	for view in views:
+		var stage := _make_stage(view)
+		stage.setup(session.roster, session.dungeon_nodes, 2, "哥布林巡逻")
+		var state := stage.stage_state()
+
+		# ---- 1. plates and chunks interleave on a self-derived slot sequence ----
+		_assert_type(state, "strip_slot_keys", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "transition_chunk_keys", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "chunk_texture_cache_size", TYPE_INT, "stage_state")
+		_assert_type(state, "prop_keys", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "prop_rects", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "prop_layer_index_vs_mid", TYPE_INT, "stage_state")
+		_assert_type(state, "biome_segments", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "asset_gap_paths", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "party_shadow_rects", TYPE_ARRAY, "stage_state")
+		_assert_type(state, "enemy_shadow_rect", TYPE_RECT2, "stage_state")
+		_assert_type(state, "shadow_texture_path", TYPE_STRING, "stage_state")
+		_assert_type(state, "placeholder_labels_enabled", TYPE_BOOL, "stage_state")
+		_assert_eq(bool(state["placeholder_labels_enabled"]),
+			DungeonStage.placeholder_labels_enabled(),
+			"%s V4-55 stage_state reports the live label gate" % str(view))
+
+		var plates := state["strip_keys"] as Array
+		var slots := state["strip_slot_keys"] as Array
+		var expected_slots: Array[String] = []
+		var expected_segments: Array = []
+		var same_neighbours := 0
+		for i in range(plates.size()):
+			var from_key := str(plates[i])
+			var to_key := str(plates[(i + 1) % plates.size()])
+			expected_slots.append(from_key)
+			# A repeated plate needs no transition art; a real change must get one.
+			if from_key == to_key:
+				same_neighbours += 1
+				continue
+			expected_slots.append(_v455_chunk_key(from_key, to_key))
+			expected_segments.append([from_key, to_key])
+		_assert_true(same_neighbours >= 1,
+			"%s V4-55 the fixture strip repeats a plate, so the no-chunk case is exercised"
+				% str(view))
+		_assert_eq(expected_segments.size(), plates.size() - same_neighbours,
+			"%s V4-55 every real plate change owns exactly one chunk slot" % str(view))
+		_assert_eq(slots.size(), expected_slots.size(),
+			"%s V4-55 the slot sequence is the plates plus one chunk per real change"
+				% str(view))
+		for i in range(slots.size()):
+			var want_slot := "" if i >= expected_slots.size() else expected_slots[i]
+			_assert_eq(str(slots[i]), want_slot,
+				"%s V4-55 slot %d interleaves plate and chunk as derived" % [str(view), i])
+		var expected_chunks: Array[String] = []
+		for slot_key in expected_slots:
+			if slot_key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX) \
+					and not expected_chunks.has(slot_key):
+				expected_chunks.append(slot_key)
+		var chunk_keys := state["transition_chunk_keys"] as Array
+		_assert_eq(chunk_keys.size(), expected_chunks.size(),
+			"%s V4-55 one distinct chunk key per distinct plate pair" % str(view))
+		for i in range(chunk_keys.size()):
+			var want_chunk := "" if i >= expected_chunks.size() else expected_chunks[i]
+			_assert_eq(str(chunk_keys[i]), want_chunk,
+				"%s V4-55 chunk key %d keeps its first-occurrence order" % [str(view), i])
+		var key_set := {}
+		for pair_variant in expected_segments:
+			var pair := pair_variant as Array
+			var pair_from := str(pair[0])
+			var pair_to := str(pair[1])
+			var chunk_key := _v455_chunk_key(pair_from, pair_to)
+			# Review round 3 S1: the key is directed. A->B and B->A are two chunks,
+			# because the left half must continue the plate the walk came from.
+			_assert_true(chunk_key != _v455_chunk_key(pair_to, pair_from),
+				"%s V4-55 %s -> %s and %s -> %s own different chunk keys"
+					% [str(view), pair_from, pair_to, pair_to, pair_from])
+			_assert_true(chunk_key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX),
+				"%s V4-55 chunk %s keeps the par_chunk_ prefix" % [str(view), chunk_key])
+			_assert_false(chunk_key.contains("bg_"),
+				"%s V4-55 chunk %s drops the plate prefix" % [str(view), chunk_key])
+			key_set[chunk_key] = true
+		_assert_eq(key_set.size(), expected_chunks.size(),
+			"%s V4-55 distinct directed pairs and distinct chunk keys stay one-to-one"
+				% str(view))
+		# Every chunk slot must name the directed pair of the plates on either side of
+		# it, so a strip walked in reverse can never borrow the forward art.
+		for i in range(slots.size()):
+			if not str(slots[i]).begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX):
+				continue
+			var prev_plate := str(slots[posmod(i - 1, slots.size())])
+			var next_plate := str(slots[posmod(i + 1, slots.size())])
+			_assert_false(prev_plate.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX),
+				"%s V4-55 slot %d sits between two plates" % [str(view), i])
+			_assert_false(next_plate.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX),
+				"%s V4-55 slot %d closes onto a plate" % [str(view), i])
+			_assert_eq(str(slots[i]), _v455_chunk_key(prev_plate, next_plate),
+				"%s V4-55 chunk slot %d names the directed pair it sits in" % [str(view), i])
+
+		# ---- 2. slot purity across the period wrap + one texture per pair ----
+		var period := slots.size()
+		_assert_true(period > plates.size(),
+			"%s V4-55 the slot period outgrows the plate strip (%d vs %d)"
+				% [str(view), period, plates.size()])
+		for slot in [0, 1, -3, 7, -11, 97]:
+			_assert_eq(str(stage.call("_plate_key_for_slot", int(slot))),
+				str(stage.call("_plate_key_for_slot", int(slot) + period)),
+				"%s V4-55 slot %d repeats one whole slot period later" % [str(view), int(slot)])
+			_assert_eq(str(stage.call("_plate_key_for_slot", int(slot))),
+				str(stage.call("_plate_key_for_slot", int(slot) - 2 * period)),
+				"%s V4-55 slot %d repeats two negative slot periods earlier"
+					% [str(view), int(slot)])
+		var cache_size := int(state["chunk_texture_cache_size"])
+		_assert_true(cache_size >= 0 and cache_size <= chunk_keys.size(),
+			"%s V4-55 the chunk cache never exceeds this route's chunk keys (%d <= %d)"
+				% [str(view), cache_size, chunk_keys.size()])
+		for chunk_variant in chunk_keys:
+			var chunk_key := str(chunk_variant)
+			var tex_a := stage.call("_plate_texture", chunk_key) as Texture2D
+			var tex_b := stage.call("_plate_texture", chunk_key) as Texture2D
+			_assert_true(tex_a != null and tex_a == tex_b,
+				"%s V4-55 chunk %s is generated once and then reused"
+					% [str(view), chunk_key])
+			if tex_a == null:
+				continue
+			_assert_eq(tex_a.get_width(), DungeonStage.TRANSITION_CHUNK_SIZE.x,
+				"%s V4-55 chunk %s keeps the %dpx plate width"
+					% [str(view), chunk_key, DungeonStage.TRANSITION_CHUNK_SIZE.x])
+			_assert_eq(tex_a.get_height(), DungeonStage.TRANSITION_CHUNK_SIZE.y,
+				"%s V4-55 chunk %s keeps the %dpx plate height"
+					% [str(view), chunk_key, DungeonStage.TRANSITION_CHUNK_SIZE.y])
+			if chunk_textures.has(chunk_key):
+				_assert_true(tex_a == chunk_textures[chunk_key],
+					"%s V4-55 chunk %s is the very instance another stage painted"
+						% [str(view), chunk_key])
+			chunk_textures[chunk_key] = tex_a
+
+		# ---- 3. the chunk keeps the mid plate footprint and the tile pool ----
+		var mid := stage.find_child("MidScrollRig", true, false) as Control
+		_assert_true(mid != null, "%s V4-55 the mid plane is reachable" % str(view))
+		var baseline := float(state["party_baseline_y"])
+		var tile_y := float(stage.call("_tile_y", &"mid", view, baseline))
+		var tile_h := float(stage.call("_tile_height", &"mid", view, baseline, tile_y))
+		var tile_w := float(stage.call("_tile_width", &"mid", tile_h))
+		_assert_true(tile_w >= 360.0,
+			"%s V4-55 the mid tile keeps its 360px floor (%.1f)" % [str(view), tile_w])
+		_assert_true(is_equal_approx(float(stage.call("_rig_plate_aspect", &"mid")), 4.0),
+			"%s V4-55 the mid plate keeps the 4:1 chunk aspect" % str(view))
+		if mid != null:
+			_assert_eq(_rig_tiles(mid).size(), int(ceil(view.x / tile_w)) + 4,
+				"%s V4-55 the mid pool size is untouched by the chunk slots" % str(view))
+			for tile in _rig_tiles(mid):
+				_assert_true(is_equal_approx(tile.size.x, tile_w + 1.0),
+					"%s V4-55 mid tile %s keeps its +1px seam width"
+						% [str(view), str(tile.name)])
+				var tile_key := str(tile.get_meta("plate_key", ""))
+				var label_count := 0
+				for child in tile.get_children():
+					if child is Label and child.name == "PlaceholderLabel":
+						label_count += 1
+				_assert_eq(label_count, 1,
+					"%s V4-55 mid tile %s carries exactly one art-gap label"
+						% [str(view), str(tile.name)])
+				if not tile_key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX):
+					var plate_label := tile.get_node_or_null("PlaceholderLabel") as Label
+					if plate_label != null:
+						_assert_eq(plate_label.text, "",
+							"%s V4-55 plate tile %s prints no art-gap name"
+								% [str(view), str(tile.name)])
+						_assert_false(plate_label.visible,
+							"%s V4-55 plate tile %s shows no art-gap label"
+								% [str(view), str(tile.name)])
+					continue
+				var tex := tile.texture
+				_assert_true(tex != null
+					and tex.get_width() == DungeonStage.TRANSITION_CHUNK_SIZE.x
+					and tex.get_height() == DungeonStage.TRANSITION_CHUNK_SIZE.y,
+					"%s V4-55 chunk tile %s paints a %dx%d plate"
+						% [str(view), str(tile.name), DungeonStage.TRANSITION_CHUNK_SIZE.x,
+							DungeonStage.TRANSITION_CHUNK_SIZE.y])
+				_assert_true(tex == stage.call("_plate_texture", tile_key),
+					"%s V4-55 chunk tile %s paints the cached %s texture"
+						% [str(view), str(tile.name), tile_key])
+				if tex != null:
+					_assert_eq(str(tex.resource_path), BG_DIR + tile_key + ".png",
+						"%s V4-55 chunk tile %s names the art path it stands in for"
+							% [str(view), str(tile.name)])
+				var label := tile.get_node_or_null("PlaceholderLabel") as Label
+				_assert_true(label != null,
+					"%s V4-55 chunk tile %s carries its art-gap label"
+						% [str(view), str(tile.name)])
+				if label != null:
+					_assert_eq(label.get_theme_font_size("font_size"),
+						DungeonStage.PLACEHOLDER_LABEL_FONT_SIZE,
+						"%s V4-55 chunk label of %s keeps the small editor font"
+							% [str(view), str(tile.name)])
+					_assert_true(DungeonStage.PLACEHOLDER_LABEL_FONT_SIZE <= 11,
+						"%s V4-55 chunk label font stays <= 11px" % str(view))
+					_assert_true(label.modulate.a <= 0.22,
+						"%s V4-55 chunk label of %s stays faint (%.2f)"
+							% [str(view), str(tile.name), label.modulate.a])
+					var tile_on_screen := _on_screen(Rect2(tile.position, tile.size), view.x)
+					_assert_eq(label.visible,
+						DungeonStage.placeholder_labels_enabled() and tile_on_screen,
+						"%s V4-55 chunk label of %s only shows inside an editor session"
+							% [str(view), str(tile.name)])
+					_assert_eq(str(tile.get_meta("placeholder_key", "")), tile_key,
+						"%s V4-55 chunk tile %s keeps its short art key"
+							% [str(view), str(tile.name)])
+					_assert_false(label.text.contains("res://"),
+						"%s V4-55 chunk label of %s never prints a res:// path"
+							% [str(view), str(tile.name)])
+					_assert_true(label.clip_text,
+						"%s V4-55 chunk label of %s clips instead of wrapping"
+							% [str(view), str(tile.name)])
+					_assert_eq(label.autowrap_mode, TextServer.AUTOWRAP_OFF,
+						"%s V4-55 chunk label of %s never wraps"
+							% [str(view), str(tile.name)])
+					if label.visible:
+						_assert_eq(label.text, tile_key,
+							"%s V4-55 chunk label of %s names the missing art by key"
+								% [str(view), str(tile.name)])
+					if not tile_on_screen:
+						continue
+					var label_rect := Rect2(tile.position + label.position, label.size)
+					_assert_true(_rect_inside(label_rect, Rect2(Vector2.ZERO, view)),
+						"%s V4-55 chunk label of %s stays inside the stage"
+							% [str(view), str(tile.name)])
+					var span := Rect2(tile.position, tile.size).intersection(
+						Rect2(Vector2.ZERO, view))
+					_assert_true(absf(label_rect.get_center().y
+						- view.y * DungeonStage.PLACEHOLDER_LABEL_HEIGHT_RATIO) <= 1.0,
+						"%s V4-55 chunk label of %s sits at 0.55 of the stage height (%.2f vs %.2f)"
+							% [str(view), str(tile.name), label_rect.get_center().y,
+								view.y * DungeonStage.PLACEHOLDER_LABEL_HEIGHT_RATIO])
+					_assert_true(label_rect.get_center().y <= float(state["horizon_y"]) + 0.01,
+						"%s V4-55 chunk label of %s stays above the horizon (%.2f vs %.2f)"
+							% [str(view), str(tile.name), label_rect.get_center().y,
+								float(state["horizon_y"])])
+					_assert_true(absf(label_rect.get_center().x - span.get_center().x) <= 1.0,
+						"%s V4-55 chunk label of %s centres on its own chunk"
+							% [str(view), str(tile.name)])
+					_assert_true(label_rect.size.x <= span.size.x + 0.01,
+						"%s V4-55 chunk label of %s never spans into a neighbour"
+							% [str(view), str(tile.name)])
+
+		# ---- 4. seam props stand on every chunk slot of the mid window ----
+		var prop := stage.find_child("PropScrollRig", true, false) as Control
+		var blend := stage.find_child("BlendScrollRig", true, false) as Control
+		var ground := stage.find_child("GroundScrollRig", true, false) as Control
+		_assert_true(prop != null, "%s V4-55 the stage owns the PropScrollRig" % str(view))
+		var horizon := float(state["horizon_y"])
+		var sink := float(state["foot_contact_sink"])
+		if prop != null and mid != null:
+			_assert_true(is_equal_approx(float(prop.get_meta("parallax_rate", 0.0)),
+				DungeonStage.MID_PARALLAX),
+				"%s V4-55 the prop plane rides the mid parallax rate" % str(view))
+			_assert_eq(int(state["prop_layer_index_vs_mid"]), prop.get_index() - mid.get_index(),
+				"%s V4-55 the reported prop depth matches the tree" % str(view))
+			_assert_true(prop.get_index() - mid.get_index() > 0,
+				"%s V4-55 props paint over the mid plane" % str(view))
+			if blend != null:
+				_assert_true(prop.get_index() < blend.get_index(),
+					"%s V4-55 props stay behind the blend band" % str(view))
+			if ground != null:
+				_assert_true(prop.get_index() < ground.get_index(),
+					"%s V4-55 props stay behind the road plane" % str(view))
+			# Walk until the window really shows a transition chunk, so none of the
+			# prop assertions below can pass on an empty window.
+			var tries := 0
+			while (stage.stage_state()["prop_rects"] as Array).is_empty() and tries < 40:
+				stage.step_direction(1)
+				tries += 1
+			state = stage.stage_state()
+			var prop_rects := state["prop_rects"] as Array
+			var prop_keys := state["prop_keys"] as Array
+			var window := stage.call("_prop_window_slots") as Array
+			_assert_true(prop_rects.size() >= 1,
+				"%s V4-55 a scrolled window always exposes a transition chunk" % str(view))
+			_assert_eq(prop_rects.size(), window.size(),
+				"%s V4-55 one prop per chunk slot of the mid layout window" % str(view))
+			_assert_eq(prop_keys.size(), prop_rects.size(),
+				"%s V4-55 every placed prop reports its silhouette key" % str(view))
+			var expected_prop_h := maxf(DungeonStage.PROP_MIN_HEIGHT,
+				minf(horizon * DungeonStage.PROP_HEIGHT_RATIO,
+					view.y * DungeonStage.PROP_MAX_VIEW_RATIO))
+			for i in range(prop_rects.size()):
+				var rect := prop_rects[i] as Rect2
+				_assert_true(is_equal_approx(rect.size.y, expected_prop_h),
+					"%s V4-55 prop %d is horizon-scaled (%.2f vs %.2f)"
+						% [str(view), i, rect.size.y, expected_prop_h])
+				_assert_true(is_equal_approx(rect.size.x,
+					expected_prop_h * DungeonStage.PROP_ASPECT),
+					"%s V4-55 prop %d keeps its 3:4 pixel aspect" % [str(view), i])
+				_assert_true(absf(rect.end.y
+					- (horizon + DungeonStage.PROP_BASE_SINK)) <= 1.0,
+					"%s V4-55 prop %d roots on the horizon line (%.2f vs %.2f)"
+						% [str(view), i, rect.end.y,
+							horizon + DungeonStage.PROP_BASE_SINK])
+				_assert_true(absf(rect.end.y - horizon) <= 1.0,
+					"%s V4-55 prop %d touches the horizon within 1px (%.2f vs %.2f)"
+						% [str(view), i, rect.end.y, horizon])
+				_assert_true(absf(rect.end.y - (horizon + sink)) <= 4.0,
+					"%s V4-55 prop %d stays near the party dirt line (%.2f vs %.2f)"
+						% [str(view), i, rect.end.y, horizon + sink])
+				_assert_true(rect.size.y <= view.y * DungeonStage.PROP_MAX_VIEW_RATIO + 0.5,
+					"%s V4-55 prop %d never eats more than 45%% of the stage"
+						% [str(view), i])
+				_assert_true(rect.size.y >= DungeonStage.PROP_MIN_HEIGHT - 0.5,
+					"%s V4-55 prop %d stays above the minimum height" % [str(view), i])
+				_assert_true(DungeonStage.PROP_KEYS.has(str(prop_keys[i])),
+					"%s V4-55 prop %d wears one of the four seam silhouettes"
+						% [str(view), i])
+			var entries := stage.call("_prop_entries") as Array
+			var seen_slots := {}
+			var chunk_slots_seen := 0
+			for entry_variant in entries:
+				var entry := entry_variant as Dictionary
+				var slot := int(entry["slot"])
+				_assert_false(seen_slots.has(slot),
+					"%s V4-55 chunk slot %d carries exactly one prop" % [str(view), slot])
+				seen_slots[slot] = true
+				chunk_slots_seen += 1
+				_assert_true(bool(stage.call("_is_chunk_slot", slot)),
+					"%s V4-55 prop slot %d really is a transition chunk" % [str(view), slot])
+				_assert_eq(str(entry["key"]), str(stage.call("_prop_key_for_slot", slot)),
+					"%s V4-55 prop of slot %d follows its chunk ordinal" % [str(view), slot])
+				var node := stage.call("_prop_node_for_slot", slot) as TextureRect
+				_assert_true(node != null,
+					"%s V4-55 prop of slot %d has a live node" % [str(view), slot])
+				if node == null:
+					continue
+				_assert_true(node.visible,
+					"%s V4-55 prop of slot %d is on screen" % [str(view), slot])
+				var prop_rect := Rect2(node.position, node.size)
+				_assert_eq(node.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+					"%s V4-55 prop %s samples NEAREST like the characters"
+						% [str(view), str(node.name)])
+				_assert_true(node.texture != null
+					and node.texture == DungeonStage.prop_texture(str(entry["key"])),
+					"%s V4-55 prop %s paints the cached %s silhouette"
+						% [str(view), str(node.name), str(entry["key"])])
+				_assert_true(node.modulate.is_equal_approx(DungeonStage.PROP_TINT),
+					"%s V4-55 prop %s keeps the cool seam tint"
+						% [str(view), str(node.name)])
+				var prop_label := node.get_node_or_null("PlaceholderLabel") as Label
+				_assert_true(prop_label != null,
+					"%s V4-55 prop %s carries its art-gap label"
+						% [str(view), str(node.name)])
+				if prop_label != null:
+					_assert_eq(prop_label.get_theme_font_size("font_size"),
+						DungeonStage.PLACEHOLDER_LABEL_FONT_SIZE,
+						"%s V4-55 prop label of %s keeps the small editor font"
+							% [str(view), str(node.name)])
+					_assert_true(prop_label.modulate.a <= 0.22,
+						"%s V4-55 prop label of %s stays faint (%.2f)"
+							% [str(view), str(node.name), prop_label.modulate.a])
+					var prop_on_screen := _on_screen(prop_rect, view.x)
+					_assert_eq(prop_label.visible,
+						DungeonStage.placeholder_labels_enabled() and prop_on_screen,
+						"%s V4-55 prop label of %s only shows inside an editor session"
+							% [str(view), str(node.name)])
+					_assert_eq(str(node.get_meta("placeholder_key", "")), str(entry["key"]),
+						"%s V4-55 prop %s keeps its short art key"
+							% [str(view), str(node.name)])
+					_assert_false(prop_label.text.contains("res://"),
+						"%s V4-55 prop label of %s never prints a res:// path"
+							% [str(view), str(node.name)])
+					if prop_label.visible:
+						_assert_eq(prop_label.text, str(entry["key"]),
+							"%s V4-55 prop label of %s names the missing art by key"
+								% [str(view), str(node.name)])
+					if prop_on_screen:
+						var prop_label_rect := Rect2(node.position + prop_label.position,
+							prop_label.size)
+						_assert_true(_rect_inside(prop_label_rect, Rect2(Vector2.ZERO, view)),
+							"%s V4-55 prop label of %s stays inside the stage"
+								% [str(view), str(node.name)])
+						_assert_true(absf(prop_label_rect.end.y
+							- (prop_rect.end.y - DungeonStage.PROP_LABEL_BASE_LIFT)) <= 1.0,
+							"%s V4-55 prop label of %s tucks against the prop base (%.2f vs %.2f)"
+								% [str(view), str(node.name), prop_label_rect.end.y,
+									prop_rect.end.y - DungeonStage.PROP_LABEL_BASE_LIFT])
+						_assert_true(prop_label_rect.size.x <= prop_rect.size.x + 0.01,
+							"%s V4-55 prop label of %s never outgrows its prop"
+								% [str(view), str(node.name)])
+				var column_tile := _v455_tile_for_slot(mid, slot)
+				_assert_true(column_tile != null,
+					"%s V4-55 the mid pool covers chunk slot %d" % [str(view), slot])
+				if column_tile != null:
+					_assert_true(absf(prop_rect.get_center().x
+						- (column_tile.position.x + column_tile.size.x * 0.5)) <= 1.0,
+						"%s V4-55 prop of slot %d centres on its chunk column"
+							% [str(view), slot])
+			_assert_eq(chunk_slots_seen, prop_rects.size(),
+				"%s V4-55 the prop entries cover every reported prop rect" % str(view))
+			_assert_eq(str(stage.call("_prop_key_for_slot", 0)), "",
+				"%s V4-55 a plate slot never grows a seam prop" % str(view))
+		# ---- 4b. the placeholder silhouettes are silhouettes, not filled boxes ----
+		for key_variant in DungeonStage.PROP_KEYS:
+			var prop_key := str(key_variant)
+			var art := DungeonStage.prop_texture(prop_key).get_image()
+			_assert_true(art != null, "%s V4-55 %s renders an image" % [str(view), prop_key])
+			if art == null:
+				continue
+			_assert_eq(art.get_size(), DungeonStage.PROP_SIZE,
+				"%s V4-55 %s keeps the 96x128 canvas" % [str(view), prop_key])
+			var art_w := art.get_width()
+			var art_h := art.get_height()
+			var covered := 0
+			var partial := 0
+			var red_sum := 0.0
+			var green_sum := 0.0
+			var rows: Array[int] = []
+			for y in range(art_h):
+				var row := 0
+				for x in range(art_w):
+					var pixel := art.get_pixel(x, y)
+					if pixel.a <= 0.02:
+						continue
+					row += 1
+					covered += 1
+					red_sum += pixel.r
+					green_sum += pixel.g
+					if pixel.a < 0.98:
+						partial += 1
+				rows.append(row)
+			var area := float(art_w * art_h)
+			var cover := float(covered) / area
+			_assert_true(cover < 0.60,
+				"%s V4-55 %s is not a filled rectangle (%.2f of the canvas)"
+					% [str(view), prop_key, cover])
+			_assert_true(cover > 0.05,
+				"%s V4-55 %s is not empty either (%.2f)" % [str(view), prop_key, cover])
+			var widths := [rows[int(art_h * 0.25)], rows[int(art_h * 0.50)],
+				rows[int(art_h * 0.75)], rows[int(art_h * 0.95)], rows[art_h - 1]]
+			var widest := 0
+			var narrowest := art_w
+			for width_variant in widths:
+				widest = maxi(widest, int(width_variant))
+				narrowest = mini(narrowest, int(width_variant))
+			_assert_true(widest - narrowest >= 8,
+				"%s V4-55 %s outline width varies with height (%s)"
+					% [str(view), prop_key, str(widths)])
+			_assert_true(rows[art_h - 1] >= 12,
+				"%s V4-55 %s keeps a solid run on its base row"
+					% [str(view), prop_key])
+			_assert_true(art.get_pixel(art_w / 2, art_h - 1).a > 0.5,
+				"%s V4-55 %s inks the middle of its base row"
+					% [str(view), prop_key])
+			if prop_key == "par_prop_lamp_1":
+				_assert_true(partial > 0,
+					"%s V4-55 the lamp keeps a low-alpha light core" % str(view))
+				_assert_true(float(partial) / float(maxi(1, covered)) <= 0.30,
+					"%s V4-55 the lamp glow stays a minority of its pixels" % str(view))
+			else:
+				_assert_eq(partial, 0,
+					"%s V4-55 %s is alpha-keyed (hard pixels only)"
+						% [str(view), prop_key])
+				_assert_true(green_sum >= red_sum,
+					"%s V4-55 %s keeps the cool teal/moss palette (r %.1f <= g %.1f)"
+						% [str(view), prop_key, red_sum, green_sum])
+
+
+		# ---- 5. biome_segments reports the same segments, as a read-only copy ----
+		var segments := stage.biome_segments()
+		var segments_again := stage.biome_segments()
+		_assert_eq(segments.size(), expected_segments.size(),
+			"%s V4-55 one biome segment per real plate change" % str(view))
+		_assert_eq(segments.size(), segments_again.size(),
+			"%s V4-55 repeated biome_segments calls agree on the count" % str(view))
+		for i in range(mini(segments.size(), segments_again.size())):
+			_assert_eq(str(segments[i]), str(segments_again[i]),
+				"%s V4-55 segment %d repeats field for field" % [str(view), i])
+		var ordinals := {}
+		for i in range(segments.size()):
+			var seg := segments[i] as Dictionary
+			var seg_key := str(seg.get("chunk_key", ""))
+			var want_segment := expected_segments[i] as Array
+			var want_from := str(want_segment[0])
+			var want_to := str(want_segment[1])
+			_assert_eq(str(seg.get("from", "")), want_from,
+				"%s V4-55 segment %d starts on the plate it leaves" % [str(view), i])
+			_assert_eq(str(seg.get("to", "")), want_to,
+				"%s V4-55 segment %d ends on the plate it enters" % [str(view), i])
+			_assert_eq(seg_key, _v455_chunk_key(want_from, want_to),
+				"%s V4-55 segment %d names the derived chunk key" % [str(view), i])
+			var chunk_path := str(seg.get("chunk_path", ""))
+			_assert_eq(chunk_path, BG_DIR + seg_key + ".png",
+				"%s V4-55 segment %d points the art pass at the chunk png"
+					% [str(view), i])
+			_assert_eq(bool(seg.get("placeholder", false)),
+				not FileAccess.file_exists(chunk_path),
+				"%s V4-55 segment %d reports the chunk placeholder honestly"
+					% [str(view), i])
+			var seg_prop := str(seg.get("prop_key", ""))
+			var prop_path := str(seg.get("prop_path", ""))
+			_assert_true(DungeonStage.PROP_KEYS.has(seg_prop),
+				"%s V4-55 segment %d wears one of the four seam props"
+					% [str(view), i])
+			_assert_eq(prop_path, BG_DIR + seg_prop + ".png",
+				"%s V4-55 segment %d points the art pass at the prop png"
+					% [str(view), i])
+			_assert_eq(bool(seg.get("prop_placeholder", false)),
+				not FileAccess.file_exists(prop_path),
+				"%s V4-55 segment %d reports the prop placeholder honestly"
+					% [str(view), i])
+			if not ordinals.has(seg_key):
+				ordinals[seg_key] = ordinals.size()
+			_assert_eq(seg_prop, str(DungeonStage.PROP_KEYS[
+				int(ordinals[seg_key]) % DungeonStage.PROP_KEYS.size()]),
+				"%s V4-55 segment %d rotates the four props by chunk ordinal"
+					% [str(view), i])
+		# The returned array is a deep copy: mutating it never touches the stage.
+		if not segments.is_empty():
+			(segments[0] as Dictionary)["from"] = "mutated_by_test"
+			var after_mutation := stage.biome_segments()
+			_assert_eq(str((after_mutation[0] as Dictionary).get("from", "")),
+				str((expected_segments[0] as Array)[0]),
+				"%s V4-55 biome_segments hands out a copy" % str(view))
+		var state_segments := state["biome_segments"] as Array
+		_assert_eq(state_segments.size(), segments_again.size(),
+			"%s V4-55 stage_state reports the same segment count" % str(view))
+		for i in range(mini(state_segments.size(), segments_again.size())):
+			_assert_eq(str(state_segments[i]), str(segments_again[i]),
+				"%s V4-55 stage_state segment %d matches biome_segments()"
+					% [str(view), i])
+
+		# ---- 6. the art gap list stays honest and reproducible ----
+		var gaps := stage.parallax_asset_gaps()
+		var gaps_again := stage.parallax_asset_gaps()
+		_assert_true(not gaps.is_empty(),
+			"%s V4-55 the art pass still owes the parallax slices" % str(view))
+		_assert_eq(gaps.size(), gaps_again.size(),
+			"%s V4-55 repeated gap calls agree on the count" % str(view))
+		for i in range(mini(gaps.size(), gaps_again.size())):
+			_assert_eq(str(gaps[i]), str(gaps_again[i]),
+				"%s V4-55 gap %d repeats field for field" % [str(view), i])
+		var chunk_gaps := 0
+		var prop_gaps := 0
+		for gap_variant in gaps:
+			var gap := gap_variant as Dictionary
+			var gap_path := str(gap.get("path", ""))
+			_assert_true(gap_path.begins_with(BG_DIR),
+				"%s V4-55 gap %s points into the parallax art folder"
+					% [str(view), gap_path])
+			_assert_false(FileAccess.file_exists(gap_path),
+				"%s V4-55 gap %s really has no png on disk" % [str(view), gap_path])
+			_assert_eq(typeof(gap.get("expected_size", null)), TYPE_VECTOR2I,
+				"%s V4-55 gap %s declares its expected pixel size"
+					% [str(view), gap_path])
+			_assert_eq(str(gap.get("fallback", "")), "procedural",
+				"%s V4-55 gap %s falls back to generated art" % [str(view), gap_path])
+			var gap_kind := str(gap.get("kind", ""))
+			if gap_kind == "chunk":
+				chunk_gaps += 1
+				_assert_eq(gap.get("expected_size", Vector2i.ZERO),
+					DungeonStage.TRANSITION_CHUNK_SIZE,
+					"%s V4-55 chunk gap %s keeps the 480x120 contract"
+						% [str(view), gap_path])
+			else:
+				prop_gaps += 1
+				_assert_eq(gap_kind, "prop",
+					"%s V4-55 gap %s is a chunk or a prop" % [str(view), gap_path])
+				_assert_eq(gap.get("expected_size", Vector2i.ZERO),
+					DungeonStage.PROP_SIZE,
+					"%s V4-55 prop gap %s keeps the 96x128 contract"
+						% [str(view), gap_path])
+				_assert_true(DungeonStage.PROP_KEYS.has(gap_path.get_file().get_basename()),
+					"%s V4-55 prop gap %s names one of the four props"
+						% [str(view), gap_path])
+		_assert_eq(chunk_gaps, chunk_keys.size(),
+			"%s V4-55 every chunk of the route is still a gap" % str(view))
+		_assert_eq(prop_gaps, DungeonStage.PROP_KEYS.size(),
+			"%s V4-55 all four seam props are still gaps" % str(view))
+		var gap_paths := state["asset_gap_paths"] as Array
+		_assert_eq(gap_paths.size(), gaps.size(),
+			"%s V4-55 stage_state lists the same gap count" % str(view))
+		for i in range(mini(gap_paths.size(), gaps.size())):
+			_assert_eq(str(gap_paths[i]), str((gaps[i] as Dictionary).get("path", "")),
+				"%s V4-55 stage_state gap path %d matches the list" % [str(view), i])
+
+		# ---- 6b. the placeholder label rule is editor-only ----
+		_assert_true(DungeonStage.placeholder_labels_visible(true, true, true, true),
+			"%s V4-55 an editor session shows an on-screen art gap" % str(view))
+		_assert_false(DungeonStage.placeholder_labels_visible(true, false, true, true),
+			"%s V4-55 a plain debug run hides the labels" % str(view))
+		_assert_false(DungeonStage.placeholder_labels_visible(false, true, true, true),
+			"%s V4-55 a build without the editor feature hides the labels" % str(view))
+		_assert_false(DungeonStage.placeholder_labels_visible(true, true, false, true),
+			"%s V4-55 a landed placeholder hides its label" % str(view))
+		_assert_false(DungeonStage.placeholder_labels_visible(true, true, true, false),
+			"%s V4-55 an off-screen placeholder hides its label" % str(view))
+		_assert_eq(DungeonStage.placeholder_labels_enabled(), _r3_label_gate(),
+			"%s V4-55 the live gate is the rule applied to this process" % str(view))
+		# N6 (review round 3): the visibility checks below run in BOTH gate states and
+		# judge against the test's own reading of the environment, never against
+		# `placeholder_labels_enabled()`. A gate that wrongly reports "open" can no
+		# longer hide its failure inside an `if not enabled()` branch.
+		var gate_open := _r3_label_gate()
+		var shown_labels := 0
+		var hidden_labels := 0
+		var expected_shown := 0
+		for tile_variant in _rig_tiles(mid):
+			var tile := tile_variant as TextureRect
+			var label_key := str(tile.get_meta("plate_key", ""))
+			var plate_label := tile.get_node_or_null("PlaceholderLabel") as Label
+			if plate_label == null:
+				continue
+			var label_on_screen := _on_screen(Rect2(tile.position, tile.size), view.x)
+			var expect_shown := gate_open and _r3_label_art_missing(label_key) and label_on_screen
+			if expect_shown:
+				expected_shown += 1
+			_assert_eq(plate_label.visible, expect_shown,
+				"%s V4-55 the gate state decides whether %s shows its label (gate=%s)"
+					% [str(view), str(tile.name), str(gate_open)])
+			if expect_shown:
+				shown_labels += 1
+				_assert_eq(plate_label.text, label_key,
+					"%s V4-55 an open gate makes %s print the art key it names"
+						% [str(view), str(tile.name)])
+			else:
+				hidden_labels += 1
+				_assert_eq(plate_label.text, "",
+					"%s V4-55 a closed gate leaves %s with no text"
+						% [str(view), str(tile.name)])
+		for prop_variant in (stage.get("_prop_nodes") as Array):
+			var prop_node := prop_variant as TextureRect
+			var prop_label_key := str(prop_node.get_meta("placeholder_key", ""))
+			var prop_label := prop_node.get_node_or_null("PlaceholderLabel") as Label
+			if prop_label == null:
+				continue
+			var prop_on_screen := _on_screen(Rect2(prop_node.position, prop_node.size), view.x)
+			var expect_prop_shown := gate_open and _r3_label_art_missing(prop_label_key) \
+				and prop_on_screen
+			if expect_prop_shown:
+				expected_shown += 1
+			_assert_eq(prop_label.visible, expect_prop_shown,
+				"%s V4-55 the gate state decides whether %s shows its label (gate=%s)"
+					% [str(view), str(prop_node.name), str(gate_open)])
+			if expect_prop_shown:
+				shown_labels += 1
+				_assert_eq(prop_label.text, prop_label_key,
+					"%s V4-55 an open gate makes %s print the art key it names"
+						% [str(view), str(prop_node.name)])
+			else:
+				hidden_labels += 1
+				_assert_eq(prop_label.text, "",
+					"%s V4-55 a closed gate leaves %s with no text"
+						% [str(view), str(prop_node.name)])
+		_assert_true(shown_labels + hidden_labels >= 1,
+			"%s V4-55 the label audit covered at least one label" % str(view))
+		if gate_open:
+			_assert_eq(shown_labels, expected_shown,
+				"%s V4-55 an open gate shows exactly the labels it should (%d of %d)"
+					% [str(view), shown_labels, expected_shown])
+			open_gate_labels += shown_labels
+		else:
+			_assert_eq(shown_labels, 0,
+				"%s V4-55 a closed gate shows no label at all (%d hidden)"
+					% [str(view), hidden_labels])
+			_assert_true(hidden_labels >= 1,
+				"%s V4-55 a closed gate really hides labels" % str(view))
+			# The runner has the editor feature (tools binary) but no art-review
+			# opt-in, which is exactly the plain debug run the review asked for.
+			_assert_true(OS.has_feature("editor"),
+				"%s V4-55 the runner still reports the editor feature" % str(view))
+			_assert_false(DungeonStage.art_label_opt_in(),
+				"%s V4-55 the runner carries no art-review opt-in" % str(view))
+
+		# ---- 6c. an unknown chunk key never poisons the process-wide cache (N4) ----
+		var unknown_key := "par_chunk_nowhere_nothing"
+		var unknown_tex := stage.call("_plate_texture", unknown_key) as Texture2D
+		_assert_true(unknown_tex == DungeonStage._fog_texture(),
+			"%s V4-55 an unresolvable chunk key falls back to fog" % str(view))
+		var chunk_cache := DungeonStage._chunk_art_cache
+		_assert_true(chunk_cache != null,
+			"%s V4-55 the chunk cache is reachable for the audit" % str(view))
+		if chunk_cache != null:
+			_assert_false(chunk_cache.has(unknown_key),
+				"%s V4-55 the fog stand-in never enters the shared chunk cache" % str(view))
+		for chunk_variant in chunk_keys:
+			var cached_key := str(chunk_variant)
+			_assert_true(stage.call("_plate_texture", cached_key)
+				!= DungeonStage._fog_texture(),
+				"%s V4-55 the route's %s chunk still generates real pixels"
+					% [str(view), cached_key])
+
+		# ---- 7. shadow.png contact shadows for the party and the enemies ----
+		_assert_eq(str(state["shadow_texture_path"]), DungeonStage.SHADOW_TEXTURE_PATH,
+			"%s V4-55 the shadow contract names the shared shadow.png" % str(view))
+		_assert_true(ResourceLoader.exists(DungeonStage.SHADOW_TEXTURE_PATH),
+			"%s V4-55 shadow.png is on disk" % str(view))
+		var feet := state["party_foot_positions"] as Array
+		var party_shadows := state["party_shadow_rects"] as Array
+		var roster_count := _valid_roster_count(session.roster)
+		_assert_eq(feet.size(), roster_count,
+			"%s V4-55 every roster hero keeps a foot point" % str(view))
+		_assert_eq(party_shadows.size(), feet.size(),
+			"%s V4-55 every standing hero carries one contact shadow" % str(view))
+		for i in range(mini(party_shadows.size(), feet.size())):
+			var shadow_rect := party_shadows[i] as Rect2
+			var foot: Vector2 = feet[i]
+			_assert_true(absf(shadow_rect.get_center().x - foot.x) <= 1.0,
+				"%s V4-55 shadow %d centres on its hero's foot column (%.2f vs %.2f)"
+					% [str(view), i, shadow_rect.get_center().x, foot.x])
+			_assert_true(absf(shadow_rect.end.y - (foot.y + sink)) <= 1.0,
+				"%s V4-55 shadow %d bottom edge sinks onto the dirt line (%.2f vs %.2f)"
+					% [str(view), i, shadow_rect.end.y, foot.y + sink])
+			_assert_true(shadow_rect.size.x >= DungeonStage.SHADOW_MIN_WIDTH - 0.01,
+				"%s V4-55 shadow %d stays wide enough to read" % [str(view), i])
+			_assert_true(is_equal_approx(shadow_rect.size.x / shadow_rect.size.y,
+				DungeonStage.SHADOW_ASPECT),
+				"%s V4-55 shadow %d keeps the 32:12 shadow.png aspect"
+					% [str(view), i])
+		var shadow_layer := stage.find_child("PartyShadowLayer", true, false) as Control
+		_assert_true(shadow_layer != null,
+			"%s V4-55 the party rig owns a shadow layer" % str(view))
+		if shadow_layer != null:
+			var layer_count := 0
+			for child in shadow_layer.get_children():
+				var shadow := child as TextureRect
+				if shadow == null:
+					continue
+				layer_count += 1
+				_assert_eq(shadow.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+					"%s V4-55 party shadow %s samples NEAREST"
+						% [str(view), str(shadow.name)])
+				_assert_true(shadow.texture == DungeonStage.shadow_draw_texture(),
+					"%s V4-55 party shadow %s paints the smoothed shadow.png"
+						% [str(view), str(shadow.name)])
+				_assert_true(is_equal_approx(shadow.modulate.a,
+					DungeonStage.SHADOW_MODULATE.a),
+					"%s V4-55 party shadow %s keeps its soft opacity"
+						% [str(view), str(shadow.name)])
+			_assert_eq(layer_count, feet.size(),
+				"%s V4-55 the shadow layer holds one node per hero" % str(view))
+		var enemy_shadow := state["enemy_shadow_rect"] as Rect2
+		var enemy_foot := float(state["enemy_foot_y"])
+		_assert_true(enemy_shadow.size.y > 0.0,
+			"%s V4-55 the enemy line-up reports a contact shadow" % str(view))
+		_assert_true(absf(enemy_shadow.end.y - enemy_foot) <= 1.0,
+			"%s V4-55 the enemy shadow bottom edge meets the enemy foot line (%.2f vs %.2f)"
+				% [str(view), enemy_shadow.end.y, enemy_foot])
+		_assert_true(is_equal_approx(enemy_shadow.size.x / enemy_shadow.size.y,
+			DungeonStage.SHADOW_ASPECT),
+			"%s V4-55 the enemy shadow keeps the shadow.png aspect" % str(view))
+		_assert_true(enemy_shadow.size.x <= view.x,
+			"%s V4-55 the enemy shadow never leaves the stage width" % str(view))
+		var enemy_node := stage.find_child("EncounterContactShadow", true, false) as TextureRect
+		_assert_true(enemy_node != null,
+			"%s V4-55 the encounter layer owns an EncounterContactShadow"
+				% str(view))
+		if enemy_node != null:
+			_assert_eq(enemy_node.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+				"%s V4-55 the enemy shadow samples NEAREST" % str(view))
+			_assert_true(enemy_node.texture == DungeonStage.shadow_draw_texture(),
+				"%s V4-55 the enemy shadow paints the shared smoothed shadow.png"
+					% str(view))
+			var group := stage.find_child("EncounterGroup", true, false) as Control
+			if group != null:
+				_assert_true(enemy_node.get_index() < group.get_index(),
+					"%s V4-55 the enemy shadow paints under the silhouettes" % str(view))
+				_assert_eq(enemy_node.get_parent(), group.get_parent(),
+					"%s V4-55 the shadow and the group share one encounter layer"
+						% str(view))
+				# Review round 3 S3: the shadow is measured off the silhouettes the cue
+				# actually draws, so the group Control's left gutter no longer paints as
+				# a wide dark band behind the line-up.
+				var drawn_min := INF
+				var drawn_max := -INF
+				var drawn := 0
+				for enemy_name in ENEMY_NAMES:
+					var silhouette := group.get_node_or_null(enemy_name) as TextureRect
+					if silhouette == null or not is_instance_valid(silhouette):
+						continue
+					if not silhouette.visible:
+						continue
+					drawn += 1
+					var left := group.position.x + silhouette.position.x
+					var right := left + silhouette.size.x
+					drawn_min = minf(drawn_min, left)
+					drawn_max = maxf(drawn_max, right)
+				_assert_true(drawn >= 1,
+					"%s V4-55 the cue draws at least one silhouette" % str(view))
+				var live_rect := Rect2(enemy_node.position, enemy_node.size)
+				_assert_true(live_rect.is_equal_approx(enemy_shadow),
+					"%s V4-55 enemy_shadow_rect reports the live node" % str(view))
+				if drawn >= 1:
+					var span := drawn_max - drawn_min
+					var expected_w := clampf(span * DungeonStage.ENEMY_SHADOW_WIDTH_RATIO,
+						DungeonStage.SHADOW_MIN_WIDTH, view.x)
+					_assert_true(absf(enemy_shadow.size.x - expected_w) <= 1.0,
+						"%s V4-55 the enemy shadow width tracks the silhouette span (%.2f vs %.2f)"
+							% [str(view), enemy_shadow.size.x, expected_w])
+					_assert_true(absf(enemy_shadow.size.x / span
+						- DungeonStage.ENEMY_SHADOW_WIDTH_RATIO) <= 0.02,
+						"%s V4-55 the enemy shadow keeps a 1.06 span ratio (%.3f)"
+							% [str(view), enemy_shadow.size.x / span])
+					_assert_true(absf(enemy_shadow.get_center().x
+						- (drawn_min + drawn_max) * 0.5) <= 1.5,
+						"%s V4-55 the enemy shadow centres on the silhouette span (%.2f vs %.2f)"
+							% [str(view), enemy_shadow.get_center().x,
+								(drawn_min + drawn_max) * 0.5])
+					_assert_true(enemy_shadow.position.x <= drawn_min + 0.5,
+						"%s V4-55 the enemy shadow still reaches the leftmost silhouette"
+							% str(view))
+					_assert_true(enemy_shadow.end.x >= drawn_max - 0.5,
+						"%s V4-55 the enemy shadow still reaches the rightmost silhouette"
+							% str(view))
+					_assert_true(enemy_shadow.size.x < group.size.x,
+						"%s V4-55 the enemy shadow no longer fills the whole group rect"
+							% str(view))
+
+		# ---- 7c. exactly one calibrated shadow per hero paints (S2) ----
+		var party_rig := stage.find_child("PartyStageRig", true, false) as Control
+		_assert_true(party_rig != null,
+			"%s V4-55 the party rig is reachable for the shadow audit" % str(view))
+		var sprites_audited := 0
+		var muted_sprites := 0
+		if party_rig != null:
+			for child in party_rig.get_children():
+				var sprite := child as PixelUnitSprite
+				if sprite == null or not is_instance_valid(sprite):
+					continue
+				sprites_audited += 1
+				var contact := sprite.get_shadow_node()
+				_assert_true(contact != null and is_instance_valid(contact),
+					"%s V4-55 %s keeps its own ContactShadow node"
+						% [str(view), str(sprite.name)])
+				if contact == null or not is_instance_valid(contact):
+					continue
+				_assert_true(contact.visible,
+					"%s V4-55 the ContactShadow of %s keeps its visible flag"
+						% [str(view), str(sprite.name)])
+				_assert_eq(contact.modulate.a, 0.0,
+					"%s V4-55 the ContactShadow of %s is muted to alpha 0"
+						% [str(view), str(sprite.name)])
+				_assert_true(contact.position.is_equal_approx(
+					DungeonStage.foot_local()
+						+ PixelUnitSprite.SHADOW_GROUND_OFFSET * sprite.pixel_scale),
+					"%s V4-55 the muted ContactShadow of %s keeps its foot anchor"
+						% [str(view), str(sprite.name)])
+				if contact.modulate.a <= 0.0:
+					muted_sprites += 1
+		_assert_true(sprites_audited >= 1,
+			"%s V4-55 the party rig holds standing sprites to audit" % str(view))
+		_assert_eq(muted_sprites, sprites_audited,
+			"%s V4-55 every standing sprite mutes its own ContactShadow" % str(view))
+		# The single visible shadow per hero is the V4-55 layer one, and it paints.
+		_assert_eq(party_shadows.size(), sprites_audited,
+			"%s V4-55 one V4-55 shadow per standing sprite" % str(view))
+		if shadow_layer != null:
+			var painting := 0
+			for child in shadow_layer.get_children():
+				var layer_shadow := child as TextureRect
+				if layer_shadow == null or not is_instance_valid(layer_shadow):
+					continue
+				if layer_shadow.visible and layer_shadow.modulate.a > 0.3:
+					painting += 1
+			_assert_eq(painting, party_shadows.size(),
+				"%s V4-55 the one shadow that paints per hero is the V4-55 layer"
+					% str(view))
+
+		# ---- 7b. the drawn shadow is a soft ellipse, not a stretched rectangle ----
+		var soft_shadow := DungeonStage.shadow_draw_texture()
+		_assert_true(soft_shadow != null,
+			"%s V4-55 the stage exposes a drawable shadow texture" % str(view))
+		if soft_shadow != null:
+			_assert_eq(Vector2i(soft_shadow.get_width(), soft_shadow.get_height()),
+				Vector2i(32, 12) * DungeonStage.SHADOW_SMOOTH_FACTOR,
+				"%s V4-55 the shadow is an %dx smoothed shadow.png"
+					% [str(view), DungeonStage.SHADOW_SMOOTH_FACTOR])
+			_assert_true(is_equal_approx(
+				float(soft_shadow.get_width()) / float(soft_shadow.get_height()),
+				DungeonStage.SHADOW_ASPECT),
+				"%s V4-55 the smoothed shadow keeps the 32:12 footprint" % str(view))
+			var soft_img := soft_shadow.get_image()
+			_assert_true(soft_img != null,
+				"%s V4-55 the drawable shadow keeps its pixels readable" % str(view))
+			if soft_img != null:
+				var soft_w := soft_img.get_width()
+				var soft_h := soft_img.get_height()
+				var lit := 0
+				var peak := 0.0
+				var levels: Dictionary = {}
+				for y in range(soft_h):
+					for x in range(soft_w):
+						var alpha := soft_img.get_pixel(x, y).a
+						if alpha > 0.02:
+							lit += 1
+						peak = maxf(peak, alpha)
+						levels[int(round(alpha * 16.0))] = true
+				_assert_true(float(lit) / float(soft_w * soft_h) < 0.78,
+					"%s V4-55 the shadow footprint is an ellipse, not a full rectangle"
+						% str(view))
+				_assert_true(levels.size() >= 8,
+					"%s V4-55 the shadow edge is a soft alpha ramp (%d levels)"
+						% [str(view), levels.size()])
+				# An ellipse narrows towards its top and bottom rows; a stretched
+				# shadow.png rounded rectangle keeps those rows near-full width.
+				var soft_rows: Array[int] = []
+				for y in range(soft_h):
+					var row_width := 0
+					for x in range(soft_w):
+						if soft_img.get_pixel(x, y).a > 0.02:
+							row_width += 1
+					soft_rows.append(row_width)
+				var widest_row := 0
+				for width_variant in soft_rows:
+					widest_row = maxi(widest_row, int(width_variant))
+				_assert_true(soft_rows[int(soft_h * 0.15)] <= widest_row * 0.78,
+					"%s V4-55 the shadow narrows towards its top (%.0f vs %.0f)"
+						% [str(view), float(soft_rows[int(soft_h * 0.15)]) + 0.5,
+							float(widest_row)])
+				_assert_true(soft_rows[int(soft_h * 0.85)] <= widest_row * 0.78,
+					"%s V4-55 the shadow narrows towards its bottom (%.0f vs %.0f)"
+						% [str(view), float(soft_rows[int(soft_h * 0.85)]) + 0.5,
+							float(widest_row)])
+				_assert_true(soft_rows[int(soft_h * 0.5)] >= widest_row - 2,
+					"%s V4-55 the shadow is widest across its middle" % str(view))
+				_assert_true(peak >= 0.4 and peak < 1.0,
+					"%s V4-55 the shadow core stays translucent (peak %.2f)"
+						% [str(view), peak])
+				for corner in [Vector2i(0, 0), Vector2i(soft_w - 1, 0),
+						Vector2i(0, soft_h - 1), Vector2i(soft_w - 1, soft_h - 1)]:
+					_assert_eq(soft_img.get_pixel(corner.x, corner.y).a, 0.0,
+						"%s V4-55 the shadow corner %s stays fully transparent"
+							% [str(view), str(corner)])
+			_assert_eq(soft_shadow, DungeonStage.shadow_draw_texture(),
+				"%s V4-55 the smoothed shadow is process-cached" % str(view))
+		party_rig = stage.find_child("PartyStageRig", true, false) as Control
+		if party_rig != null and shadow_layer != null:
+			var first_sprite: Node = null
+			for child in party_rig.get_children():
+				if child is PixelUnitSprite:
+					first_sprite = child
+					break
+			_assert_true(first_sprite != null,
+				"%s V4-55 the party rig still holds standing sprites" % str(view))
+			if first_sprite != null:
+				_assert_true(shadow_layer.get_index() < first_sprite.get_index(),
+					"%s V4-55 the party shadow paints under the standing sprites"
+						% str(view))
+
+		# ---- 8. sampling keeps the whole-scale rule and the pixel-art NEAREST ----
+		var sampling := state["sampling"] as Dictionary
+		for layer in ["far", "mid", "blend", "ground", "front"]:
+			var mode := str(sampling.get(layer, ""))
+			_assert_true(mode == "nearest" or mode == "linear",
+				"%s V4-55 the %s plane reports nearest or linear (got %s)"
+					% [str(view), layer, mode])
+		var plate_h := float(DungeonStage.TRANSITION_CHUNK_SIZE.y)
+		var ratio := plate_h / tile_h
+		var snapped := roundf(ratio)
+		var mid_nearest := snapped >= 1.0 and absf(ratio - snapped) <= 0.02 * snapped
+		_assert_eq(str(sampling.get("mid", "")), "nearest" if mid_nearest else "linear",
+			"%s V4-55 the mid sampling follows the whole-scale rule (ratio %.3f)"
+				% [str(view), ratio])
+		if mid != null:
+			var mid_filter := (CanvasItem.TEXTURE_FILTER_NEAREST if mid_nearest
+				else CanvasItem.TEXTURE_FILTER_LINEAR)
+			for tile in _rig_tiles(mid):
+				_assert_eq(tile.texture_filter, mid_filter,
+					"%s V4-55 mid tile %s honours the reported %s sampling"
+						% [str(view), str(tile.name), str(sampling.get("mid", ""))])
+		var party := stage.find_child("PartyStageRig", true, false) as Control
+		if party != null:
+			for child in party.get_children():
+				var sprite := child as PixelUnitSprite
+				if sprite == null:
+					continue
+				_assert_eq(sprite.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+					"%s V4-55 party sprite %s samples NEAREST"
+						% [str(view), str(sprite.name)])
+
+		# ---- 9. the V4-53/V4-54 anchors keep their exact values ----
+		var foot_y := DungeonStage.foot_local().y
+		var sprite_h := DungeonStage.sprite_size().y
+		var lane_lower := foot_y
+		var lane_upper := maxf(0.0, view.y - sprite_h) + foot_y
+		var expected_baseline := clampf(
+			view.y * DungeonStage.PARTY_BASELINE_RATIO - sink, lane_lower, lane_upper)
+		_assert_true(absf(baseline - expected_baseline) <= 0.01,
+			"%s V4-55 the party baseline keeps its sunk-ratio formula (%.2f vs %.2f)"
+				% [str(view), baseline, expected_baseline])
+		var expected_horizon := clampf(
+			(baseline - DungeonStage.GROUND_FOOT_SINK * view.y)
+				/ (1.0 - DungeonStage.GROUND_FOOT_SINK),
+			view.y * DungeonStage.HORIZON_MIN_RATIO, view.y)
+		_assert_true(absf(horizon - expected_horizon) <= 0.01,
+			"%s V4-55 the horizon keeps its root-ratio formula (%.2f vs %.2f)"
+				% [str(view), horizon, expected_horizon])
+		var mist_h := maxf(24.0, view.y * DungeonStage.SEAM_MIST_HEIGHT_RATIO)
+		var expected_mist := Rect2(
+			Vector2(0.0, horizon - mist_h * DungeonStage.SEAM_MIST_ABOVE),
+			Vector2(view.x, mist_h))
+		var mist_rect := state["seam_mist_rect"] as Rect2
+		_assert_true(mist_rect.is_equal_approx(expected_mist),
+			"%s V4-55 the seam mist rect keeps its horizon-anchored band" % str(view))
+		_assert_true(absf(enemy_foot
+			- (baseline - view.y * DungeonStage.ENEMY_BASELINE_LIFT)) <= 0.01,
+			"%s V4-55 the enemy foot line keeps its 5%% lift" % str(view))
+		# The measured V4-54 anchors of these three viewports: V4-55 must not move
+		# the horizon or either foot line by a single pixel.
+		var anchor_table: Array = [
+			[Vector2(1280.0, 420.0), 238.75, 333.0, 312.0],
+			[Vector2(960.0, 300.0), 168.75, 237.0, 222.0],
+			[Vector2(1600.0, 520.0), 297.0833333333, 413.0, 387.0],
+		]
+		for row in anchor_table:
+			if (row[0] as Vector2) != view:
+				continue
+			_assert_true(absf(horizon - float(row[1])) <= 0.01,
+				"%s V4-55 horizon_y keeps its V4-54 value (%.2f vs %.2f)"
+					% [str(view), horizon, float(row[1])])
+			_assert_true(absf(baseline - float(row[2])) <= 0.01,
+				"%s V4-55 party_baseline_y keeps its V4-54 value (%.2f vs %.2f)"
+					% [str(view), baseline, float(row[2])])
+			_assert_true(absf(enemy_foot - float(row[3])) <= 0.01,
+				"%s V4-55 enemy_foot_y keeps its V4-54 value (%.2f vs %.2f)"
+					% [str(view), enemy_foot, float(row[3])])
+			_assert_true(absf(mist_rect.position.y
+				- (float(row[1]) - mist_h * DungeonStage.SEAM_MIST_ABOVE)) <= 0.01,
+				"%s V4-55 seam mist rect keeps its V4-54 top edge" % str(view))
+		stage.queue_free()
+
+	# Review round 3 (N6): the closed gate state is asserted per view above; the open
+	# state has to have been exercised too, and it must have printed real keys.
+	if _r3_label_gate():
+		_assert_true(open_gate_labels >= 1,
+			"V4-55 the open gate printed %d labels across the audited viewports"
+				% open_gate_labels)
+	else:
+		_assert_eq(open_gate_labels, 0,
+			"V4-55 the closed gate printed no label across the audited viewports")
+
+	# ---- 10. the same chunk art survives a walk and a route change ----
+	var stage := _make_stage(Vector2(1280.0, 420.0))
+	stage.setup(session.roster, session.dungeon_nodes, 2, "哥布林巡逻")
+	var start_state := stage.stage_state()
+	var route_chunks := start_state["transition_chunk_keys"] as Array
+	var tex_before: Dictionary = {}
+	for chunk_variant in route_chunks:
+		tex_before[str(chunk_variant)] = stage.call("_plate_texture", str(chunk_variant))
+	var mid := stage.find_child("MidScrollRig", true, false) as Control
+	var segments := stage.biome_segments()
+	_assert_true(segments.size() >= 2, "V4-55 the default strip exposes several transitions")
+	# Review round 3 S1: every chunk continues the plate BESIDE it in walk order — the
+	# left edge the plate it leaves, the right edge the plate it enters — measured as a
+	# 3-column mean colour above the road-base rows (+-6 per 8-bit channel). This is the
+	# assertion the old canonical implementation could not pass in reverse.
+	var edge_checked := 0
+	var sizes_checked := false
+	for seg_variant in segments:
+		var seg := seg_variant as Dictionary
+		var seg_from := str(seg["from"])
+		var seg_to := str(seg["to"])
+		var seg_chunk := str(seg["chunk_key"])
+		_assert_eq(seg_chunk, _v455_chunk_key(seg_from, seg_to),
+			"V4-55 %s -> %s names its directed chunk" % [seg_from, seg_to])
+		var chunk_img := _v455_texture_image(stage.call("_plate_texture", seg_chunk) as Texture2D)
+		var from_img := _v455_plate_image(seg_from)
+		var to_img := _v455_plate_image(seg_to)
+		_assert_true(chunk_img != null and from_img != null and to_img != null,
+			"V4-55 %s and both neighbour plates bake into readable images" % seg_chunk)
+		if chunk_img == null or from_img == null or to_img == null:
+			continue
+		if not sizes_checked:
+			sizes_checked = true
+			_assert_eq(chunk_img.get_width(), DungeonStage.TRANSITION_CHUNK_SIZE.x,
+				"V4-55 the chunk bake keeps the 480px plate width")
+			_assert_eq(chunk_img.get_height(), DungeonStage.TRANSITION_CHUNK_SIZE.y,
+				"V4-55 the chunk bake keeps the 120px plate height")
+			_assert_eq(chunk_img.get_format(), Image.FORMAT_RGBA8,
+				"V4-55 the chunk bake is an RGBA8 image")
+		var chunk_w := chunk_img.get_width()
+		_assert_eq(from_img.get_width(), 480, "V4-55 %s stays a 480px plate" % seg_from)
+		_assert_eq(to_img.get_width(), 480, "V4-55 %s stays a 480px plate" % seg_to)
+		var left_mean := _v455_edge_mean(chunk_img, [0, 1, 2], 100)
+		var from_right_mean := _v455_edge_mean(from_img,
+			[from_img.get_width() - 3, from_img.get_width() - 2, from_img.get_width() - 1], 100)
+		_assert_true(_v455_mean_delta(left_mean, from_right_mean) <= 6.0,
+			"V4-55 the chunk's first columns continue %s's right edge (delta %.1f)"
+				% [seg_from, _v455_mean_delta(left_mean, from_right_mean)])
+		var right_mean := _v455_edge_mean(chunk_img,
+			[chunk_w - 3, chunk_w - 2, chunk_w - 1], 100)
+		var to_left_mean := _v455_edge_mean(to_img, [0, 1, 2], 100)
+		_assert_true(_v455_mean_delta(right_mean, to_left_mean) <= 6.0,
+			"V4-55 the chunk's last columns continue %s's left edge (delta %.1f)"
+				% [seg_to, _v455_mean_delta(right_mean, to_left_mean)])
+		if edge_checked == 0:
+			# The strip keeps plate opacity and blends both sources under the fog seam.
+			var opaque := 0
+			for x in [0, 120, 240, 360, 479]:
+				if chunk_img.get_pixel(int(x), 40).a >= 0.99:
+					opaque += 1
+			_assert_eq(opaque, 5, "V4-55 the chunk stays as opaque as the plates")
+			var centre := chunk_img.get_pixel(240, 40)
+			_assert_true(not centre.is_equal_approx(from_img.get_pixel(239, 40))
+				or not centre.is_equal_approx(to_img.get_pixel(239, 40)),
+				"V4-55 the chunk centre blends both plates under the fog seam")
+		edge_checked += 1
+	_assert_eq(edge_checked, segments.size(),
+		"V4-55 every segment's edges were measured in walk order")
+	# Review round 3 S1 requirement 3: walking the same pair the other way must yield a
+	# different key whose own edges still continue its own neighbours, which also proves
+	# a chunk borrowed from another route paints real art instead of cached fog (N4).
+	var seg_first := segments[0] as Dictionary
+	var reverse_key := _v455_chunk_key(str(seg_first["to"]), str(seg_first["from"]))
+	_assert_true(reverse_key != str(seg_first["chunk_key"]),
+		"V4-55 %s -> %s and its reverse are two different chunk keys"
+			% [str(seg_first["from"]), str(seg_first["to"])])
+	var rev_img := _v455_texture_image(stage.call("_plate_texture", reverse_key) as Texture2D)
+	var rev_from := _v455_plate_image(str(seg_first["to"]))
+	var rev_to := _v455_plate_image(str(seg_first["from"]))
+	_assert_true(rev_img != null and rev_from != null and rev_to != null,
+		"V4-55 the reverse chunk paints real art, not a fog stand-in")
+	if rev_img != null and rev_from != null and rev_to != null:
+		var rev_w := rev_img.get_width()
+		var rev_left := _v455_edge_mean(rev_img, [0, 1, 2], 100)
+		var rev_from_right := _v455_edge_mean(rev_from,
+			[rev_from.get_width() - 3, rev_from.get_width() - 2, rev_from.get_width() - 1], 100)
+		_assert_true(_v455_mean_delta(rev_left, rev_from_right) <= 6.0,
+			"V4-55 the reverse chunk's first columns continue %s's right edge (delta %.1f)"
+				% [str(seg_first["to"]), _v455_mean_delta(rev_left, rev_from_right)])
+		var rev_right := _v455_edge_mean(rev_img, [rev_w - 3, rev_w - 2, rev_w - 1], 100)
+		var rev_to_left := _v455_edge_mean(rev_to, [0, 1, 2], 100)
+		_assert_true(_v455_mean_delta(rev_right, rev_to_left) <= 6.0,
+			"V4-55 the reverse chunk's last columns continue %s's left edge (delta %.1f)"
+				% [str(seg_first["from"]), _v455_mean_delta(rev_right, rev_to_left)])
+	for index in range(30):
+		stage.step_direction(1)
+	var walked := stage.stage_state()
+	var walked_cache := int(walked["chunk_texture_cache_size"])
+	_assert_true(walked_cache <= route_chunks.size(),
+		"V4-55 a walked route never caches more chunks than it names (%d <= %d)"
+			% [walked_cache, route_chunks.size()])
+	var chunk_tiles := 0
+	if mid != null:
+		for tile in _rig_tiles(mid):
+			var tile_key := str(tile.get_meta("plate_key", ""))
+			if not tile_key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX):
+				continue
+			chunk_tiles += 1
+			_assert_true(tile.texture == tex_before.get(tile_key, null),
+				"V4-55 chunk tile %s repaints the process-wide %s instance after a walk"
+					% [str(tile.name), tile_key])
+	_assert_true(chunk_tiles >= 1, "V4-55 the walked window still shows chunk tiles")
+	# Route change: the twin_city_road splice rebuilds the strip and its chunks.
+	var twin := GameSession.new()
+	twin.set_route(&"twin_city_road", true)
+	twin.expedition_active = true
+	twin.current_node = 2
+	_assert_true(twin.apply_side_branch_splice(),
+		"V4-55 the twin_city_road cave branch splices in")
+	stage.refresh_stage(twin.roster, twin.dungeon_nodes, twin.current_node, "")
+	var spliced := stage.stage_state()
+	var spliced_plates := spliced["strip_keys"] as Array
+	var spliced_slots := spliced["strip_slot_keys"] as Array
+	var spliced_expect: Array[String] = []
+	for i in range(spliced_plates.size()):
+		var spliced_from := str(spliced_plates[i])
+		var spliced_to := str(spliced_plates[(i + 1) % spliced_plates.size()])
+		spliced_expect.append(spliced_from)
+		if spliced_from != spliced_to:
+			spliced_expect.append(_v455_chunk_key(spliced_from, spliced_to))
+	_assert_eq(spliced_slots.size(), spliced_expect.size(),
+		"V4-55 the spliced route interleaves its own chunk slots")
+	for i in range(spliced_slots.size()):
+		var spliced_want := "" if i >= spliced_expect.size() else spliced_expect[i]
+		_assert_eq(str(spliced_slots[i]), spliced_want,
+			"V4-55 spliced slot %d interleaves plate and chunk as derived" % i)
+	var spliced_segments := stage.biome_segments()
+	_assert_eq(spliced_segments.size(), spliced_expect.size() - spliced_plates.size(),
+		"V4-55 the spliced route reports one segment per real change")
+	_assert_true(not stage.parallax_asset_gaps().is_empty(),
+		"V4-55 the spliced route still reports its art gaps")
+	var spliced_chunks := spliced["transition_chunk_keys"] as Array
+	_assert_true(int(spliced["chunk_texture_cache_size"]) <= spliced_chunks.size(),
+		"V4-55 the spliced cache stays bounded by the new route's chunks")
+	var reused := 0
+	for chunk_variant in spliced_chunks:
+		var spliced_key := str(chunk_variant)
+		var spliced_tex := stage.call("_plate_texture", spliced_key) as Texture2D
+		_assert_true(spliced_tex != null and spliced_tex == stage.call("_plate_texture", spliced_key),
+			"V4-55 spliced chunk %s reuses its instance" % spliced_key)
+		if tex_before.has(spliced_key):
+			reused += 1
+			_assert_true(spliced_tex == tex_before[spliced_key],
+				"V4-55 chunk %s survives the route change as the same texture"
+					% spliced_key)
+	_assert_true(reused >= 1,
+		"V4-55 the two routes share chunk art instead of regenerating it")
+	stage.queue_free()
+
+
+## Review round 3 (N6): the test reads the label-gate inputs itself — editor
+## feature, `KAYS_ART_LABELS`, `-- --art-labels` — instead of trusting
+## `DungeonStage.placeholder_labels_enabled()`, so the assertion keeps its teeth
+## whichever way the implementation is broken.
+func _r3_label_gate() -> bool:
+	var opt_in := false
+	if OS.has_environment("KAYS_ART_LABELS"):
+		opt_in = OS.get_environment("KAYS_ART_LABELS") == "1"
+	else:
+		opt_in = OS.get_cmdline_user_args().has("--art-labels")
+	return OS.has_feature("editor") and opt_in
+
+
+## Independent form of the "art still missing" predicate behind the labels: only the
+## generated slices can be missing, and the truth is the file on disk.
+func _r3_label_art_missing(key: String) -> bool:
+	if key.is_empty():
+		return false
+	if not key.begins_with(DungeonStage.TRANSITION_CHUNK_PREFIX) \
+			and not DungeonStage.PROP_KEYS.has(key):
+		return false
+	return not FileAccess.file_exists(BG_DIR + key + ".png")
+
+
+## Mean RGB of a few edge columns, over the rows above the road-base darkening, so a
+## chunk edge and the plate edge it continues are compared on unmodified pixels.
+func _v455_edge_mean(img: Image, columns: Array[int], rows: int) -> Vector3:
+	if img == null or columns.is_empty() or rows <= 0:
+		return Vector3.ZERO
+	var acc := Vector3.ZERO
+	var count := 0
+	for column in columns:
+		var x := int(column)
+		if x < 0 or x >= img.get_width():
+			continue
+		for y in range(mini(rows, img.get_height())):
+			var pixel := img.get_pixel(x, y)
+			acc += Vector3(pixel.r, pixel.g, pixel.b)
+			count += 1
+	if count == 0:
+		return Vector3.ZERO
+	return acc / float(count)
+
+
+## Largest per-channel difference between two mean colors, in 8-bit units.
+func _v455_mean_delta(a: Vector3, b: Vector3) -> float:
+	var d := a - b
+	return maxf(absf(d.x), maxf(absf(d.y), absf(d.z))) * 255.0
+
+
+## Independent re-derivation of the chunk key: drop the plate prefix from both
+## neighbours, join them in WALK order behind the transition prefix. The reverse
+## walk keeps its own key (review round 3 dropped the lexicographic sort).
+func _v455_chunk_key(from_key: String, to_key: String) -> String:
+	return DungeonStage.TRANSITION_CHUNK_PREFIX + from_key.trim_prefix("bg_") \
+		+ "_" + to_key.trim_prefix("bg_")
+
+
+func _v455_tile_for_slot(rig: Control, slot: int) -> TextureRect:
+	for tile in _rig_tiles(rig):
+		if int(tile.get_meta("world_slot", SLOT_SENTINEL)) == slot:
+			return tile
+	return null
+
+
+func _v455_texture_image(texture: Texture2D) -> Image:
+	if texture == null:
+		return null
+	var image := texture.get_image()
+	if image == null:
+		return null
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+func _v455_plate_image(key: String) -> Image:
+	return _v455_texture_image(load(BG_DIR + key + ".png") as Texture2D)
