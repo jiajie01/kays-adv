@@ -40,6 +40,7 @@ func _run_all_tests() -> void:
 	await _test_degenerate_routes()
 	_test_endpoint_clamp()
 	_test_edge_walk_and_transition()
+	_test_non_hostile_walk_arrival()
 	_test_scroll_rest_spacing()
 	_test_resize_during_glide_keeps_motion()
 	_test_encounter_silhouette_roster()
@@ -1905,6 +1906,92 @@ func _test_edge_walk_and_transition() -> void:
 	_assert_false(bool(done["transitioning"]), "the curtain clears after fade-in")
 	_assert_true(is_equal_approx(float(done["fade_alpha"]), 0.0), "fade-in ends transparent")
 	_assert_true(is_equal_approx(float(done["edge_drift"]), 0.0), "the curtain jump resets edge drift")
+
+	stage.queue_free()
+
+
+## ---------- 9c. V4-50 non-hostile forward node arrival ----------
+
+
+## Walking right must always lead somewhere. A hostile next node keeps its early
+## 200px ambush point; any other forward node (camp / treasure / shrine / exit /
+## crossroad) is reached at the far end of the roam window and fires the regular
+## advance cue there instead of leaving the party at an invisible dead stop. The
+## last node has no forward node, so its window runs into the world edge and the
+## V4-48 edge drift takes over without firing a cue.
+func _test_non_hostile_walk_arrival() -> void:
+	var session := GameSession.new()
+	session.set_route(&"standard_patrol", true)
+	var stage := _make_stage(STAGE_SIZE)
+	var fired: Array[int] = []
+	stage.encounter_reached.connect(func(node_index: int) -> void: fired.append(node_index))
+
+	# Node 0 (corridor battle) -> next node 1 is the camp (non-hostile).
+	stage.setup(session.roster, session.dungeon_nodes, 0, "营火·休整")
+	var start := stage.stage_state()
+	_assert_false(bool(start["encounter_hostile"]), "a camp ahead is not a hostile encounter")
+	_assert_true(is_equal_approx(float(start["scroll_max"]) - float(start["scroll_rest"]), DungeonStage.WALK_RANGE),
+		"a non-hostile forward node keeps the full walk range ahead")
+	_assert_true(fired.is_empty(), "a non-hostile anchor emits no arrival cue before walking")
+
+	# Walk right: nothing fires until the far end of the roam window.
+	var fired_forward := -1.0
+	for _i in range(40):
+		stage.step_direction(1)
+		if not fired.is_empty():
+			fired_forward = float(stage.stage_state()["scroll_x"]) - float(start["scroll_rest"])
+			break
+	_assert_eq(fired, [1] as Array[int], "walking to the end of the roam window fires the camp node")
+	_assert_true(absf(fired_forward - DungeonStage.WALK_RANGE) < 1.0,
+		"the camp arrival cue fires only at the end of the walk range")
+	var at_wall := stage.stage_state()
+	_assert_true(is_equal_approx(float(at_wall["scroll_x"]), float(at_wall["scroll_max"])),
+		"the arrival sits on the forward window edge")
+	_assert_true(is_equal_approx(float(at_wall["edge_drift"]), 0.0),
+		"a mid-map arrival never drifts off the walk window")
+	for _i in range(6):
+		stage.step_direction(1)
+	_assert_eq(fired.size(), 1, "the arrival cue latches while the party stays at the window edge")
+
+	# Backing off past half the window re-arms the cue; walking in fires again.
+	for _i in range(60):
+		stage.step_direction(-1)
+	for _i in range(60):
+		stage.step_direction(1)
+		if fired.size() >= 2:
+			break
+	_assert_eq(fired, [1, 1] as Array[int], "backing off and walking in again re-fires the camp arrival")
+
+	# Held-key scroll (no _process) reaches and fires the same arrival point.
+	fired.clear()
+	stage.setup(session.roster, session.dungeon_nodes, 0, "营火·休整")
+	var held_fired := false
+	for _i in range(20):
+		stage.advance_directional_scroll(1, 0.2)
+		if not fired.is_empty():
+			held_fired = true
+			break
+	_assert_true(held_fired and fired == ([1] as Array[int]), "held-key walking fires the camp arrival too")
+
+	# Hostile nodes keep the early 200px ambush point.
+	stage.refresh_stage(session.roster, session.dungeon_nodes, 1, "哨所·守卫")
+	var hostile_window := stage.stage_state()
+	_assert_true(bool(hostile_window["encounter_hostile"]), "node 2 ahead is hostile")
+	_assert_true(is_equal_approx(float(hostile_window["scroll_max"]) - float(hostile_window["scroll_rest"]),
+		DungeonStage.ENCOUNTER_TRIGGER_DISTANCE), "a hostile forward node keeps the 200px ambush point")
+
+	# The last node has no forward node: the window runs into the world edge and
+	# the party keeps walking on-screen (V4-48 edge drift) without any cue.
+	fired.clear()
+	stage.refresh_stage(session.roster, session.dungeon_nodes, session.dungeon_nodes.size() - 1, "")
+	_assert_eq(int(stage.stage_state()["next_node_index"]), -1, "the last node has no forward node")
+	for _i in range(40):
+		stage.step_direction(1)
+	var last_edge := stage.stage_state()
+	_assert_true(fired.is_empty(), "the last node never fires a forward arrival cue")
+	_assert_true(float(last_edge["edge_drift"]) > 10.0, "the last node drifts the party on-screen at the world edge")
+	_assert_true(is_equal_approx(float(last_edge["scroll_x"]), float(last_edge["scroll_max"])),
+		"the last-node walk pins the scroll on the world edge")
 
 	stage.queue_free()
 

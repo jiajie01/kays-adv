@@ -23,6 +23,7 @@ func _run_all_tests() -> void:
 	await _test_dungeon_map_march_feedback_v2()
 	await _test_dungeon_sideview_minimap_v432()
 	await _test_dungeon_v437_hud_and_link()
+	await _test_v450_walk_to_non_hostile_node()
 	await _test_dungeon_inner_hud_palette()
 	await _test_map_resize_during_glide()
 	print("RouteV2 additional assertions passed: %d" % (_passed - baseline_passed))
@@ -1335,5 +1336,67 @@ func _test_map_resize_during_glide() -> void:
 	_assert_true(absf(float(landed["scroll_x"]) - float(landed["scroll_rest"])) < 0.01,
 		"the map glide lands on the node rest")
 	_assert_true(start != mid_scroll, "the glide really moved before the resize")
+	map_ctrl.queue_free()
+	await process_frame
+
+
+## V4-50: after winning the node-0 battle the next node is the non-hostile camp
+## (营火·休整). Walking right must reach it at the end of the roam window, commit
+## the regular march step (day +1, arrival log, no battle) and re-anchor the
+## stage on the camp so the party never stares at an invisible dead stop.
+func _test_v450_walk_to_non_hostile_node() -> void:
+	var session := GameSession.new()
+	session.set_route(&"standard_patrol", true)
+	session.set_supplies(6)
+	var map_ctrl: Control = load("res://scripts/ui/DungeonMap.gd").new()
+	map_ctrl.set("session", session)
+	root.add_child(map_ctrl)
+	map_ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	map_ctrl.size = Vector2(1280, 720)
+	await process_frame
+	var nav_targets: Array[StringName] = []
+	map_ctrl.connect("navigate", func(id: StringName) -> void: nav_targets.append(id))
+	# Deterministic camp: pick an ambush seed whose first roll stays above 0.3.
+	var probe := RandomNumberGenerator.new()
+	var ambush_seed := 1
+	for cand in range(1, 128):
+		probe.seed = cand
+		if probe.randf() >= 0.3:
+			ambush_seed = cand
+			break
+	map_ctrl.call("set_ambush_seed", ambush_seed)
+	# Post-battle state: the party stands on the cleared node-0 corridor.
+	session.current_node = 0
+	session.expedition_active = true
+	map_ctrl.call("refresh")
+	await process_frame
+	var st_before: Dictionary = map_ctrl.call("stage_state")
+	_assert_eq(int(st_before["waypoint_index"]), 0, "V4-50 post-battle stage anchors on node 0")
+	_assert_false(bool(st_before["encounter_hostile"]), "V4-50 the camp ahead is not a hostile encounter")
+	var gs_node: Node = root.get_node("GameState")
+	var day_before := int((gs_node.call("get_cycle_state") as CycleStateData).current_day)
+	var stage_ctrl := map_ctrl.get("_stage") as Control
+	for _i in range(40):
+		if session.current_node != 0:
+			break
+		stage_ctrl.call("step_direction", 1)
+	await process_frame
+	_assert_eq(session.current_node, 1, "V4-50 walking to the window edge arrives at the camp node")
+	_assert_eq(StringName(str(session.current_node_info().get("kind", ""))), &"camp",
+		"V4-50 the arrival node really is the camp")
+	_assert_eq(int((gs_node.call("get_cycle_state") as CycleStateData).current_day), day_before + 1,
+		"V4-50 the walked arrival advances the day like a march step")
+	_assert_true(" ".join(session.event_log).contains("抵达营火节点"), "V4-50 the arrival writes its camp log")
+	_assert_eq(nav_targets.count(&"battle"), 0, "V4-50 a camp arrival never opens a battle")
+	_assert_true(str(map_ctrl.call("march_feedback_state").get("log_label_text", "")).contains("抵达营火节点"),
+		"V4-50 the HUD record shows the camp arrival")
+	_assert_true(bool(map_ctrl.call("stage_state").get("transitioning", false)),
+		"V4-50 the walked arrival opens the fade curtain")
+	stage_ctrl.call("advance_transition", 1.0)
+	stage_ctrl.call("advance_transition", 1.0)
+	var st_after: Dictionary = map_ctrl.call("stage_state")
+	_assert_eq(int(st_after["waypoint_index"]), 1, "V4-50 the arrival curtain lands on the camp waypoint")
+	_assert_true(is_equal_approx(float(st_after["scroll_x"]), float(st_after["scroll_rest"])),
+		"V4-50 the camp anchor rest is restored after the curtain")
 	map_ctrl.queue_free()
 	await process_frame

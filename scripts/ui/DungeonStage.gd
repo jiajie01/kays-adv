@@ -1665,22 +1665,36 @@ func _encounter_highlight() -> bool:
 	return _encounter_remaining() <= ENCOUNTER_HIGHLIGHT_RANGE + 0.01
 
 
+## Forward distance from the camera rest at which a forward walk hands over to
+## the next node. Hostile nodes ambush the party on the road before the node
+## (ENCOUNTER_TRIGGER_DISTANCE); any other forward node (camp / crossroad /
+## treasure / shrine / exit ...) is reached at the far end of the roam window
+## (WALK_RANGE) instead of leaving the party at an invisible dead stop. The last
+## node has no forward node, so its roam window runs into the world edge and
+## V4-48 edge drift takes over.
+func _forward_walk_limit() -> float:
+	if _next_node_index() < 0:
+		return WALK_RANGE
+	return ENCOUNTER_TRIGGER_DISTANCE if _has_hostile_ahead() else WALK_RANGE
+
+
 ## Keeps the encounter latch honest after any scroll update. Disarming depends on
 ## position alone, so backing off past half the trigger distance re-arms the cue
 ## whatever the heading; firing still needs a real forward walk onto the trigger
-## point, so waypoint settles never emit.
+## point, so waypoint settles never emit. V4-50: the trigger point exists for
+## every forward node — hostile encounters at 200px, non-hostile arrivals at the
+## end of the walk range — so walking right always leads somewhere.
 func _update_encounter_latch(direction: int, moved: float) -> void:
 	var next := _next_node_index()
 	if next < 0:
 		_encounter_latched = false
 		return
+	var limit := _forward_walk_limit()
 	var forward := _scroll_x - _camera_rest()
-	if forward < ENCOUNTER_TRIGGER_DISTANCE * 0.5:
+	if forward < limit * 0.5:
 		_encounter_latched = false
-	if not _has_hostile_ahead():
-		return
 	if direction > 0 and absf(moved) > 0.01 and not _encounter_latched \
-			and forward >= ENCOUNTER_TRIGGER_DISTANCE - 0.01:
+			and forward >= limit - 0.01:
 		_encounter_latched = true
 		encounter_reached.emit(next)
 
@@ -1708,7 +1722,7 @@ func _camera_rest() -> float:
 func _scroll_bounds() -> Vector2:
 	var rest := _camera_rest()
 	var world := _world_scroll_max()
-	var forward := ENCOUNTER_TRIGGER_DISTANCE if _has_hostile_ahead() else WALK_RANGE
+	var forward := _forward_walk_limit()
 	var lo := maxf(0.0, rest - WALK_RANGE)
 	var hi := minf(world, rest + forward)
 	if hi < lo:
