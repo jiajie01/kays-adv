@@ -44,6 +44,8 @@ var _attack_button: Button
 var _skill_buttons: Array[Button] = []
 var _guard_button: Button
 var _scraft_button: Button
+## V4-49: test-only shortcut button (debug builds only) that wipes the enemy side.
+var _debug_kill_button: Button
 var _cell_views: Dictionary = {}
 var _log_text: String = ""
 var _log_label: Label
@@ -441,6 +443,11 @@ func _build_ui() -> void:
 	_bind_skill_hover_target(_scraft_button, SLOT_SCRAFT)
 	_add_battle_button(actions, "暂离现场", Callable(self, "_on_suspend_battle"), "normal")
 	_add_battle_button(actions, "撤退", Callable(self, "_on_retreat"), "danger")
+	# V4-49: test-only shortcut; kept out of release exports via OS.is_debug_build().
+	_debug_kill_button = _add_battle_button(actions, "一键杀敌 (测试)", Callable(self, "_on_debug_kill_all"), "danger")
+	_debug_kill_button.name = "DebugKillAllButton"
+	_debug_kill_button.tooltip_text = "测试功能：立刻击杀场上全部敌人并按正常胜利结算"
+	_debug_kill_button.visible = OS.is_debug_build()
 	command_box.add_child(actions)
 
 	# O-01: bottom dashboard fills the lower area of the battle screen.
@@ -1446,3 +1453,32 @@ func _on_retreat() -> void:
 	session.log_event("从战斗中撤退，扣除本趟收益税款 %d 金币。" % int(res["tax"]))
 	EventBus.battle_ended.emit(battle_result)
 	navigate.emit(&"dungeon")
+
+
+## V4-49: test-only shortcut. Kills every living enemy on the board (death pose,
+## removed from the board, dropped from the AT queue) and then settles the battle
+## through the regular `_end_battle(true)` path, so loot, roster sync, quest hooks
+## and the return to the corridor behave exactly like a real win.
+func _on_debug_kill_all() -> void:
+	if finished or board == null or at_queue == null:
+		return
+	var enemies: Array[StringName] = []
+	for uid in unit_states:
+		var u: Dictionary = unit_states[uid]
+		if not bool(u.get("is_player", false)) and int(u.get("hp", 0)) > 0:
+			enemies.append(uid)
+	if enemies.is_empty():
+		return
+	_clear_target_preview()
+	_append_log("【测试】一键杀敌：敌方全灭。")
+	for uid in enemies:
+		var enemy: Dictionary = unit_states[uid]
+		enemy["hp"] = 0
+		var cell := board.get_unit_cell(uid)
+		var view: Button = _cell_views.get(cell)
+		if view != null:
+			view.play_unit_state(&"hurt-death", true, true)
+		board.remove_unit(uid)
+		at_queue.set_alive(uid, false)
+		_append_log("%s 倒下。" % str(enemy.get("name", uid)))
+	_end_battle(true)

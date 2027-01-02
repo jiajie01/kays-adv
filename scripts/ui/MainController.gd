@@ -235,6 +235,13 @@ func show_screen(id: StringName) -> void:
 		_announced_boss_id = &""
 	for key in screens:
 		screens[key].visible = (key == id)
+	# V4-49: a hidden screen must never keep the GUI focus (a battle button that
+	# owned focus when the victory switched screens would swallow keyboard input).
+	var vp := get_viewport()
+	if vp != null:
+		var focus_owner := vp.gui_get_focus_owner()
+		if focus_owner != null and not focus_owner.is_visible_in_tree():
+			vp.gui_release_focus()
 	# V4-24: the town hub hosts its own sound toggle inside the 「更多」 menu and
 	# puts the party strip in the top-right corner, so the global corner
 	# MuteButton is hidden while the town screen is active (no overlap).

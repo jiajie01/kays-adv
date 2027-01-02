@@ -86,6 +86,8 @@ const EDGE_SCREEN_MARGIN: float = 24.0
 ## fade back in. Replaces the whole on-screen NODE_SPACING glide.
 const TRANSITION_FADE_OUT: float = 0.28
 const TRANSITION_FADE_IN: float = 0.34
+## V4-49: how long the curtain may sit undriven before the watchdog finishes it.
+const CURTAIN_STALL_LIMIT: float = 0.3
 
 ## --- layer composition ---
 const FAR_PARALLAX: float = 0.25
@@ -153,6 +155,8 @@ var _transition_phase: int = 0
 var _transition_timer: float = 0.0
 var _transition_target: int = -1
 var _fade_alpha: float = 0.0
+## V4-49: seconds the curtain has sat past its timer with nothing advancing it.
+var _curtain_stall: float = 0.0
 
 var _base_backdrop: TextureRect = null
 var _rig_nodes: Dictionary = {}
@@ -195,13 +199,32 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _animating:
 		advance_scroll(delta)
+		_curtain_watchdog(delta)
 		return
 	if is_visible_in_tree() and not _held_dirs.is_empty() and not _transitioning:
 		var net := _net_held_direction()
 		if net != 0:
 			advance_directional_scroll(net, delta)
 	advance_transition(delta)
+	_curtain_watchdog(delta)
 	_tick_effects(delta)
+
+
+## V4-49: the curtain swallows every walk input while it is up, so it must never
+## stay stuck. `advance_transition()` either finishes or keeps a positive timer;
+## a timer parked well below zero means nothing is driving it any more (for
+## example the `_animating` early return above kept stealing the frame).
+func _curtain_watchdog(delta: float) -> void:
+	if not _transitioning or _transition_phase == 0:
+		_curtain_stall = 0.0
+		return
+	if _transition_timer < -0.05:
+		_curtain_stall += delta
+		if _curtain_stall > CURTAIN_STALL_LIMIT:
+			print("[march] curtain watchdog: force finish (waypoint=%d phase=%d)" % [_waypoint_index, _transition_phase])
+			_finish_transition()
+	else:
+		_curtain_stall = 0.0
 
 
 func _notification(what: int) -> void:
@@ -397,6 +420,7 @@ func _clamp_edge_drift() -> void:
 func transition_to_waypoint(index: int) -> void:
 	_build_skeleton()
 	if _transitioning:
+		print("[march] curtain ignored: already transitioning (phase=%d)" % _transition_phase)
 		return
 	var target := clampi(index, 0, maxi(0, _nodes.size() - 1))
 	if _nodes.is_empty() or target == _waypoint_index:
@@ -406,9 +430,11 @@ func transition_to_waypoint(index: int) -> void:
 	_transition_phase = 1
 	_transition_timer = TRANSITION_FADE_OUT
 	_transition_target = target
+	_curtain_stall = 0.0
 	_held_dirs.clear()
 	_animating = false
 	_set_fade_alpha(0.0)
+	print("[march] curtain start: %d -> %d" % [_waypoint_index, target])
 
 
 ## Deterministic curtain driver (also fed by `_process`) so headless tests can
@@ -427,13 +453,20 @@ func advance_transition(delta: float) -> void:
 			_transition_phase = 2
 			_transition_timer = TRANSITION_FADE_IN
 			_apply_presentation()
+			print("[march] curtain jump: waypoint=%d" % _waypoint_index)
 	else:
 		_set_fade_alpha(clampf(_transition_timer / TRANSITION_FADE_IN, 0.0, 1.0))
 		if _transition_timer <= 0.0:
-			_set_fade_alpha(0.0)
-			_transition_phase = 0
-			_transitioning = false
-			_transition_target = -1
+			_finish_transition()
+			print("[march] curtain done: waypoint=%d" % _waypoint_index)
+
+
+func _finish_transition() -> void:
+	_set_fade_alpha(0.0)
+	_transition_phase = 0
+	_transitioning = false
+	_transition_target = -1
+	_curtain_stall = 0.0
 
 
 func _set_fade_alpha(alpha: float) -> void:
@@ -635,6 +668,7 @@ func _bind_state(roster: Array, nodes: Array[Dictionary], current_node: int, enc
 	_transitioning = false
 	_transition_phase = 0
 	_transition_target = -1
+	_curtain_stall = 0.0
 	_set_fade_alpha(0.0)
 	_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
 	_target_scroll_x = _scroll_x

@@ -219,6 +219,7 @@ func _run_tests() -> void:
 	_assert_eq(int(gs.call("get_cycle_state").current_day), 1, "new cycle resets day")
 
 	await _test_job_talent_ui(main, session, gs)
+	await _test_one_click_kill(main, session, gs)
 
 	print("=== UI Playthrough & Layout Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -318,3 +319,62 @@ func _test_job_talent_ui(main: Control, session: GameSession, gs: Node) -> void:
 	st.talent_points = prev_pts
 	st.unlocked_talents = prev_tals as Array[StringName]
 	session.apply_job_talents(st, true)
+
+
+## V4-49: the test-only "一键杀敌" button must settle a real victory through the
+## regular path: every enemy dies and leaves the board, the battle ends with
+## victory, the party survives, loot/quest hooks fire, the corridor shows up
+## again, and the next battle can still start from a fresh board.
+func _test_one_click_kill(main: Control, session: GameSession, gs: Node) -> void:
+	main.call("show_screen", &"town")
+	await process_frame
+	var screens: Dictionary = main.get("screens")
+	session.battle_session_active = false
+	main.call("show_screen", &"battle")
+	await process_frame
+	var battle: Control = screens[&"battle"]
+	var kill_btn: Button = battle.get("_debug_kill_button")
+	_assert_true(kill_btn != null, "V4-49 battle screen builds the one-click kill button")
+	_assert_true(kill_btn != null and kill_btn.visible == OS.is_debug_build(),
+		"V4-49 kill button visibility follows the debug-build flag")
+	var states: Dictionary = battle.get("unit_states")
+	var enemies: Array[StringName] = []
+	for uid in states:
+		if not bool(states[uid].get("is_player", false)) and int(states[uid].get("hp", 0)) > 0:
+			enemies.append(uid)
+	_assert_true(enemies.size() > 0, "V4-49 fresh battle starts with living enemies")
+	var board: GridBoard = battle.get("board")
+	var won_before := session.battles_won
+	var gold_before := int(gs.call("get_cycle_state").gold)
+	if kill_btn != null:
+		kill_btn.emit_signal("pressed")
+		await process_frame
+	_assert_true(bool(battle.get("finished")), "V4-49 one-click kill finishes the battle")
+	var result: Dictionary = battle.get("battle_result")
+	_assert_true(bool(result.get("victory", false)), "V4-49 one-click kill settles as a victory")
+	_assert_true(str(battle.get("_log_text")).contains("一键杀敌"), "V4-49 battle log records the kill-all shortcut")
+	for uid in enemies:
+		_assert_eq(int(states[uid].get("hp", 0)), 0, "V4-49 enemy %s hp drops to 0" % str(uid))
+		_assert_true(board.get_unit_cell(uid).x < 0, "V4-49 enemy %s is removed from the board" % str(uid))
+	_assert_true(board._occupants.size() < 5, "V4-49 board keeps only the surviving party")
+	_assert_eq(session.battles_won, won_before + 1, "V4-49 victory runs the regular battle_ended settlement")
+	_assert_true(int(gs.call("get_cycle_state").gold) > gold_before, "V4-49 victory pays out battle loot")
+	_assert_eq(StringName(main.get("current_screen_id")), &"dungeon", "V4-49 one-click kill returns to the corridor")
+	var party_alive := 0
+	for hero in session.roster:
+		if int(hero.get("hp", 0)) > 0:
+			party_alive += 1
+	_assert_true(party_alive == session.roster.size(), "V4-49 one-click kill leaves the whole party standing")
+	# The shortcut must not destroy the battle screen: a new encounter still works.
+	main.call("show_screen", &"battle")
+	await process_frame
+	_assert_true(not bool(battle.get("finished")), "V4-49 next battle starts fresh after the shortcut")
+	_assert_eq(int((battle.get("unit_states") as Dictionary).size()), 5, "V4-49 fresh board restores all 5 units")
+	# Clicking the shortcut twice in one battle is a no-op (finished guard).
+	var gold_after_fresh := int(gs.call("get_cycle_state").gold)
+	battle.call("_on_debug_kill_all")
+	battle.call("_on_debug_kill_all")
+	_assert_true(bool(battle.get("finished")), "V4-49 shortcut still settles the fresh battle")
+	_assert_true(int(gs.call("get_cycle_state").gold) >= gold_after_fresh, "V4-49 repeated shortcut never lowers gold")
+	main.call("show_screen", &"town")
+	await process_frame

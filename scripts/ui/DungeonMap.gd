@@ -11,6 +11,9 @@ signal load_requested
 signal route_changed(route_id: StringName)
 
 const AMBUSH_BASE_CHANCE: float = 0.3
+## V4-49: a step holding `_advancing` longer than this is treated as stale and
+## the guard is force-released on the next press.
+const ADVANCE_GUARD_STALE_MS: int = 2000
 ## V4-02: the camp-node ambush pulls this encounter from data/encounters/encounters.json.
 const AMBUSH_ENCOUNTER_ID: StringName = &"crag_skirmishers"
 
@@ -72,6 +75,9 @@ var _pause_bubble_text: String = ""
 ## V4-37: re-entrancy guard shared by the advance button and the stage encounter
 ## signal; a committed step always resets it, whatever early return ran.
 var _advancing: bool = false
+## V4-49: wall-clock stamp of the step currently holding `_advancing`; the guard
+## is treated as stale if a step ever fails to release it.
+var _advance_started_ms: int = 0
 
 
 ## V4-37: single place the four-colour HUD boxes are built from.
@@ -228,6 +234,7 @@ func _ready() -> void:
 			# Restyled after add_child so the four-colour HUD palette survives the
 			# dungeon scene tone hook.
 			_style_hud_button(hud_btn, "primary" if hud_btn == advance_btn else "normal")
+	advance_btn.button_down.connect(Callable(self, "_on_advance_button_down"))
 
 	_side_preview_row = HBoxContainer.new()
 	_side_preview_row.name = "SideBranchPreviewRow"
@@ -958,12 +965,40 @@ func _play_party_move(card: Control) -> void:
 
 ## V4-37: one committed march step. Re-entrancy is guarded here so the advance
 ## button and the stage `encounter_reached` signal can never interleave.
+## V4-49: the guard carries a wall-clock stamp so a step that somehow never
+## releases it can no longer brick the advance button for good.
 func _on_advance() -> void:
-	if _advancing or session == null:
+	if session == null:
 		return
+	if _advancing:
+		var held_ms := Time.get_ticks_msec() - _advance_started_ms
+		if held_ms < ADVANCE_GUARD_STALE_MS:
+			print("[march] advance ignored: step in flight (%d ms)" % held_ms)
+			return
+		print("[march] advance guard stale (%d ms) -> force release" % held_ms)
 	_advancing = true
+	_advance_started_ms = Time.get_ticks_msec()
+	print("[march] advance start: node=%d day=%d" % [session.current_node, int(GameState.get_cycle_state().current_day)])
 	_perform_advance()
 	_advancing = false
+	print("[march] advance done: node=%d day=%d visible=%s" % [
+		session.current_node, int(GameState.get_cycle_state().current_day), str(is_visible_in_tree()),
+	])
+
+
+func _on_advance_button_down() -> void:
+	print("[march] AdvanceButton button_down (advancing=%s)" % str(_advancing))
+
+
+## V4-49 temporary probe: records where map-screen clicks land so a silent
+## "advance does nothing" report can be traced to what actually got clicked.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and session != null and is_visible_in_tree():
+		var vp := get_viewport()
+		print("[march] map click at %s -> hovered=%s" % [
+			str((event as InputEventMouseButton).position),
+			str(vp.gui_get_hovered_control() if vp != null else null),
+		])
 
 
 func _perform_advance() -> void:
