@@ -28,6 +28,10 @@ func _assert_true(cond: bool, label: String) -> void:
 		_failures.append(label)
 
 
+func _assert_false(cond: bool, label: String) -> void:
+	_assert_true(not cond, label)
+
+
 func _raw_table() -> Dictionary:
 	var text := FileAccess.get_file_as_string(ENCOUNTERS_PATH)
 	var parsed = JSON.parse_string(text)
@@ -106,6 +110,50 @@ func _test_schema_and_content() -> void:
 	_assert_true(sigs.size() >= 3, "V4-02 at least 3 distinct terrain layouts across encounters")
 	_assert_true(arch_seen.has(&"shield") and arch_seen.has(&"ranged") and arch_seen.has(&"caster"), "V4-02 shield / ranged / caster archetypes all covered")
 	_assert_eq(total_units, 12, "V4-02 twelve configured enemies total")
+
+	# V4-52: encounter layer fields live alongside each encounter entry and the
+	# schema validator keeps accepting the table (extra keys are ignored).
+	var raw_root := _raw_table()
+	var raw_by_id := {}
+	for raw_entry in raw_root.get("encounters", []):
+		if raw_entry is Dictionary:
+			raw_by_id[str(raw_entry.get("id", ""))] = raw_entry
+	for eid_raw in ["goblin_patrol", "shield_outpost", "crag_skirmishers", "abyss_cult"]:
+		var entry_d: Dictionary = raw_by_id.get(eid_raw, {})
+		_assert_true(entry_d.has("encounter_mode") and entry_d.has("can_bypass")
+			and entry_d.has("bypass_supply_cost") and entry_d.has("ambush_chance"),
+			"V4-52 %s carries encounter layer fields" % eid_raw)
+		_assert_true(RouteTemplates.ENCOUNTER_MODES.has(str(entry_d.get("encounter_mode", ""))),
+			"V4-52 %s encounter_mode is valid" % eid_raw)
+		_assert_true(entry_d.get("can_bypass") is bool, "V4-52 %s can_bypass is bool" % eid_raw)
+		_assert_true((entry_d.get("bypass_supply_cost") is int or entry_d.get("bypass_supply_cost") is float)
+			and int(entry_d.get("bypass_supply_cost", -1)) >= 0, "V4-52 %s bypass_supply_cost non-negative" % eid_raw)
+		_assert_true((entry_d.get("ambush_chance") is int or entry_d.get("ambush_chance") is float)
+			and float(entry_d.get("ambush_chance", -1.0)) >= 0.0
+			and float(entry_d.get("ambush_chance", 9.0)) <= RouteTemplates.AMBUSH_CHANCE_MAX,
+			"V4-52 %s ambush_chance in 0..cap" % eid_raw)
+	_assert_eq(str(raw_by_id.get("goblin_patrol", {}).get("encounter_mode", "")), "scout_optional",
+		"V4-52 goblin_patrol is a scout_optional encounter")
+	_assert_true(bool(raw_by_id.get("goblin_patrol", {}).get("can_bypass", false)),
+		"V4-52 goblin_patrol can be bypassed")
+	_assert_eq(int(raw_by_id.get("goblin_patrol", {}).get("bypass_supply_cost", 0)), 1,
+		"V4-52 goblin_patrol bypass costs 1 supply")
+	_assert_true(is_equal_approx(float(raw_by_id.get("goblin_patrol", {}).get("ambush_chance", 0.0)), 0.12),
+		"V4-52 goblin_patrol ambush chance 0.12")
+	_assert_eq(str(raw_by_id.get("crag_skirmishers", {}).get("encounter_mode", "")), "scout_optional",
+		"V4-52 crag_skirmishers is scout_optional")
+	_assert_true(is_equal_approx(float(raw_by_id.get("crag_skirmishers", {}).get("ambush_chance", 0.0)), 0.15),
+		"V4-52 crag_skirmishers ambush chance 0.15")
+	_assert_eq(str(raw_by_id.get("shield_outpost", {}).get("encounter_mode", "")), "fixed",
+		"V4-52 shield_outpost stays fixed")
+	_assert_eq(str(raw_by_id.get("abyss_cult", {}).get("encounter_mode", "")), "fixed",
+		"V4-52 abyss_cult stays fixed")
+	# The normalized lookup used by BattleScene stays byte-for-byte compatible
+	# (encounter layer keys are stripped, combat fields untouched).
+	_assert_false(EncounterTable.get_encounter(&"goblin_patrol").has("encounter_mode"),
+		"V4-52 EncounterTable normalized output unchanged by layer keys")
+	_assert_eq(int(EncounterTable.get_encounter(&"goblin_patrol")["units"][0]["hp"]), 24,
+		"V4-52 goblin_patrol unit stats untouched")
 
 	# Specific rosters.
 	var shield_units: Array = (encounters[&"shield_outpost"] as Dictionary)["units"]
@@ -548,3 +596,42 @@ func _test_save_sidecar() -> void:
 	target.pending_encounter_id = &"shield_outpost"
 	_assert_true(bool(sm.call("apply_session_snapshot", target, legacy)), "V4-02 legacy sidecar without key still applies")
 	_assert_eq(String(target.pending_encounter_id), "", "V4-02 legacy sidecar resets pending encounter id to default")
+
+	# V4-52: encounter history + bypass tally are Cycle Local sidecar fields.
+	var layer_session := GameSession.new()
+	layer_session.set_meta("encounter_history", [
+		{"cycle": 1, "route": "twin_city_road", "node": "forest_patrol_1", "action": "bypassed"},
+		{"cycle": 1, "route": "twin_city_road", "node": "forest_ambush_2", "action": "defeated"},
+	])
+	layer_session.set_meta("bypass_count", 3)
+	var layer_snap: Dictionary = sm.call("capture_session_snapshot", layer_session)
+	_assert_true(layer_snap.has("encounter_history"), "V4-52 sidecar snapshot stores encounter_history")
+	_assert_true(layer_snap.has("bypass_count"), "V4-52 sidecar snapshot stores bypass_count")
+	_assert_eq((layer_snap.get("encounter_history", []) as Array).size(), 2,
+		"V4-52 encounter_history keeps both entries")
+	_assert_eq(int(layer_snap.get("bypass_count", 0)), 3, "V4-52 bypass_count captured")
+	_assert_true(sm.call("validate_sidecar_isolation", layer_snap) == &"",
+		"V4-52 layer fields keep sidecar isolation valid")
+	var layer_restored := GameSession.new()
+	_assert_true(bool(sm.call("apply_session_snapshot", layer_restored, layer_snap)),
+		"V4-52 layer sidecar applies cleanly")
+	_assert_eq((layer_restored.get_meta("encounter_history", []) as Array).size(), 2,
+		"V4-52 encounter_history restored")
+	_assert_eq(str((layer_restored.get_meta("encounter_history", []) as Array)[0].get("node", "")),
+		"forest_patrol_1", "V4-52 restored history keeps node id")
+	_assert_eq(int(layer_restored.get_meta("bypass_count", 0)), 3, "V4-52 bypass_count restored")
+	# Damaged / legacy payloads sanitize to safe defaults instead of failing the load.
+	var legacy_layer := layer_snap.duplicate(true)
+	legacy_layer.erase("encounter_history")
+	legacy_layer.erase("bypass_count")
+	legacy_layer["bypass_count"] = "oops"
+	legacy_layer["encounter_history"] = [{"action": "bogus", "route": "x", "node": "y"}, 42]
+	var layer_legacy_target := GameSession.new()
+	layer_legacy_target.set_meta("encounter_history", [{"cycle": 9, "route": "old", "node": "n", "action": "defeated"}])
+	layer_legacy_target.set_meta("bypass_count", 7)
+	_assert_true(bool(sm.call("apply_session_snapshot", layer_legacy_target, legacy_layer)),
+		"V4-52 malformed layer fields never fail the load")
+	_assert_eq((layer_legacy_target.get_meta("encounter_history", [1]) as Array).size(), 0,
+		"V4-52 malformed history entries are dropped")
+	_assert_eq(int(layer_legacy_target.get_meta("bypass_count", 7)), 0,
+		"V4-52 malformed bypass_count falls back to 0")

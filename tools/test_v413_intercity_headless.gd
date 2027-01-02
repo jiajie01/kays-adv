@@ -8,6 +8,8 @@ extends SceneTree
 
 var _passed: int = 0
 var _failures: Array[String] = []
+var _live_scout_events: Array = []
+var _live_reach_events: Array = []
 
 
 func _initialize() -> void:
@@ -17,11 +19,13 @@ func _initialize() -> void:
 func _run_tests() -> void:
 	_test_route_templates()
 	_test_node_contract()
+	_test_encounter_modes()
 	_test_towns()
 	_test_session_logic()
 	_test_save_sync()
 	_test_art_assets()
 	await _test_live_ui()
+	await _test_encounter_choice_live()
 	await _test_lighting_live()
 	print("=== V4-13 Intercity Main Line Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -170,6 +174,130 @@ func _test_node_contract() -> void:
 		"R-01 nodes_for id stays a deep copy")
 
 
+## V4-52: encounter layer data contract — JSON fields on encounters, normalized
+## node fields (encounter_mode / can_bypass / bypass_supply_cost / ambush_chance /
+## bounty_quest), supply-aware ambush chance + hints, and validation rejections.
+func _test_encounter_modes() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/encounters/encounters.json"))
+	_assert_true(raw is Dictionary, "V4-52 encounter JSON parses")
+	var enc_by_id := {}
+	if raw is Dictionary:
+		for e in (raw as Dictionary).get("encounters", []):
+			if e is Dictionary:
+				enc_by_id[str(e.get("id", ""))] = e
+	for eid in ["goblin_patrol", "shield_outpost", "crag_skirmishers", "abyss_cult"]:
+		var ed: Dictionary = enc_by_id.get(eid, {})
+		_assert_true(ed.has("encounter_mode") and ed.has("can_bypass")
+			and ed.has("bypass_supply_cost") and ed.has("ambush_chance"),
+			"V4-52 JSON encounter %s carries layer fields" % eid)
+	var nodes := RouteTemplates.nodes_for(&"twin_city_road")
+	for i in range(nodes.size()):
+		var nd := nodes[i] as Dictionary
+		_assert_true(nd.has("encounter_mode") and nd.has("can_bypass")
+			and nd.has("bypass_supply_cost") and nd.has("ambush_chance"),
+			"V4-52 twin_city node %d normalizes layer fields" % i)
+		_assert_true(RouteTemplates.ENCOUNTER_MODES.has(str(nd.get("encounter_mode", ""))),
+			"V4-52 twin_city node %d mode valid" % i)
+		_assert_true(nd.get("can_bypass") is bool, "V4-52 twin_city node %d can_bypass bool" % i)
+		_assert_true(RouteTemplates.node_bypass_cost(nd) >= 0, "V4-52 twin_city node %d bypass cost >= 0" % i)
+		_assert_true(RouteTemplates.node_ambush_chance(nd) >= 0.0
+			and RouteTemplates.node_ambush_chance(nd) <= RouteTemplates.AMBUSH_CHANCE_MAX,
+			"V4-52 twin_city node %d ambush chance in range" % i)
+	var n1 := nodes[1] as Dictionary
+	_assert_eq(StringName(str(n1.get("encounter_mode", ""))), &"scout_optional", "V4-52 forest_patrol_1 is scout_optional")
+	_assert_true(bool(n1.get("can_bypass", false)), "V4-52 forest_patrol_1 can be bypassed")
+	_assert_eq(RouteTemplates.node_bypass_cost(n1), 1, "V4-52 forest_patrol_1 bypass costs 1 supply")
+	_assert_true(absf(RouteTemplates.node_ambush_chance(n1) - 0.12) < 0.0001,
+		"V4-52 forest_patrol_1 ambush chance 0.12")
+	_assert_eq(str(RouteTemplates.node_bounty_quest(n1)), "bounty_goblin_chief",
+		"V4-52 forest_patrol_1 binds to the goblin bounty quest")
+	var n3 := nodes[3] as Dictionary
+	_assert_eq(StringName(str(n3.get("encounter_mode", ""))), &"scout_optional", "V4-52 forest_ambush_2 is scout_optional")
+	_assert_true(absf(RouteTemplates.node_ambush_chance(n3) - 0.15) < 0.0001,
+		"V4-52 forest_ambush_2 ambush chance 0.15")
+	_assert_eq(str(RouteTemplates.node_bounty_quest(n3)), "bounty_smuggler_ring",
+		"V4-52 forest_ambush_2 binds to the smuggler bounty")
+	for idx in [0, 2, 4]:
+		_assert_eq(RouteTemplates.node_encounter_mode(nodes[idx] as Dictionary), &"fixed",
+			"V4-52 non-encounter intercity node %d stays fixed" % idx)
+		_assert_false(RouteTemplates.node_can_bypass(nodes[idx] as Dictionary),
+			"V4-52 non-encounter intercity node %d is not bypassable" % idx)
+	var cave := RouteTemplates.side_branch_nodes(&"twin_city_road", 2)
+	_assert_eq(cave.size(), 3, "V4-52 cave branch still carries 3 nodes")
+	_assert_eq(RouteTemplates.node_encounter_mode(cave[0]), &"scout_optional",
+		"V4-52 cave_gate is scout_optional")
+	_assert_true(RouteTemplates.node_can_bypass(cave[0]), "V4-52 cave_gate can be bypassed")
+	_assert_eq(RouteTemplates.node_bypass_cost(cave[0]), 1, "V4-52 cave_gate bypass costs 1")
+	_assert_eq(str(RouteTemplates.node_bounty_quest(cave[0])), "followup_ruin_echo",
+		"V4-52 cave_gate binds to the ruin follow-up quest")
+	_assert_eq(RouteTemplates.node_encounter_mode(cave[1]), &"fixed", "V4-52 cave_depth stays fixed")
+	_assert_eq(RouteTemplates.node_encounter_mode(cave[2]), &"scout_optional",
+		"V4-52 cave_exit is scout_optional")
+	# Legacy routes normalize too: battles fixed, boss nodes bounty_only.
+	for rid in [&"standard_patrol", &"ruin_survey", &"abyss_ascent"]:
+		var legacy := RouteTemplates.nodes_for(rid)
+		_assert_eq(RouteTemplates.node_encounter_mode(legacy[0]), &"fixed",
+			"V4-52 %s opening battle stays fixed" % str(rid))
+		_assert_eq(RouteTemplates.node_encounter_mode(legacy[5]), &"bounty_only",
+			"V4-52 %s boss node is bounty_only" % str(rid))
+		_assert_false(RouteTemplates.node_can_bypass(legacy[5]),
+			"V4-52 %s boss cannot be bypassed" % str(rid))
+		_assert_true(RouteTemplates.node_bounty_quest(legacy[5]) != &"",
+			"V4-52 %s boss carries a bounty quest binding" % str(rid))
+		for ln in legacy:
+			_assert_true((ln as Dictionary).has("encounter_mode") and (ln as Dictionary).has("ambush_chance"),
+				"V4-52 %s nodes normalize layer fields" % str(rid))
+	# Supply-aware ambush chance: well-fed slightly lower, empty larder slightly higher, capped.
+	_assert_true(absf(RouteTemplates.node_ambush_chance_for(n1, 2) - 0.08) < 0.0001,
+		"V4-52 2+ supplies lower the ambush chance by the comfort relief")
+	_assert_true(absf(RouteTemplates.node_ambush_chance_for(n1, 1) - 0.12) < 0.0001,
+		"V4-52 1 supply keeps the base ambush chance")
+	_assert_true(absf(RouteTemplates.node_ambush_chance_for(n1, 0) - 0.17) < 0.0001,
+		"V4-52 empty supplies raise the ambush chance slightly")
+	_assert_true(RouteTemplates.node_ambush_chance_for(n1, 0) <= RouteTemplates.AMBUSH_CHANCE_MAX,
+		"V4-52 shortage-adjusted chance stays capped")
+	_assert_true(RouteTemplates.node_ambush_chance_for(nodes[0] as Dictionary, 0) == 0.0,
+		"V4-52 fixed nodes keep zero ambush chance")
+	var hint_full := RouteTemplates.scout_supply_hint(n1, 2)
+	var hint_mid := RouteTemplates.scout_supply_hint(n1, 1)
+	var hint_low := RouteTemplates.scout_supply_hint(n1, 0)
+	_assert_true(hint_full.contains("溟月") and hint_full.contains("绊线"),
+		"V4-52 well-fed scout hint calls out the tripwire via Mingyue")
+	_assert_true(hint_mid.contains("先手") and hint_mid.contains("绕草丛"),
+		"V4-52 neutral hint offers first contact or grass bypass")
+	_assert_true(hint_low.contains("漏看伏击风险小幅上升"),
+		"V4-52 empty larder hint is the mild ambush-risk reminder")
+	_assert_false(hint_low.contains("溟月"),
+		"V4-52 empty larder hint no longer pinpoints scouts")
+	# Validation rejects malformed layer fields.
+	var t1 := RouteTemplates.get_template(&"twin_city_road")
+	(t1["nodes"][1] as Dictionary)["encounter_mode"] = "weird"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", t1), &"invalid_encounter_mode",
+		"V4-52 invalid encounter_mode rejected")
+	var t2 := RouteTemplates.get_template(&"twin_city_road")
+	(t2["nodes"][1] as Dictionary)["can_bypass"] = "yes"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", t2), &"invalid_can_bypass",
+		"V4-52 non-bool can_bypass rejected")
+	var t3 := RouteTemplates.get_template(&"twin_city_road")
+	(t3["nodes"][1] as Dictionary)["bypass_supply_cost"] = -1
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", t3), &"invalid_bypass_cost",
+		"V4-52 negative bypass_supply_cost rejected")
+	var t4 := RouteTemplates.get_template(&"twin_city_road")
+	(t4["nodes"][1] as Dictionary)["ambush_chance"] = 0.9
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", t4), &"invalid_ambush_chance",
+		"V4-52 ambush_chance above cap rejected")
+	var t5 := RouteTemplates.get_template(&"twin_city_road")
+	(t5["nodes"][1] as Dictionary)["bounty_quest"] = "no_such_quest"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", t5), &"invalid_bounty_quest",
+		"V4-52 unknown bounty_quest rejected")
+	var t6 := RouteTemplates.get_template(&"twin_city_road")
+	var sb: Dictionary = t6["nodes"][2]["side_branch"]
+	(sb["branch_nodes"][0] as Dictionary)["encounter_mode"] = "weird"
+	_assert_eq(RouteTemplates.validate(&"twin_city_road", t6), &"invalid_encounter_mode",
+		"V4-52 invalid branch node encounter_mode rejected")
+	_assert_eq(RouteTemplates.validate(&"twin_city_road"), &"", "V4-52 shipped template still validates")
+
+
 func _test_towns() -> void:
 	_assert_true(RouteTemplates.is_valid_town(&"city_a"), "V4-13 city_a registered")
 	_assert_true(RouteTemplates.is_valid_town(&"city_b"), "V4-13 city_b registered")
@@ -277,6 +405,48 @@ func _test_save_sync() -> void:
 	var restored3 := GameSession.new()
 	sm.call("apply_session_snapshot", restored3, bad)
 	_assert_eq(StringName(str(restored3.current_town_id)), &"city_a", "V4-13 invalid town id ignored on load")
+
+	# V4-52: encounter_history / bypass_count round-trip through the JSON sidecar.
+	var layer := GameSession.new()
+	layer.set_route(&"twin_city_road")
+	layer.set_meta("encounter_history", [
+		{"cycle": 1, "route": "twin_city_road", "node": "forest_patrol_1", "action": "bypassed"},
+		{"cycle": 1, "route": "twin_city_road", "node": "forest_ambush_2", "action": "defeated"},
+	])
+	layer.set_meta("bypass_count", 2)
+	var layer_snap: Dictionary = sm.call("capture_session_snapshot", layer)
+	_assert_true(layer_snap.has("encounter_history"), "V4-52 snapshot stores encounter_history")
+	_assert_true(layer_snap.has("bypass_count"), "V4-52 snapshot stores bypass_count")
+	_assert_eq((layer_snap.get("encounter_history", []) as Array).size(), 2,
+		"V4-52 snapshot keeps both history entries")
+	_assert_eq(int(layer_snap.get("bypass_count", 0)), 2, "V4-52 snapshot keeps bypass_count")
+	_assert_true(sm.call("validate_sidecar_isolation", layer_snap) == &"",
+		"V4-52 layer fields stay inside the sidecar isolation contract")
+	var layer_parser := JSON.new()
+	_assert_eq(layer_parser.parse(JSON.stringify(layer_snap, "  ")), OK, "V4-52 layer sidecar JSON parses")
+	var layer_restored := GameSession.new()
+	_assert_true(sm.call("apply_session_snapshot", layer_restored, layer_parser.data),
+		"V4-52 layer sidecar applies cleanly")
+	var restored_hist: Array = layer_restored.get_meta("encounter_history", [])
+	_assert_eq(restored_hist.size(), 2, "V4-52 restore keeps encounter_history")
+	_assert_eq(str((restored_hist[0] as Dictionary).get("node", "")), "forest_patrol_1",
+		"V4-52 restore keeps the bypassed node id")
+	_assert_eq(str((restored_hist[0] as Dictionary).get("action", "")), "bypassed",
+		"V4-52 restore keeps the action tag")
+	_assert_eq(int(layer_restored.get_meta("bypass_count", 0)), 2, "V4-52 restore keeps bypass_count")
+	# Legacy sidecar without layer fields defaults to empty history and zero count.
+	var legacy_layer: Dictionary = (layer_parser.data as Dictionary).duplicate(true)
+	legacy_layer.erase("encounter_history")
+	legacy_layer.erase("bypass_count")
+	var legacy_layer_target := GameSession.new()
+	legacy_layer_target.set_meta("encounter_history", [{"cycle": 1, "route": "x", "node": "y", "action": "bypassed"}])
+	legacy_layer_target.set_meta("bypass_count", 5)
+	_assert_true(sm.call("apply_session_snapshot", legacy_layer_target, legacy_layer),
+		"V4-52 legacy sidecar without layer fields applies")
+	_assert_eq((legacy_layer_target.get_meta("encounter_history", [0]) as Array).size(), 0,
+		"V4-52 legacy sidecar defaults history to empty")
+	_assert_eq(int(legacy_layer_target.get_meta("bypass_count", -1)), 0,
+		"V4-52 legacy sidecar defaults bypass_count to 0")
 
 
 ## R-04: art hooks are actually on disk and importable (backgrounds, node
@@ -543,6 +713,455 @@ func _test_live_ui() -> void:
 
 	main.queue_free()
 	await process_frame
+
+
+## V4-52: live encounter-layer pass over the intercity line —明牌斥候 choice
+## row, stage tripwire stop, grass bypass (charged / spotted / unaffordable /
+## gold fallback), first-strike contact, consumed-node skip and bounty highlight.
+func _test_encounter_choice_live() -> void:
+	var main: Control = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var session: GameSession = main.get("session")
+	var screens: Dictionary = main.get("screens")
+	var dungeon: Control = screens.get(&"dungeon") as Control
+	_assert_true(session != null and dungeon != null, "V4-52 live Main owns session + dungeon")
+	if session == null or dungeon == null:
+		main.queue_free()
+		return
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("_on_select_route", &"twin_city_road")
+	await process_frame
+	_assert_eq(StringName(str(session.route_id)), &"twin_city_road",
+		"V4-52 live route switched to twin_city_road")
+	var gs: Node = root.get_node_or_null("GameState")
+	var st := gs.call("get_cycle_state") as CycleStateData if gs != null else null
+	_assert_true(st != null, "V4-52 GameState autoload exposes the cycle state")
+	if st == null:
+		main.queue_free()
+		return
+	var saved_quests: Dictionary = st.quest_states.duplicate(true)
+	var saved_gold := int(st.gold)
+	st.quest_states = {}
+	session.set_meta("encounter_history", [])
+	session.set_meta("bypass_count", 0)
+	session.set_meta("last_contact_style", "")
+	session.set_supplies(4)
+	dungeon.call("set_ambush_seed", 1)
+	dungeon.call("refresh")
+	await process_frame
+	dungeon.call("reset_march_feedback")
+	await process_frame
+	var stage: DungeonStage = dungeon.get("_stage") as DungeonStage
+	_assert_true(stage != null, "V4-52 dungeon still owns its DungeonStage")
+	if stage == null:
+		st.quest_states = saved_quests
+		st.gold = saved_gold
+		main.queue_free()
+		return
+	stage.scout_detected.connect(Callable(self, "_on_live_scout_signal"))
+	stage.encounter_reached.connect(Callable(self, "_on_live_reach_signal"))
+
+	# ---- pre-expedition: fixed nodes carry no markers, forward scout does ----
+	var st_pre := dungeon.call("stage_state") as Dictionary
+	_assert_false(bool(st_pre.get("scout_marker_visible", true)),
+		"V4-52 no scout marker before the party departs")
+	var opt0 := dungeon.call("encounter_option_state") as Dictionary
+	_assert_eq(str(opt0.get("mode", "")), "fixed", "V4-52 live town node mode stays fixed")
+	_assert_false(bool(opt0.get("can_bypass", true)), "V4-52 live town node cannot be bypassed")
+	_assert_false(bool(opt0.get("choice_visible", true)), "V4-52 live choice row hidden before a scout node")
+	_assert_eq(str(opt0.get("marker", "")), "", "V4-52 live town node carries no encounter marker")
+	var s1 := dungeon.call("_node_mode_state", 1) as Dictionary
+	_assert_eq(str(s1.get("mode", "")), "scout_optional", "V4-52 live forest node is scout_optional")
+	_assert_eq(str(s1.get("encounter_id", "")), "goblin_patrol", "V4-52 live forest scout binds goblin_patrol")
+	_assert_true(bool(s1.get("can_bypass", false)), "V4-52 live forest scout can be bypassed")
+	_assert_true(bool(s1.get("bypass_affordable", false)), "V4-52 live bypass affordable with 4 supplies")
+	_assert_eq(str(s1.get("bypass_payment", "")), "supplies", "V4-52 live bypass pays supplies first")
+	_assert_eq(str(s1.get("bypass_payment_label", "")), "补给 -1", "V4-52 live bypass payment label")
+	_assert_eq(int(s1.get("bypass_gold_cost", 0)), RouteTemplates.BYPASS_GOLD_PER_SUPPLY,
+		"V4-52 live gold fallback equals 20 per supply")
+	_assert_true(str(s1.get("marker", "")).contains("⚑"), "V4-52 live scout marker is ⚑")
+	_assert_true(str(s1.get("hint", "")).contains("溟月"), "V4-52 live well-fed hint names Mingyue")
+	_assert_true(str(s1.get("hint", "")).contains("绊线"), "V4-52 live well-fed hint calls out the tripwire")
+	_assert_true(absf(float(s1.get("ambush_chance", 0.0)) - 0.12) < 0.0001,
+		"V4-52 live base ambush chance 12%")
+	_assert_true(absf(float(s1.get("ambush_chance_effective", 0.0)) - 0.08) < 0.0001,
+		"V4-52 live well-fed ambush chance 8%")
+	_assert_eq(str(s1.get("bounty_quest", "")), "bounty_goblin_chief",
+		"V4-52 live forest scout binds the goblin bounty")
+	_assert_false(bool(s1.get("bounty_active", true)), "V4-52 goblin bounty not active before acceptance")
+	var route_box := dungeon.get("_route_box") as HBoxContainer
+	var card_town := route_box.get_child(0) as Button
+	var card_forest1 := route_box.get_child(2) as Button
+	_assert_true(card_forest1 != null and card_forest1.text.contains("⚑"),
+		"V4-52 live forest card shows the ⚑ omen glyph")
+	_assert_false(card_town != null and card_town.text.contains("⚑"),
+		"V4-52 live town card shows no scout glyph")
+	_assert_true(card_forest1 != null and card_forest1.tooltip_text.contains("遇敌标记：明牌斥候"),
+		"V4-52 live forest tooltip explains the明牌斥候 marker")
+	_assert_true(card_forest1 != null and card_forest1.tooltip_text.contains("可绕行：补给 -1"),
+		"V4-52 live forest tooltip lists the bypass terms")
+
+	# ---- depart to node 0 and settle the stage on the scout stop ----
+	dungeon.call("_on_route_card_pressed", 0)
+	await process_frame
+	_assert_eq(session.current_node, 0, "V4-52 live party departs to node 0")
+	stage.advance_transition(1.0)
+	stage.advance_transition(1.0)
+	stage.advance_scroll(5.0)
+	var st_after0 := dungeon.call("stage_state") as Dictionary
+	_assert_eq(int(st_after0.get("waypoint_index", -9)), 0, "V4-52 stage settles on node 0")
+	_assert_true(bool(st_after0.get("scout_marker_visible", false)),
+		"V4-52 stage shows the scout tripwire marker ahead")
+	_assert_true(str(st_after0.get("scout_marker_text", "")).contains("溟月已标出"),
+		"V4-52 well-fed marker says Mingyue marked the tripwire")
+	_assert_true(absf(float(st_after0.get("scout_stop_distance", 0.0)) - 120.0) < 0.01,
+		"V4-52 scout stop distance is 120")
+	_assert_true(str(st_after0.get("scout_hint", "")).contains("溟月"),
+		"V4-52 well-fed stage hint names Mingyue")
+	_assert_true(_stage_has_visible_marker(stage), "V4-52 ScoutMarker node is visible ahead of the scout")
+	var opt1 := dungeon.call("encounter_option_state") as Dictionary
+	_assert_true(bool(opt1.get("choice_visible", false)),
+		"V4-52 choice row appears for the forward scout node")
+	_assert_eq(str(opt1.get("mode", "")), "scout_optional", "V4-52 choice state exposes scout_optional")
+	_assert_false(bool(opt1.get("stop_open", true)), "V4-52 choice prompt closed before the tripwire")
+	var fight_btn := dungeon.get("_scout_fight_button") as Button
+	var bypass_btn := dungeon.get("_scout_bypass_button") as Button
+	_assert_true(fight_btn != null and not fight_btn.disabled, "V4-52 first-contact button enabled at the choice row")
+	_assert_true(bypass_btn != null and not bypass_btn.disabled, "V4-52 bypass button enabled when affordable")
+	_assert_true(bypass_btn != null and bypass_btn.text.contains("绕草丛避战") and bypass_btn.text.contains("补给 -1"),
+		"V4-52 bypass button shows its supply cost")
+	var hint_lbl := dungeon.get("_scout_hint_label") as Label
+	_assert_true(hint_lbl != null and hint_lbl.text.contains("溟月"), "V4-52 choice row carries the scout hint line")
+
+	# ---- walking forward: light stop at the tripwire, no encounter_reached ----
+	_live_scout_events.clear()
+	_live_reach_events.clear()
+	_assert_true(_walk_until_scout_hold(stage), "V4-52 walking forward stops the party at the scout tripwire")
+	_assert_true(stage.is_scout_hold(), "V4-52 stage reports scout hold")
+	_assert_eq(_live_scout_events.size(), 1, "V4-52 scout_detected fires exactly once at the tripwire")
+	_assert_eq(_live_reach_events.size(), 0, "V4-52 scout stop never emits encounter_reached")
+	if _live_scout_events.size() == 1:
+		var ev := _live_scout_events[0] as Dictionary
+		_assert_eq(int(ev.get("index", -1)), 1, "V4-52 scout_detected points at the forward forest node")
+		_assert_true(str(ev.get("hint", "")).contains("溟月"), "V4-52 scout_detected carries the well-fed hint")
+	var st_hold := dungeon.call("stage_state") as Dictionary
+	_assert_true(bool(st_hold.get("scout_hold", false)), "V4-52 stage_state exposes scout_hold")
+	_assert_true(bool(st_hold.get("scout_latched", false)), "V4-52 stage_state exposes scout_latched")
+	_assert_true(str(st_hold.get("scout_marker_text", "")).contains("停步"), "V4-52 held marker text announces the stop")
+	var fb_hold := dungeon.call("march_feedback_state") as Dictionary
+	_assert_true(str(fb_hold.get("pause_bubble_text", "")).contains("斥候停步"),
+		"V4-52 scout stop raises a light pause bubble")
+	var opt_stop := dungeon.call("encounter_option_state") as Dictionary
+	_assert_true(bool(opt_stop.get("stop_open", false)), "V4-52 map opens the scout stop state")
+
+	# ---- grass bypass spotted by the scouts: no fee, still fights ----
+	var node1: Dictionary = session.dungeon_nodes[1]
+	var eff_chance := RouteTemplates.node_ambush_chance_for(node1, session.get_supplies())
+	var fail_seed := _find_ambush_seed(dungeon, eff_chance, true)
+	_assert_true(fail_seed > 0, "V4-52 found a deterministic spotted-bypass seed")
+	dungeon.call("set_ambush_seed", fail_seed)
+	var supplies_pre_fail := session.get_supplies()
+	dungeon.call("_on_scout_bypass_chosen")
+	await process_frame
+	_assert_eq(session.current_node, 1, "V4-52 spotted bypass still marches into the scout node")
+	_assert_eq(StringName(str(main.get("current_screen_id"))), &"battle", "V4-52 spotted bypass drops into battle")
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol",
+		"V4-52 spotted bypass triggers the scout encounter")
+	_assert_eq(session.get_supplies(), supplies_pre_fail - 1,
+		"V4-52 spotted bypass charges no bypass fee (only the node toll)")
+	_assert_eq(int(session.get_meta("bypass_count", 0)), 0, "V4-52 spotted bypass leaves the counter untouched")
+	_assert_true(_live_history_entry(session, "forest_patrol_1").is_empty(),
+		"V4-52 spotted bypass records no bypassed entry")
+	_assert_true(" ".join(session.event_log).contains("绕行失败"), "V4-52 spotted bypass is logged as a failed slip")
+	_assert_eq(StringName(str(session.get_meta("last_contact_style", ""))), &"",
+		"V4-52 spotted bypass does not mark the grass-bypass style")
+
+	# ---- grass bypass succeeds: fee charged, node skipped, history recorded ----
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	_reset_live_scout_run(session, dungeon, 4, true)
+	await process_frame
+	_live_scout_events.clear()
+	_live_reach_events.clear()
+	_assert_true(_walk_until_scout_hold(stage), "V4-52 second scout stop reached after the reset")
+	_assert_eq(_live_reach_events.size(), 0, "V4-52 reset scout stop still avoids encounter_reached")
+	var pass_seed := _find_ambush_seed(dungeon, eff_chance, false)
+	_assert_true(pass_seed > 0, "V4-52 found a deterministic successful-bypass seed")
+	dungeon.call("set_ambush_seed", pass_seed)
+	var supplies_pre_pass := session.get_supplies()
+	dungeon.call("_on_scout_bypass_chosen")
+	await process_frame
+	_assert_eq(session.current_node, 1, "V4-52 grass bypass advances the party onto the scout node")
+	_assert_eq(session.get_supplies(), supplies_pre_pass - 1, "V4-52 grass bypass deducts the supply cost")
+	_assert_eq(StringName(str(main.get("current_screen_id"))), &"dungeon",
+		"V4-52 grass bypass keeps the party on the map screen")
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"", "V4-52 grass bypass queues no encounter")
+	_assert_false(bool(session.battle_session_active), "V4-52 grass bypass enters no battle session")
+	_assert_eq(int(session.get_meta("bypass_count", 0)), 1, "V4-52 grass bypass bumps the sidecar bypass_count")
+	_assert_eq(StringName(str(session.get_meta("last_contact_style", ""))), &"grass_bypass",
+		"V4-52 grass bypass marks last_contact_style")
+	var hist_pass := _live_history_entry(session, "forest_patrol_1")
+	_assert_eq(str(hist_pass.get("action", "")), "bypassed", "V4-52 grass bypass records a bypassed entry")
+	_assert_eq(str(hist_pass.get("route", "")), "twin_city_road", "V4-52 history entry names the intercity route")
+	_assert_eq(int(hist_pass.get("cycle", 0)), maxi(1, int(st.cycle_number)),
+		"V4-52 history entry names the current cycle")
+	_assert_eq(str(hist_pass.get("node", "")), "forest_patrol_1", "V4-52 history entry names the bypassed node")
+	_assert_true(" ".join(session.event_log).contains("绕草丛避战"), "V4-52 grass bypass is logged")
+	_assert_true(" ".join(session.event_log).contains("队伍从草丛绕过了"),
+		"V4-52 bypassed node logs the skipped encounter")
+	var opt_bypassed := dungeon.call("encounter_option_state") as Dictionary
+	_assert_false(bool(opt_bypassed.get("choice_visible", true)),
+		"V4-52 choice row hides once the scout node is bypassed")
+	_assert_eq(int(opt_bypassed.get("bypass_count", 0)), 1,
+		"V4-52 option state mirrors the sidecar bypass_count")
+
+	# ---- a bypassed node never re-triggers when walked again (reloaded run) ----
+	_reset_live_scout_run(session, dungeon, 4, false)
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 1)
+	await process_frame
+	_assert_eq(session.current_node, 1, "V4-52 consumed scout node is still walkable")
+	_assert_eq(session.get_supplies(), 3, "V4-52 consumed node keeps its walk toll (no bypass fee)")
+	_assert_eq(StringName(str(main.get("current_screen_id"))), &"dungeon",
+		"V4-52 consumed node never re-triggers the battle screen")
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"", "V4-52 consumed node queues no encounter again")
+	_assert_true(" ".join(session.event_log).contains("本趟已绕行/击败"),
+		"V4-52 consumed node logs the pass-through")
+	_assert_eq(int(session.get_meta("bypass_count", 0)), 1,
+		"V4-52 pass-through does not double count the bypass")
+	_assert_eq(str(_live_history_entry(session, "forest_patrol_1").get("action", "")), "bypassed",
+		"V4-52 bypassed tag survives walking through the node again")
+	var box_consumed := dungeon.get("_route_box") as HBoxContainer
+	var card1_consumed := box_consumed.get_child(2) as Button
+	_assert_true(card1_consumed != null and card1_consumed.tooltip_text.contains("本趟已绕行/清理"),
+		"V4-52 consumed scout card tooltip marks the node as cleared")
+	_assert_false(card1_consumed != null and card1_consumed.text.contains("⚑"),
+		"V4-52 consumed scout card drops the ⚑ marker")
+
+	# ---- first-strike contact: normal battle, and leaving it records defeated ----
+	_reset_live_scout_run(session, dungeon, 4, true)
+	await process_frame
+	_live_scout_events.clear()
+	_live_reach_events.clear()
+	_assert_true(_walk_until_scout_hold(stage), "V4-52 third scout stop reached for the first-contact test")
+	dungeon.call("_on_scout_contact_chosen")
+	await process_frame
+	_assert_eq(session.current_node, 1, "V4-52 first contact marches into the scout node")
+	_assert_eq(StringName(str(main.get("current_screen_id"))), &"battle", "V4-52 first contact drops into battle")
+	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol",
+		"V4-52 first contact keeps the normal encounter")
+	_assert_eq(session.get_supplies(), 3, "V4-52 first contact charges only the node toll")
+	_assert_eq(StringName(str(session.get_meta("last_contact_style", ""))), &"first_strike",
+		"V4-52 first contact records the first_strike style")
+	_assert_eq(int(session.get_meta("bypass_count", 0)), 0, "V4-52 first contact is not a bypass")
+	_assert_true(_live_history_entry(session, "forest_patrol_1").is_empty(),
+		"V4-52 first contact writes no history entry yet")
+	_assert_true(" ".join(session.event_log).contains("先手接触"), "V4-52 first contact is logged")
+	main.call("show_screen", &"dungeon")
+	await process_frame
+	dungeon.call("reset_march_feedback")
+	dungeon.call("refresh")
+	await process_frame
+	dungeon.call("_on_route_card_pressed", 2)
+	await process_frame
+	_assert_eq(session.current_node, 2, "V4-52 leaving the fought scout node reaches the crossroad")
+	var hist_def := _live_history_entry(session, "forest_patrol_1")
+	_assert_eq(str(hist_def.get("action", "")), "defeated",
+		"V4-52 leaving a fought scout node records it as defeated")
+	_assert_eq(int(session.get_meta("bypass_count", 0)), 0, "V4-52 defeated tag does not bump the bypass counter")
+
+	# ---- empty larder: mild warning, bypass unaffordable, gold fallback plan ----
+	st.gold = 0
+	st.quest_states = {}
+	session.set_supplies(0)
+	dungeon.call("refresh")
+	await process_frame
+	var s3 := dungeon.call("_node_mode_state", 3) as Dictionary
+	_assert_eq(str(s3.get("mode", "")), "scout_optional", "V4-52 live second forest scout is scout_optional")
+	_assert_eq(str(s3.get("bounty_quest", "")), "bounty_smuggler_ring",
+		"V4-52 live second forest scout binds the smuggler bounty")
+	_assert_true(bool(s3.get("can_bypass", false)), "V4-52 live second forest scout stays bypassable in principle")
+	_assert_false(bool(s3.get("bypass_affordable", true)), "V4-52 live bypass unaffordable with 0 supplies and 0 gold")
+	_assert_true(str(s3.get("bypass_payment_label", "")).contains("补给不足"),
+		"V4-52 live unaffordable plan explains the shortage")
+	_assert_true(absf(float(s3.get("ambush_chance_effective", 0.0)) - 0.20) < 0.0001,
+		"V4-52 live empty larder raises the second scout ambush chance to 20%")
+	var opt3 := dungeon.call("encounter_option_state") as Dictionary
+	_assert_true(bool(opt3.get("choice_visible", false)), "V4-52 live choice row still appears without supplies")
+	_assert_false(bool(opt3.get("bypass_affordable", true)), "V4-52 live option state reports the unaffordable bypass")
+	_assert_true(str(opt3.get("hint", "")).contains("漏看伏击风险小幅上升"),
+		"V4-52 live empty larder hint is the mild warning")
+	_assert_false(str(opt3.get("hint", "")).contains("溟月"),
+		"V4-52 live empty larder hint no longer pinpoints scouts")
+	var bypass_btn2 := dungeon.get("_scout_bypass_button") as Button
+	_assert_true(bypass_btn2 != null and bypass_btn2.disabled,
+		"V4-52 live bypass button disabled when supplies and gold are short")
+	_assert_true(bypass_btn2 != null and bypass_btn2.text.contains("补给/金币不足"),
+		"V4-52 live disabled bypass button states the shortage")
+	var st_short := dungeon.call("stage_state") as Dictionary
+	_assert_true(str(st_short.get("scout_hint", "")).contains("漏看伏击风险小幅上升"),
+		"V4-52 live stage hint switches to the mild shortage warning")
+	_assert_true(str(st_short.get("scout_marker_text", "")).contains("缺粮：留意伏击"),
+		"V4-52 live stage marker notes the empty larder")
+	_assert_true(_stage_has_visible_marker(stage), "V4-52 live shortage still shows the scout marker")
+	var fb_before := int((dungeon.call("march_feedback_state") as Dictionary).get("pause_bubble_count", 0))
+	dungeon.call("_on_scout_bypass_chosen")
+	await process_frame
+	_assert_eq(session.current_node, 2, "V4-52 live unaffordable bypass leaves the party in place")
+	_assert_eq(session.get_supplies(), 0, "V4-52 live unaffordable bypass charges no supplies")
+	_assert_eq(int(st.gold), 0, "V4-52 live unaffordable bypass charges no gold")
+	_assert_eq(int(session.get_meta("bypass_count", 0)), 0, "V4-52 live unaffordable bypass records no bypass")
+	_assert_true(_live_history_entry(session, "forest_ambush_2").is_empty(),
+		"V4-52 live unaffordable bypass leaves history empty")
+	var fb_fail := dungeon.call("march_feedback_state") as Dictionary
+	_assert_true(str(fb_fail.get("pause_bubble_text", "")).contains("无法绕行"),
+		"V4-52 live unaffordable bypass raises a pause bubble")
+	_assert_true(int(fb_fail.get("pause_bubble_count", 0)) > fb_before,
+		"V4-52 live unaffordable bypass bumps the pause bubble counter")
+	_assert_true(" ".join(session.event_log).contains("无法绕行"), "V4-52 live unaffordable bypass is logged")
+	st.gold = 20
+	dungeon.call("refresh")
+	await process_frame
+	var s3_gold := dungeon.call("_node_mode_state", 3) as Dictionary
+	_assert_true(bool(s3_gold.get("bypass_affordable", false)),
+		"V4-52 live gold fallback makes the bypass affordable")
+	_assert_eq(str(s3_gold.get("bypass_payment", "")), "gold", "V4-52 live bypass plan falls back to gold")
+	_assert_eq(str(s3_gold.get("bypass_payment_label", "")), "金币 -20",
+		"V4-52 live gold fallback label names the coin cost")
+	_assert_true(bypass_btn2 != null and not bypass_btn2.disabled,
+		"V4-52 live bypass button re-enables with the gold fallback")
+	_assert_true(bypass_btn2 != null and bypass_btn2.text.contains("金币 -20"),
+		"V4-52 live bypass button shows the gold fallback")
+
+	# ---- bounty highlight: active city guild quests light up bound nodes ----
+	st.gold = 0
+	st.quest_states = {}
+	session.set_meta("encounter_history", [])
+	session.set_supplies(4)
+	dungeon.call("refresh")
+	await process_frame
+	var n1_plain := dungeon.call("_node_mode_state", 1) as Dictionary
+	_assert_false(bool(n1_plain.get("bounty_active", true)), "V4-52 bounty highlight off before acceptance")
+	_assert_eq(str(n1_plain.get("marker", "")), "⚑", "V4-52 scout marker alone before quest acceptance")
+	var n3_plain := dungeon.call("_node_mode_state", 3) as Dictionary
+	_assert_eq(str(n3_plain.get("marker", "")), "⚑", "V4-52 second scout marker alone before quest acceptance")
+	st.quest_states["bounty_goblin_chief"] = {
+		"quest_id": &"bounty_goblin_chief", "status": "active", "progress": 0, "days_left": 99,
+		"accepted_on_day": int(st.current_day),
+	}
+	dungeon.call("refresh")
+	await process_frame
+	_assert_true((dungeon.call("_active_quest_ids") as Dictionary).has("bounty_goblin_chief"),
+		"V4-52 active quest lookup reads GameState quest_states")
+	var n1_active := dungeon.call("_node_mode_state", 1) as Dictionary
+	_assert_true(bool(n1_active.get("bounty_active", false)),
+		"V4-52 scout node lights up when its bounty is active")
+	_assert_eq(str(n1_active.get("marker", "")), "⚑委", "V4-52 active bounty appends the 委 marker")
+	var n3_quiet := dungeon.call("_node_mode_state", 3) as Dictionary
+	_assert_false(bool(n3_quiet.get("bounty_active", false)), "V4-52 unrelated scout node stays unhighlighted")
+	_assert_eq(str(n3_quiet.get("marker", "")), "⚑", "V4-52 unrelated scout marker unchanged")
+	var box_q := dungeon.get("_route_box") as HBoxContainer
+	var card1_q := box_q.get_child(2) as Button
+	_assert_true(card1_q != null and card1_q.text.contains("委") and card1_q.text.contains("⚑"),
+		"V4-52 active bounty card shows both scout and commission glyphs")
+	_assert_true(card1_q != null and card1_q.tooltip_text.contains("委托") and card1_q.tooltip_text.contains("进行中"),
+		"V4-52 active bounty tooltip notes the quest is in progress")
+	st.quest_states["bounty_smuggler_ring"] = {
+		"quest_id": &"bounty_smuggler_ring", "status": "active", "progress": 0, "days_left": 99,
+		"accepted_on_day": int(st.current_day),
+	}
+	dungeon.call("refresh")
+	await process_frame
+	var n3_active := dungeon.call("_node_mode_state", 3) as Dictionary
+	_assert_true(bool(n3_active.get("bounty_active", false)),
+		"V4-52 smuggler bounty highlights forest_ambush_2")
+	_assert_true(str(n3_active.get("marker", "")).contains("委"), "V4-52 smuggler bounty appends the 委 marker")
+	var card3_q := (dungeon.get("_route_box") as HBoxContainer).get_child(6) as Button
+	_assert_true(card3_q != null and card3_q.tooltip_text.contains("委托"),
+		"V4-52 smuggler scout tooltip names its commission")
+
+	# ---- legacy route boss nodes highlight as bounty_only ----
+	_assert_true(session.set_route(&"standard_patrol", true), "V4-52 test switches to the legacy patrol route")
+	dungeon.set("_inspected_node_index", -1)
+	dungeon.call("reset_march_feedback")
+	dungeon.call("refresh")
+	await process_frame
+	var boss_state := dungeon.call("_node_mode_state", 5) as Dictionary
+	_assert_eq(str(boss_state.get("mode", "")), "bounty_only", "V4-52 legacy boss node is bounty_only")
+	_assert_false(bool(boss_state.get("can_bypass", true)), "V4-52 legacy boss node cannot be bypassed")
+	_assert_true(str(boss_state.get("marker", "")).contains("委"), "V4-52 bounty_only boss shows the 委 marker")
+	_assert_eq(str(boss_state.get("bounty_quest", "")), "bounty_goblin_chief",
+		"V4-52 legacy boss binds the goblin bounty quest")
+	_assert_eq(str(boss_state.get("mode_label", "")), "委托目标", "V4-52 bounty_only label reads 委托目标")
+	var box_boss := dungeon.get("_route_box") as HBoxContainer
+	var card_boss := box_boss.get_child(10) as Button
+	_assert_true(card_boss != null and card_boss.text.contains("委"), "V4-52 legacy boss card shows the 委 glyph")
+	_assert_true(card_boss != null and card_boss.tooltip_text.contains("遇敌标记：委托目标"),
+		"V4-52 legacy boss tooltip explains the bounty_only marker")
+
+	st.quest_states = saved_quests
+	st.gold = saved_gold
+	main.queue_free()
+	await process_frame
+
+
+func _on_live_scout_signal(node_index: int, hint: String) -> void:
+	_live_scout_events.append({"index": node_index, "hint": hint})
+
+
+func _on_live_reach_signal(node_index: int) -> void:
+	_live_reach_events.append(node_index)
+
+
+func _walk_until_scout_hold(stage: DungeonStage, max_steps: int = 8) -> bool:
+	for i in range(max_steps):
+		if stage.is_scout_hold():
+			return true
+		stage.step_direction(1)
+	return stage.is_scout_hold()
+
+
+func _find_ambush_seed(dungeon: Control, chance: float, want_ambush: bool) -> int:
+	for s in range(1, 600):
+		dungeon.call("set_ambush_seed", s)
+		if bool(dungeon.call("_roll_ambush", chance)) == want_ambush:
+			return s
+	return 0
+
+
+func _live_history_entry(session: GameSession, node_id: String) -> Dictionary:
+	var raw: Variant = session.get_meta("encounter_history", [])
+	if not (raw is Array):
+		return {}
+	for entry in raw:
+		if entry is Dictionary and str((entry as Dictionary).get("node", "")) == node_id:
+			return entry as Dictionary
+	return {}
+
+
+func _stage_has_visible_marker(stage: DungeonStage) -> bool:
+	var marker := stage.find_child("ScoutMarker", true, false) as Control
+	return marker != null and marker.visible
+
+
+## V4-52: puts the live party back at node 0 for another scout-choice branch.
+func _reset_live_scout_run(session: GameSession, dungeon: Control, supplies: int,
+		clear_history: bool = true) -> void:
+	session.current_node = 0
+	session.expedition_active = true
+	session.pending_encounter_id = &""
+	session.pending_boss_id = &""
+	session.battle_session_active = false
+	session.set_supplies(supplies)
+	if clear_history:
+		session.set_meta("encounter_history", [])
+		session.set_meta("bypass_count", 0)
+		session.set_meta("last_contact_style", "")
+	dungeon.set("_inspected_node_index", -1)
+	dungeon.call("reset_march_feedback")
+	dungeon.call("refresh")
 
 
 ## V4-37: the dungeon UI owns no lighting overlay any more — the darkness vignette

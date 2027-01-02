@@ -18,6 +18,10 @@
       "name": "哥布林遭遇战",
       "kind": "normal",
       "biome": "cavern",
+      "encounter_mode": "scout_optional",
+      "can_bypass": true,
+      "bypass_supply_cost": 1,
+      "ambush_chance": 0.12,
       "description": "默认回归基准：沿用原始 3 只哥布林数值、站位与三处地形，所有既有测试以此为准。",
       "terrain": [
         {"cell": [3, 0], "type": "cover"},
@@ -35,6 +39,10 @@
       "name": "哨所·盾卫阵",
       "kind": "normal",
       "biome": "palissade",
+      "encounter_mode": "fixed",
+      "can_bypass": false,
+      "bypass_supply_cost": 0,
+      "ambush_chance": 0.0,
       "description": "前排盾卫据守掩体堵住中路，后排投石手在墙后远程压制；需先破盾或绕侧。",
       "terrain": [
         {"cell": [4, 0], "type": "cover"},
@@ -53,6 +61,10 @@
       "name": "崖径游击",
       "kind": "normal",
       "biome": "crag",
+      "encounter_mode": "scout_optional",
+      "can_bypass": true,
+      "bypass_supply_cost": 1,
+      "ambush_chance": 0.15,
       "description": "狭窄崖径布满尖刺与掩体，投石手与斥候高速抢拍，考验站位与回复节奏。",
       "terrain": [
         {"cell": [3, 0], "type": "hazard_spike"},
@@ -71,6 +83,10 @@
       "name": "深渊读经队",
       "kind": "normal",
       "biome": "abyss_camp",
+      "encounter_mode": "fixed",
+      "can_bypass": false,
+      "bypass_supply_cost": 0,
+      "ambush_chance": 0.0,
       "description": "盾卫在前排举盾掩护，两名咒术师在后排低速读条蓄力，不打断会被高攻重创。",
       "terrain": [
         {"cell": [4, 1], "type": "cover"},

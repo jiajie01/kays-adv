@@ -17,6 +17,26 @@ const SHRINE_NODE_INDEX: int = 4
 const BOSS_NODE_INDEX: int = 5
 const EXIT_NODE_INDEX: int = 6
 
+## V4-52: lightweight encounter modes for the intercity exploration layer.
+## fixed           — unavoidable encounter when the node is reached.
+## scout_optional  —明牌斥候/路边伏击：可先手接触，也可花少量补给/金币绕行。
+## bounty_only     — 城邦公会委托绑定的精英/头目节点（委托激活时高亮）。
+const ENCOUNTER_MODES: PackedStringArray = ["fixed", "scout_optional", "bounty_only"]
+const ENCOUNTER_MODE_FIXED: StringName = &"fixed"
+const ENCOUNTER_MODE_SCOUT_OPTIONAL: StringName = &"scout_optional"
+const ENCOUNTER_MODE_BOUNTY_ONLY: StringName = &"bounty_only"
+## Supplies at or above this line count as "well fed": scouts are pointed out
+## early and the bypass ambush chance drops slightly.
+const SCOUT_SUPPLY_COMFORT: int = 2
+const AMBUSH_COMFORT_RELIEF: float = 0.04
+const AMBUSH_SHORTAGE_STEP: float = 0.05
+const AMBUSH_CHANCE_MIN: float = 0.02
+const AMBUSH_CHANCE_MAX: float = 0.25
+const DEFAULT_AMBUSH_CHANCE: float = 0.12
+const DEFAULT_SCOUT_BYPASS_COST: int = 1
+## Paying with Meta gold when supplies run dry: 1 supply = 20 gold.
+const BYPASS_GOLD_PER_SUPPLY: int = 20
+
 ## V4-13: fixed twin-city intercity main line (city A -> forest -> city B).
 ## V4-21: the cave side branch at the crossroad is now open (locked=false) and
 ## carries its own battle/treasure/battle node sequence (branch_nodes).
@@ -49,12 +69,12 @@ const TEMPLATES: Dictionary = {
 		"description": "委托巡逻路线：哥布林走廊 → 营火 → 哨所 → 密室 → 战前恢复点 → 守望者",
 		"recommended_quest": &"bounty_goblin_chief",
 		"nodes": [
-			{"kind": &"battle", "label": "走廊·遭遇"},
+			{"kind": &"battle", "label": "走廊·遭遇", "encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0},
 			{"kind": &"camp", "label": "营火·休整"},
-			{"kind": &"battle", "label": "哨所·守卫", "encounter_id": &"shield_outpost"},
+			{"kind": &"battle", "label": "哨所·守卫", "encounter_id": &"shield_outpost", "encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0},
 			{"kind": &"treasure", "label": "密室·补给", "item_id": &"calm_incense"},
 			{"kind": &"shrine", "label": "战前·恢复点"},
-			{"kind": &"boss", "label": "深处·守望者"},
+			{"kind": &"boss", "label": "深处·守望者", "encounter_mode": "bounty_only", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0, "bounty_quest": &"bounty_goblin_chief"},
 			{"kind": &"exit", "label": "出口·返回据点"},
 		],
 	},
@@ -64,12 +84,12 @@ const TEMPLATES: Dictionary = {
 		"description": "勘测委托路线：崖径遭遇较少正面战，密室备有补给药，适合轻装探索",
 		"recommended_quest": &"survey_ruins",
 		"nodes": [
-			{"kind": &"battle", "label": "走廊·遭遇"},
+			{"kind": &"battle", "label": "走廊·遭遇", "encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0},
 			{"kind": &"camp", "label": "营火·休整"},
-			{"kind": &"battle", "label": "崖径·斥候", "encounter_id": &"crag_skirmishers"},
+			{"kind": &"battle", "label": "崖径·斥候", "encounter_id": &"crag_skirmishers", "encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0},
 			{"kind": &"treasure", "label": "密室·补给", "item_id": &"healing_draught"},
 			{"kind": &"shrine", "label": "战前·恢复点"},
-			{"kind": &"boss", "label": "深处·守望者"},
+			{"kind": &"boss", "label": "深处·守望者", "encounter_mode": "bounty_only", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0, "bounty_quest": &"survey_ruins"},
 			{"kind": &"exit", "label": "出口·返回据点"},
 		],
 	},
@@ -79,12 +99,12 @@ const TEMPLATES: Dictionary = {
 		"description": "危机/主线路线：咒术师与盾卫把关，密室藏有跨轮回遗物深渊护符",
 		"recommended_quest": &"main_abyss_gate",
 		"nodes": [
-			{"kind": &"battle", "label": "前庭·咒术", "encounter_id": &"abyss_cult"},
+			{"kind": &"battle", "label": "前庭·咒术", "encounter_id": &"abyss_cult", "encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0},
 			{"kind": &"camp", "label": "营火·休整"},
-			{"kind": &"battle", "label": "哨所·守卫", "encounter_id": &"shield_outpost"},
+			{"kind": &"battle", "label": "哨所·守卫", "encounter_id": &"shield_outpost", "encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0},
 			{"kind": &"treasure", "label": "密室·遗物", "item_id": &"abyss_amulet"},
 			{"kind": &"shrine", "label": "战前·恢复点"},
-			{"kind": &"boss", "label": "深处·守望者"},
+			{"kind": &"boss", "label": "深处·守望者", "encounter_mode": "bounty_only", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0, "bounty_quest": &"main_abyss_gate"},
 			{"kind": &"exit", "label": "出口·返回据点"},
 		],
 	},
@@ -100,12 +120,16 @@ const TEMPLATES: Dictionary = {
 		"nodes": [
 			{"id": &"city_a_depart", "kind": &"town", "label": "城邦A·晨风哨站", "bg": "bg_town_a",
 				"supplies": 0, "town_id": &"city_a", "departure": true,
+				"encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0,
 				"omen": "整备出发：检查补给与委托"},
 			{"id": &"forest_patrol_1", "kind": &"battle", "label": "林间小径·巡逻", "bg": "bg_forest_1",
 				"supplies": 1, "encounter_id": &"goblin_patrol",
-				"omen": "林间有哥布林巡逻的足迹"},
+				"encounter_mode": "scout_optional", "can_bypass": true, "bypass_supply_cost": 1, "ambush_chance": 0.12,
+				"bounty_quest": &"bounty_goblin_chief",
+				"omen": "林间有哥布林巡逻的足迹（明牌斥候·可绕行）"},
 			{"id": &"crossroad_clearing", "kind": &"crossroad", "label": "岔路空地·洞穴支线", "bg": "bg_crossroad",
 				"supplies": 1,
+				"encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0,
 				"side_branch": {"id": &"cave_detour", "label": "洞穴支线", "bg": "bg_cave",
 					"preview_bg": "bg_cave", "locked": false, "unlock_hint": "洞穴支线已开放：岔路空地即可进入",
 					"cave_preview": {
@@ -117,20 +141,27 @@ const TEMPLATES: Dictionary = {
 					"branch_nodes": [
 						{"id": &"cave_gate", "kind": &"battle", "label": "洞穴入口·穴居巡逻", "bg": "bg_cave",
 							"supplies": 1, "encounter_id": &"goblin_patrol",
-							"omen": "洞口传来穴居哥布林的低吼"},
+							"encounter_mode": "scout_optional", "can_bypass": true, "bypass_supply_cost": 1, "ambush_chance": 0.10,
+							"bounty_quest": &"followup_ruin_echo",
+							"omen": "洞口传来穴居哥布林的低吼（明牌斥候·可绕行）"},
 						{"id": &"cave_depth", "kind": &"treasure", "label": "洞穴深处·晶簇", "bg": "bg_cave",
 							"supplies": 0, "item_id": &"healing_draught",
+							"encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0,
 							"omen": "晶簇之间散落着旅人遗留的补给"},
 						{"id": &"cave_exit", "kind": &"battle", "label": "洞穴出口·斥候游袭", "bg": "bg_cave",
 							"supplies": 1, "encounter_id": &"crag_skirmishers",
-							"omen": "出口附近有崖径斥候埋伏的痕迹"},
+							"encounter_mode": "scout_optional", "can_bypass": true, "bypass_supply_cost": 1, "ambush_chance": 0.15,
+							"omen": "出口附近有崖径斥候埋伏的痕迹（明牌斥候·可绕行）"},
 					]},
 				"omen": "岔路深处有洞穴入口（支线已开放）"},
 			{"id": &"forest_ambush_2", "kind": &"battle", "label": "林间小径·游袭", "bg": "bg_forest_2",
 				"supplies": 1, "encounter_id": &"crag_skirmishers",
-				"omen": "崖径斥候在林间游走"},
+				"encounter_mode": "scout_optional", "can_bypass": true, "bypass_supply_cost": 1, "ambush_chance": 0.15,
+				"bounty_quest": &"bounty_smuggler_ring",
+				"omen": "崖径斥候在草丛后拉起了绊线（明牌斥候·可绕行）"},
 			{"id": &"city_b_arrive", "kind": &"town", "label": "城邦B·灰岩城", "bg": "bg_town_b",
 				"supplies": 0, "town_id": &"city_b", "arrival": true,
+				"encounter_mode": "fixed", "can_bypass": false, "bypass_supply_cost": 0, "ambush_chance": 0.0,
 				"omen": "城墙灯火可见：抵达城邦B"},
 		],
 	},
@@ -155,6 +186,9 @@ static func route_label(route_id: StringName) -> String:
 ## R-01: nodes_for normalizes every node to the canonical contract —
 ## id / type / label / bg_key / supplies_cost — while keeping the legacy
 ## kind / bg / supplies keys for backwards compatibility.
+## V4-52: encounter layer fields (encounter_mode / can_bypass /
+## bypass_supply_cost / ambush_chance / bounty_quest) are normalized too, with
+## data/encounters/encounters.json supplying the per-encounter defaults.
 static func nodes_for(route_id: StringName) -> Array[Dictionary]:
 	var tpl := get_template(route_id)
 	if tpl.is_empty():
@@ -167,11 +201,52 @@ static func nodes_for(route_id: StringName) -> Array[Dictionary]:
 			var d := (node as Dictionary).duplicate(true)
 			if str(d.get("id", "")).is_empty():
 				d["id"] = "%s_%02d" % [String(route_id), idx]
-			d["type"] = str(d.get("type", d.get("kind", "")))
-			d["bg_key"] = str(d.get("bg_key", d.get("bg", "")))
-			d["supplies_cost"] = int(d.get("supplies_cost", d.get("supplies", 0)))
+			_normalize_node_fields(d)
 			out.append(d)
 	return out
+
+
+static var _encounter_defaults_cache: Dictionary = {}
+
+
+## V4-52: per-encounter encounter-layer defaults read from the raw JSON table
+## (encounter_mode / can_bypass / bypass_supply_cost / ambush_chance). Extra
+## keys are ignored by EncounterTable.validate, so the encounter contract stays.
+static func _encounter_defaults(encounter_id: StringName) -> Dictionary:
+	if _encounter_defaults_cache.is_empty():
+		var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/encounters/encounters.json"))
+		if raw is Dictionary:
+			for entry in (raw as Dictionary).get("encounters", []):
+				if entry is Dictionary:
+					_encounter_defaults_cache[StringName(str((entry as Dictionary).get("id", "")))] = entry
+	var entry_var: Variant = _encounter_defaults_cache.get(encounter_id, {})
+	return entry_var if entry_var is Dictionary else {}
+
+
+static func _normalize_node_fields(d: Dictionary) -> void:
+	d["type"] = str(d.get("type", d.get("kind", "")))
+	d["bg_key"] = str(d.get("bg_key", d.get("bg", "")))
+	d["supplies_cost"] = int(d.get("supplies_cost", d.get("supplies", 0)))
+	var enc_defaults: Dictionary = {}
+	var enc_id := StringName(str(d.get("encounter_id", "")))
+	if enc_id != &"":
+		enc_defaults = _encounter_defaults(enc_id)
+	var kind := StringName(str(d.get("kind", d.get("type", ""))))
+	var mode_raw := str(d.get("encounter_mode", enc_defaults.get("encounter_mode", "")))
+	if mode_raw.is_empty():
+		mode_raw = String(ENCOUNTER_MODE_BOUNTY_ONLY if kind == &"boss" else ENCOUNTER_MODE_FIXED)
+	if not ENCOUNTER_MODES.has(mode_raw):
+		mode_raw = String(ENCOUNTER_MODE_FIXED)
+	d["encounter_mode"] = mode_raw
+	var default_bypass := mode_raw == String(ENCOUNTER_MODE_SCOUT_OPTIONAL)
+	d["can_bypass"] = bool(d.get("can_bypass", enc_defaults.get("can_bypass", default_bypass)))
+	var default_cost := 0
+	if bool(d["can_bypass"]):
+		default_cost = int(enc_defaults.get("bypass_supply_cost", DEFAULT_SCOUT_BYPASS_COST))
+	d["bypass_supply_cost"] = maxi(0, int(d.get("bypass_supply_cost", default_cost)))
+	var default_chance := DEFAULT_AMBUSH_CHANCE if mode_raw == String(ENCOUNTER_MODE_SCOUT_OPTIONAL) else 0.0
+	d["ambush_chance"] = clampf(float(d.get("ambush_chance", enc_defaults.get("ambush_chance", default_chance))),
+		0.0, AMBUSH_CHANCE_MAX)
 
 
 ## ---------- R-01: canonical node field accessors (legacy-key tolerant) ----------
@@ -218,6 +293,30 @@ static func validate(route_id: StringName, template_override: Dictionary = {}) -
 			return &"invalid_node_kind_or_label"
 		if d.has("item_id") and not ItemCatalog.is_valid_item(StringName(str(d["item_id"]))):
 			return &"invalid_node_item"
+		var enc_reason := _validate_encounter_fields(d)
+		if enc_reason != &"":
+			return enc_reason
+	return &""
+
+
+## V4-52: encounter layer fields are optional (legacy templates normalize to
+## fixed), but when present each must be well-typed and in range.
+static func _validate_encounter_fields(d: Dictionary) -> StringName:
+	if d.has("encounter_mode"):
+		if not ENCOUNTER_MODES.has(str(d["encounter_mode"])):
+			return &"invalid_encounter_mode"
+	if d.has("can_bypass") and not (d["can_bypass"] is bool):
+		return &"invalid_can_bypass"
+	if d.has("bypass_supply_cost"):
+		var c = d["bypass_supply_cost"]
+		if not (c is int or c is float) or int(c) < 0 or int(c) > 9:
+			return &"invalid_bypass_cost"
+	if d.has("ambush_chance"):
+		var a = d["ambush_chance"]
+		if not (a is int or a is float) or float(a) < 0.0 or float(a) > AMBUSH_CHANCE_MAX:
+			return &"invalid_ambush_chance"
+	if d.has("bounty_quest") and not QuestCatalog.has_quest(StringName(str(d["bounty_quest"]))):
+		return &"invalid_bounty_quest"
 	return &""
 
 
@@ -252,6 +351,9 @@ static func _validate_intercity(tpl: Dictionary) -> StringName:
 			var eid := StringName(str(d["encounter_id"]))
 			if eid == &"" or not EncounterTable.list_ids().has(eid):
 				return &"invalid_node_encounter"
+		var enc_reason2 := _validate_encounter_fields(d)
+		if enc_reason2 != &"":
+			return enc_reason2
 		if kind == &"crossroad" and not d.has("side_branch"):
 			return &"invalid_side_branch"
 		if d.has("side_branch"):
@@ -323,6 +425,9 @@ static func _validate_side_branch(raw: Variant) -> StringName:
 					return &"invalid_branch_nodes"
 			if bn.has("item_id") and not ItemCatalog.is_valid_item(StringName(str(bn["item_id"]))):
 				return &"invalid_branch_nodes"
+			var bn_enc := _validate_encounter_fields(bn)
+			if bn_enc != &"":
+				return bn_enc
 	return &""
 
 
@@ -413,9 +518,7 @@ static func side_branch_nodes(route_id: StringName, node_index: int = 2) -> Arra
 			var d := (node as Dictionary).duplicate(true)
 			if str(d.get("id", "")).is_empty():
 				d["id"] = "%s_branch_%02d" % [String(route_id), idx]
-			d["type"] = str(d.get("type", d.get("kind", "")))
-			d["bg_key"] = str(d.get("bg_key", d.get("bg", "")))
-			d["supplies_cost"] = int(d.get("supplies_cost", d.get("supplies", 0)))
+			_normalize_node_fields(d)
 			out.append(d)
 	return out
 
@@ -445,6 +548,85 @@ static func spliced_nodes(route_id: StringName, node_index: int, take_branch: bo
 ## supplies). Reads the canonical supplies_cost first, legacy supplies second.
 static func node_supplies_cost(node: Dictionary) -> int:
 	return maxi(0, int(node.get("supplies_cost", node.get("supplies", 0))))
+
+
+## ---------- V4-52: encounter layer accessors ----------
+
+
+static func node_encounter_mode(node: Dictionary) -> StringName:
+	var raw := str(node.get("encounter_mode", ""))
+	if raw.is_empty():
+		var kind := StringName(str(node.get("kind", node.get("type", ""))))
+		raw = String(ENCOUNTER_MODE_BOUNTY_ONLY if kind == &"boss" else ENCOUNTER_MODE_FIXED)
+	if not ENCOUNTER_MODES.has(raw):
+		return ENCOUNTER_MODE_FIXED
+	return StringName(raw)
+
+
+static func node_can_bypass(node: Dictionary) -> bool:
+	if node.has("can_bypass"):
+		return bool(node["can_bypass"])
+	return node_encounter_mode(node) == ENCOUNTER_MODE_SCOUT_OPTIONAL
+
+
+static func node_bypass_cost(node: Dictionary) -> int:
+	return maxi(0, int(node.get("bypass_supply_cost", 0)))
+
+
+## Gold alternative when supplies cannot cover the bypass (Meta currency).
+static func bypass_gold_cost(node: Dictionary) -> int:
+	var cost := node_bypass_cost(node)
+	if cost <= 0:
+		return 0
+	return cost * BYPASS_GOLD_PER_SUPPLY
+
+
+static func node_ambush_chance(node: Dictionary) -> float:
+	return clampf(float(node.get("ambush_chance", 0.0)), 0.0, AMBUSH_CHANCE_MAX)
+
+
+## Effective ambush risk for a bypass attempt: a well-fed party (supplies at or
+## above SCOUT_SUPPLY_COMFORT) spots the tripwires and lowers the chance a
+## little; an empty larder raises it slightly. Never a lethal penalty.
+static func node_ambush_chance_for(node: Dictionary, supplies: int) -> float:
+	var base := node_ambush_chance(node)
+	if base <= 0.0:
+		return 0.0
+	var adjusted := base
+	if supplies >= SCOUT_SUPPLY_COMFORT:
+		adjusted -= AMBUSH_COMFORT_RELIEF
+	elif supplies <= 0:
+		adjusted += AMBUSH_SHORTAGE_STEP
+	return clampf(adjusted, AMBUSH_CHANCE_MIN, AMBUSH_CHANCE_MAX)
+
+
+static func node_bounty_quest(node: Dictionary) -> StringName:
+	return StringName(str(node.get("bounty_quest", "")))
+
+
+static func encounter_mode_label(mode: StringName) -> String:
+	match mode:
+		ENCOUNTER_MODE_SCOUT_OPTIONAL:
+			return "明牌斥候"
+		ENCOUNTER_MODE_BOUNTY_ONLY:
+			return "委托目标"
+		_:
+			return "固定遇敌"
+
+
+## Supply-aware scout line shown at the forest stop / in the map console.
+## Enough rice: Mingyue calls out the scout tripwires. Empty larder: only the
+## mild "漏看伏击风险小幅上升" reminder — never a punitive wipe.
+static func scout_supply_hint(_node: Dictionary, supplies: int) -> String:
+	if supplies >= SCOUT_SUPPLY_COMFORT:
+		return "溟月：白饭管够，前方树影里的斥候绊线看得一清二楚，可先手也可绕草丛。"
+	if supplies <= 0:
+		return "缺粮：漏看伏击风险小幅上升，多留意路边绊线，可先手也可绕草丛。"
+	return "溟月：前方有斥候游走，可先手接触或绕草丛避战。"
+
+
+static func scout_hint_for_supplies(supplies: int) -> String:
+	return scout_supply_hint({}, supplies)
 
 
 ## Quest-driven route selection by currently active quest states (pure read).

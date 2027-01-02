@@ -68,6 +68,15 @@ var _side_choice_row: HBoxContainer
 var _main_road_chosen: bool = false
 var _inspected_node_index: int = -1
 
+## V4-52:明牌斥候 choice row (first contact vs grass bypass) + the stop state
+## raised by the stage's scout_detected signal.
+var _scout_choice_row: HBoxContainer
+var _scout_hint_label: Label
+var _scout_fight_button: Button
+var _scout_bypass_button: Button
+var _scout_stop_open: bool = false
+var _scout_stop_node: int = -1
+
 ## V4-13: one march counter per committed business step plus one-line pause cues.
 var _parallax_steps: int = 0
 var _pause_bubble_count: int = 0
@@ -160,6 +169,8 @@ func _ready() -> void:
 	stage_frame.add_child(_stage)
 	if not _stage.encounter_reached.is_connected(_on_stage_encounter_reached):
 		_stage.encounter_reached.connect(_on_stage_encounter_reached)
+	if not _stage.scout_detected.is_connected(_on_stage_scout_detected):
+		_stage.scout_detected.connect(_on_stage_scout_detected)
 	_stage.resized.connect(_on_stage_resized)
 
 	# ---- lower band: left action/supply/log console + right branch fork graph ----
@@ -264,6 +275,39 @@ func _ready() -> void:
 	_side_choice_row.visible = false
 	column.add_child(_side_choice_row)
 
+	# V4-52:明牌斥候 stop choices — first contact (normal battle) or grass bypass.
+	_scout_choice_row = HBoxContainer.new()
+	_scout_choice_row.name = "ScoutChoiceRow"
+	_scout_choice_row.add_theme_constant_override("separation", 4)
+	_scout_choice_row.visible = false
+	column.add_child(_scout_choice_row)
+	_scout_hint_label = Label.new()
+	_scout_hint_label.name = "ScoutHintLabel"
+	_scout_hint_label.add_theme_font_size_override("font_size", 11)
+	_scout_hint_label.add_theme_color_override("font_color", HUD_BRASS.lightened(0.35))
+	_scout_hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_scout_hint_label.clip_text = true
+	_scout_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_scout_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scout_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scout_choice_row.add_child(_scout_hint_label)
+	_scout_fight_button = Button.new()
+	_scout_fight_button.name = "ScoutFightButton"
+	_scout_fight_button.text = "先手接触"
+	_scout_fight_button.add_theme_font_size_override("font_size", 11)
+	_scout_fight_button.pressed.connect(_on_scout_contact_chosen)
+	_scout_fight_button.focus_mode = Control.FOCUS_NONE
+	_scout_choice_row.add_child(_scout_fight_button)
+	_style_hud_button(_scout_fight_button, "primary")
+	_scout_bypass_button = Button.new()
+	_scout_bypass_button.name = "ScoutBypassButton"
+	_scout_bypass_button.text = "绕草丛避战"
+	_scout_bypass_button.add_theme_font_size_override("font_size", 11)
+	_scout_bypass_button.pressed.connect(_on_scout_bypass_chosen)
+	_scout_bypass_button.focus_mode = Control.FOCUS_NONE
+	_scout_choice_row.add_child(_scout_bypass_button)
+	_style_hud_button(_scout_bypass_button, "accent")
+
 	_log_label = UiBuilder.add_label(column, "", 11, HUD_BRASS.lightened(0.35))
 	_log_label.name = "ExploreLog"
 	_log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -341,7 +385,315 @@ func _on_stage_encounter_reached(node_index: int) -> void:
 		_stage.refresh_stage(session.roster, session.dungeon_nodes, session.current_node, _encounter_cue())
 
 
-## Active town follows the town node underfoot first, then stationed town id.
+## ---------- V4-52: encounter layer (modes / bypass / bounty / history) ----------
+
+
+## Feeds the stage its scout context: current supplies (hint tone), the node ids
+## already bypassed or cleared in this run (their tripwires never fire again)
+## and the supply-aware hint line for the forward node.
+func _sync_stage_scout_context() -> void:
+	if _stage == null or session == null:
+		return
+	var hint := ""
+	var idx := session.current_node + 1
+	if idx >= 0 and idx < session.dungeon_nodes.size():
+		var node: Dictionary = session.dungeon_nodes[idx]
+		if RouteTemplates.node_encounter_mode(node) == RouteTemplates.ENCOUNTER_MODE_SCOUT_OPTIONAL:
+			hint = RouteTemplates.scout_supply_hint(node, session.get_supplies())
+	_stage.set_scout_context(session.get_supplies(), _consumed_node_ids(), hint)
+
+
+## Stage stopped the party at a scout tripwire: raise the light choice prompt.
+func _on_stage_scout_detected(node_index: int, hint: String) -> void:
+	if session == null or not is_visible_in_tree():
+		return
+	if node_index != session.current_node + 1:
+		return
+	if not _node_index_bypassable(node_index):
+		if _stage != null:
+			_stage.release_scout_hold()
+		return
+	_scout_stop_open = true
+	_scout_stop_node = node_index
+	_trigger_pause_bubble("斥候停步：%s" % hint)
+	_refresh_all(false)
+
+
+func _current_cycle_number() -> int:
+	var st: CycleStateData = GameState.get_cycle_state()
+	return maxi(1, int(st.cycle_number)) if st != null else 1
+
+
+func _encounter_history() -> Array:
+	if session == null:
+		return []
+	var raw: Variant = session.get_meta("encounter_history", [])
+	return raw as Array if raw is Array else []
+
+
+func _encounter_entry_for(node_id: String) -> Dictionary:
+	if session == null or node_id.is_empty():
+		return {}
+	var cycle := _current_cycle_number()
+	var route := str(session.route_id)
+	for entry in _encounter_history():
+		if entry is Dictionary:
+			var d := entry as Dictionary
+			if int(d.get("cycle", 0)) == cycle and str(d.get("route", "")) == route \
+					and str(d.get("node", "")) == node_id:
+				return d
+	return {}
+
+
+func _node_consumed(node_id: String) -> bool:
+	return not _encounter_entry_for(node_id).is_empty()
+
+
+## Node ids already bypassed or cleared this cycle on the active route.
+func _consumed_node_ids() -> Array:
+	var out: Array = []
+	if session == null:
+		return out
+	var cycle := _current_cycle_number()
+	var route := str(session.route_id)
+	for entry in _encounter_history():
+		if entry is Dictionary:
+			var d := entry as Dictionary
+			if int(d.get("cycle", 0)) == cycle and str(d.get("route", "")) == route:
+				var nid := str(d.get("node", ""))
+				if not nid.is_empty() and not out.has(nid):
+					out.append(nid)
+	return out
+
+
+## Records a bypassed / defeated encounter in the Cycle Local history carried by
+## the session (serialized into the session.json sidecar by SaveManager).
+func _record_encounter_resolution(node_id: String, action: String) -> bool:
+	if session == null or node_id.is_empty():
+		return false
+	var cycle := _current_cycle_number()
+	var route := str(session.route_id)
+	var hist: Array = _encounter_history().duplicate(true)
+	for entry in hist:
+		if entry is Dictionary:
+			var d := entry as Dictionary
+			if int(d.get("cycle", 0)) == cycle and str(d.get("route", "")) == route \
+					and str(d.get("node", "")) == node_id:
+				if action == "bypassed" and str(d.get("action", "")) != "bypassed":
+					d["action"] = "bypassed"
+					session.set_meta("encounter_history", hist)
+					session.set_meta("bypass_count", int(session.get_meta("bypass_count", 0)) + 1)
+					return true
+				return false
+	hist.append({"cycle": cycle, "route": route, "node": node_id, "action": action})
+	session.set_meta("encounter_history", hist)
+	if action == "bypassed":
+		session.set_meta("bypass_count", int(session.get_meta("bypass_count", 0)) + 1)
+	return true
+
+
+func _bypass_plan(node: Dictionary) -> Dictionary:
+	var cost := RouteTemplates.node_bypass_cost(node)
+	if cost <= 0:
+		return {"ok": true, "kind": "free", "amount": 0, "supplies": 0, "gold": 0, "label": "免费绕行"}
+	var supplies := session.get_supplies() if session != null else 0
+	if supplies >= cost:
+		return {"ok": true, "kind": "supplies", "amount": cost, "supplies": cost, "gold": 0,
+			"label": "补给 -%d" % cost}
+	var gold_cost := RouteTemplates.bypass_gold_cost(node)
+	var st: CycleStateData = GameState.get_cycle_state()
+	var gold := int(st.gold) if st != null else 0
+	if gold_cost > 0 and gold >= gold_cost:
+		return {"ok": true, "kind": "gold", "amount": gold_cost, "supplies": 0, "gold": gold_cost,
+			"label": "金币 -%d" % gold_cost}
+	return {"ok": false, "kind": "", "amount": 0, "supplies": 0, "gold": 0,
+		"label": "补给不足（需 %d 或 %d 金币）" % [cost, gold_cost]}
+
+
+func _apply_bypass_payment(plan: Dictionary) -> void:
+	if session == null or not bool(plan.get("ok", false)):
+		return
+	var kind := str(plan.get("kind", ""))
+	if kind == "supplies":
+		session.set_supplies(session.get_supplies() - int(plan.get("amount", 0)))
+	elif kind == "gold":
+		var st: CycleStateData = GameState.get_cycle_state()
+		if st != null:
+			st.gold = maxi(0, int(st.gold) - int(plan.get("amount", 0)))
+
+
+## A bypassable forward node: battle/boss, mode scout_optional, can_bypass, not
+## already consumed this cycle.
+func _node_index_bypassable(index: int) -> bool:
+	if session == null or index < 0 or index >= session.dungeon_nodes.size():
+		return false
+	var node: Dictionary = session.dungeon_nodes[index]
+	var kind := StringName(str(node.get("kind", node.get("type", ""))))
+	if kind != &"battle" and kind != &"boss":
+		return false
+	if RouteTemplates.node_encounter_mode(node) != RouteTemplates.ENCOUNTER_MODE_SCOUT_OPTIONAL:
+		return false
+	if not RouteTemplates.node_can_bypass(node):
+		return false
+	return not _node_consumed(str(node.get("id", "")))
+
+
+func _active_quest_ids() -> Dictionary:
+	var out := {}
+	var st: CycleStateData = GameState.get_cycle_state()
+	if st == null:
+		return out
+	for key in st.quest_states.keys():
+		var entry: Variant = st.quest_states[key]
+		if not (entry is Dictionary):
+			continue
+		var d := entry as Dictionary
+		if str(d.get("status", "")) != "active":
+			continue
+		var qid := str(d.get("quest_id", key))
+		if not qid.is_empty():
+			out[qid] = true
+	return out
+
+
+func _node_bounty_active(node: Dictionary) -> bool:
+	var qid := RouteTemplates.node_bounty_quest(node)
+	if qid == &"":
+		return false
+	return _active_quest_ids().has(String(qid))
+
+
+## Read-only encounter-layer snapshot for a node (UI + headless assertions).
+func _node_mode_state(index: int) -> Dictionary:
+	if session == null or index < 0 or index >= session.dungeon_nodes.size():
+		return {}
+	var node: Dictionary = session.dungeon_nodes[index]
+	var mode := RouteTemplates.node_encounter_mode(node)
+	var kind := StringName(str(node.get("kind", "")))
+	var hostile := kind == &"battle" or kind == &"boss"
+	var nid := str(node.get("id", ""))
+	var consumed := _node_consumed(nid)
+	var bypassable := _node_index_bypassable(index)
+	var plan := _bypass_plan(node) if bypassable else {"ok": false, "kind": "", "amount": 0, "label": ""}
+	var supplies := session.get_supplies()
+	var bounty_active := _node_bounty_active(node)
+	var marker := ""
+	if hostile and not consumed:
+		if mode == RouteTemplates.ENCOUNTER_MODE_SCOUT_OPTIONAL and RouteTemplates.node_can_bypass(node):
+			marker += "⚑"
+		if mode == RouteTemplates.ENCOUNTER_MODE_BOUNTY_ONLY or bounty_active:
+			marker += "委"
+	return {
+		"index": index,
+		"id": nid,
+		"label": str(node.get("label", "")),
+		"omen": str(node.get("omen", "")),
+		"kind": str(kind),
+		"mode": str(mode),
+		"mode_label": RouteTemplates.encounter_mode_label(mode),
+		"encounter_id": str(node.get("encounter_id", "")),
+		"can_bypass": bypassable,
+		"bypass_cost": RouteTemplates.node_bypass_cost(node),
+		"bypass_gold_cost": RouteTemplates.bypass_gold_cost(node),
+		"bypass_affordable": bool(plan.get("ok", false)),
+		"bypass_payment": str(plan.get("kind", "")),
+		"bypass_payment_label": str(plan.get("label", "")),
+		"ambush_chance": RouteTemplates.node_ambush_chance(node),
+		"ambush_chance_effective": RouteTemplates.node_ambush_chance_for(node, supplies),
+		"consumed": consumed,
+		"bounty_quest": str(RouteTemplates.node_bounty_quest(node)),
+		"bounty_active": bounty_active,
+		"marker": marker,
+		"hint": RouteTemplates.scout_supply_hint(node, supplies) if mode == RouteTemplates.ENCOUNTER_MODE_SCOUT_OPTIONAL else "",
+	}
+
+
+## Encounter-layer state for the forward node; headless tests use this seam.
+func encounter_option_state() -> Dictionary:
+	if session == null:
+		return {}
+	var idx := session.current_node + 1
+	var state := _node_mode_state(idx)
+	if state.is_empty():
+		state = {"index": idx, "mode": "", "can_bypass": false, "bypass_affordable": false, "marker": ""}
+	state["choice_visible"] = _scout_choice_row != null and _scout_choice_row.visible
+	state["stop_open"] = _scout_stop_open
+	state["bypass_count"] = int(session.get_meta("bypass_count", 0))
+	state["encounter_history"] = _encounter_history().duplicate(true)
+	return state
+
+
+func _refresh_scout_choice() -> void:
+	if _scout_choice_row == null or session == null:
+		return
+	# The choice row only belongs to the next exploit-able node; once it is
+	# consumed (bypassed / defeated) or the party moved past it, hide it.
+	var idx := session.current_node + 1
+	var show := _node_index_bypassable(idx)
+	_scout_choice_row.visible = show
+	if not show:
+		_scout_stop_open = false
+		return
+	var state := _node_mode_state(idx)
+	_scout_hint_label.text = str(state.get("hint", ""))
+	_scout_hint_label.tooltip_text = "%s\n伏击风险 %d%%（基础 %d%%）" % [
+		str(state.get("hint", "")),
+		roundi(float(state.get("ambush_chance_effective", 0.0)) * 100.0),
+		roundi(float(state.get("ambush_chance", 0.0)) * 100.0),
+	]
+	var pay_label := str(state.get("bypass_payment_label", ""))
+	_scout_fight_button.disabled = false
+	_scout_fight_button.tooltip_text = "先手接触：正常进入战斗"
+	_scout_bypass_button.disabled = not bool(state.get("bypass_affordable", false))
+	if bool(state.get("bypass_affordable", false)):
+		_scout_bypass_button.text = "绕草丛避战（%s）" % pay_label
+		_scout_bypass_button.tooltip_text = "绕行避开「%s」：%s；伏击风险 %d%%（若被识破仍进入战斗）" % [
+			str(state.get("label", "")), pay_label,
+			roundi(float(state.get("ambush_chance_effective", 0.0)) * 100.0),
+		]
+	else:
+		_scout_bypass_button.text = "绕草丛避战（补给/金币不足）"
+		_scout_bypass_button.tooltip_text = pay_label
+
+
+func _clear_scout_stop_state() -> void:
+	_scout_stop_open = false
+	_scout_stop_node = -1
+
+
+## First contact choice: normal battle, no bypass deduction.
+func _on_scout_contact_chosen() -> void:
+	if session == null or _advancing:
+		return
+	var idx := session.current_node + 1
+	if not _node_index_bypassable(idx):
+		return
+	if _stage != null:
+		_stage.release_scout_hold()
+	_clear_scout_stop_state()
+	var label := str(session.dungeon_nodes[idx].get("label", ""))
+	session.set_meta("last_contact_style", "first_strike")
+	session.log_event("先手接触：队伍抢在斥候示警前逼近「%s」。" % label)
+	_run_march_step(false)
+
+
+## Grass bypass choice: pay supplies (or gold) to slip past; a small ambush
+## roll may still pull the party into the encounter (never a lethal penalty).
+func _on_scout_bypass_chosen() -> void:
+	if session == null or _advancing:
+		return
+	var idx := session.current_node + 1
+	if _node_index_bypassable(idx) and bool(_bypass_plan(session.dungeon_nodes[idx]).get("ok", false)):
+		if _stage != null:
+			_stage.release_scout_hold()
+		_clear_scout_stop_state()
+	if not _run_march_step(true):
+		if idx >= 0 and idx < session.dungeon_nodes.size():
+			var state := _node_mode_state(idx)
+			_trigger_pause_bubble("无法绕行：%s。" % str(state.get("bypass_payment_label", "补给/金币不足")))
+		refresh()
+
+
 func _active_town_id() -> StringName:
 	if session == null:
 		return &""
@@ -398,6 +750,7 @@ func _refresh_all(reanchor_stage: bool) -> void:
 	_refresh_node_preview()
 	_refresh_route_cards()
 	_refresh_side_preview()
+	_refresh_scout_choice()
 	_update_action_state()
 	if _party_strip != null:
 		_party_strip.refresh_from_roster(session.roster)
@@ -405,6 +758,7 @@ func _refresh_all(reanchor_stage: bool) -> void:
 	var tail := session.event_log.slice(maxi(0, session.event_log.size() - 1))
 	_log_label.text = "记录：" + "\n".join(tail)
 	if _stage != null:
+		_sync_stage_scout_context()
 		if reanchor_stage:
 			_stage.refresh_stage(session.roster, session.dungeon_nodes, session.current_node, _encounter_cue())
 		else:
@@ -773,6 +1127,24 @@ func _make_node_card(index: int) -> Button:
 	# V4-21: the toll stays in the tooltip so the compact graph row never overflows.
 	if toll > 0:
 		card.tooltip_text = "%s\n途经补给消耗 -%d" % [card.tooltip_text, toll]
+	# V4-52:明牌遇敌/委托 marker — omen, mode label and bypass terms in the tooltip
+	# and a compact glyph on the card itself.
+	var mode_state := _node_mode_state(index)
+	var mode := StringName(str(mode_state.get("mode", "")))
+	var mode_tag := str(mode_state.get("marker", ""))
+	var mode_line := str(mode_state.get("mode_label", ""))
+	if mode == RouteTemplates.ENCOUNTER_MODE_SCOUT_OPTIONAL:
+		if bool(mode_state.get("consumed", false)):
+			mode_line += " · 本趟已绕行/清理"
+		elif bool(mode_state.get("can_bypass", false)):
+			mode_line += "（可绕行：%s）" % str(mode_state.get("bypass_payment_label", ""))
+	if bool(mode_state.get("bounty_active", false)) or mode == RouteTemplates.ENCOUNTER_MODE_BOUNTY_ONLY:
+		var qid := StringName(str(mode_state.get("bounty_quest", "")))
+		if qid != &"":
+			var active_note := "进行中" if bool(mode_state.get("bounty_active", false)) else "未接取"
+			mode_line += " · 委托 %s（%s）" % [QuestManager.get_quest_title(qid), active_note]
+	if not mode_line.is_empty():
+		card.tooltip_text = "%s\n遇敌标记：%s" % [card.tooltip_text, mode_line]
 	# R-04: texture icon on the card; the text glyph stays as fallback prefix.
 	var icon_tex := _node_icon_texture(kind)
 	if icon_tex != null:
@@ -783,9 +1155,8 @@ func _make_node_card(index: int) -> Button:
 	card.add_theme_constant_override("icon_max_width", 24)
 	card.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var short_word := String(str(node["label"])).substr(0, mini(2, String(str(node["label"])).length()))
-	card.text = "%s%s%d·%s" % [
-		"▶" if is_current else ("✓" if is_visited else ""),
-		"" if icon_tex != null else icon, index + 1, short_word,
+	card.text = "%s%s%s%d·%s" % [
+		"▶" if is_current else ("✓" if is_visited else ""), mode_tag, "" if icon_tex != null else icon, index + 1, short_word,
 	]
 	card.tooltip_text = "%d·%s\n%s" % [index + 1, str(node["label"]), card.tooltip_text]
 	# V4-37: every card stays clickable so a click can preview a far node and
@@ -932,6 +1303,8 @@ func reset_march_feedback() -> void:
 	_parallax_steps = 0
 	_pause_bubble_count = 0
 	_pause_bubble_text = ""
+	_scout_stop_open = false
+	_scout_stop_node = -1
 	_advancing = false
 	if _stage != null and session != null and session.current_node >= 0 \
 			and int(_stage.stage_state().get("node_count", -1)) == session.dungeon_nodes.size():
@@ -968,22 +1341,33 @@ func _play_party_move(card: Control) -> void:
 ## V4-49: the guard carries a wall-clock stamp so a step that somehow never
 ## releases it can no longer brick the advance button for good.
 func _on_advance() -> void:
+	_run_march_step(false)
+
+
+## V4-52: shared guarded march step. `bypass = true` attempts the grass bypass
+## on the next scout node (cost + ambush roll) and skips the encounter when it
+## succeeds; `bypass = false` keeps the legacy direct-battle behaviour.
+func _run_march_step(bypass: bool) -> bool:
 	if session == null:
-		return
+		return false
 	if _advancing:
 		var held_ms := Time.get_ticks_msec() - _advance_started_ms
 		if held_ms < ADVANCE_GUARD_STALE_MS:
 			print("[march] advance ignored: step in flight (%d ms)" % held_ms)
-			return
+			return false
 		print("[march] advance guard stale (%d ms) -> force release" % held_ms)
 	_advancing = true
 	_advance_started_ms = Time.get_ticks_msec()
-	print("[march] advance start: node=%d day=%d" % [session.current_node, int(GameState.get_cycle_state().current_day)])
-	_perform_advance()
+	print("[march] advance start: node=%d day=%d%s" % [
+		session.current_node, int(GameState.get_cycle_state().current_day),
+		" bypass" if bypass else "",
+	])
+	var ok := _perform_advance(bypass)
 	_advancing = false
 	print("[march] advance done: node=%d day=%d visible=%s" % [
 		session.current_node, int(GameState.get_cycle_state().current_day), str(is_visible_in_tree()),
 	])
+	return ok
 
 
 func _on_advance_button_down() -> void:
@@ -1001,7 +1385,40 @@ func _input(event: InputEvent) -> void:
 		])
 
 
-func _perform_advance() -> void:
+func _perform_advance(bypass: bool = false) -> bool:
+	if session == null:
+		return false
+	# V4-52: leaving a fought battle/boss node records it as cleared in the
+	# Cycle Local run history (already-bypassed nodes keep their bypass tag).
+	if session.current_node >= 0 and session.current_node < session.dungeon_nodes.size():
+		var cleared: Dictionary = session.dungeon_nodes[session.current_node]
+		var cleared_kind := StringName(str(cleared.get("kind", "")))
+		if (cleared_kind == &"battle" or cleared_kind == &"boss") \
+				and not _node_consumed(str(cleared.get("id", ""))):
+			_record_encounter_resolution(str(cleared.get("id", "")), "defeated")
+	var next_index := session.current_node + 1
+	var target_node: Dictionary = {}
+	if next_index >= 0 and next_index < session.dungeon_nodes.size():
+		target_node = session.dungeon_nodes[next_index]
+	if bypass:
+		if next_index < 0 or not _node_index_bypassable(next_index):
+			return false
+		var plan := _bypass_plan(target_node)
+		if not bool(plan.get("ok", false)):
+			return false
+		var chance := RouteTemplates.node_ambush_chance_for(target_node, session.get_supplies())
+		if chance > 0.0 and _roll_ambush(chance):
+			# Spotted while slipping through the grass: the bypass fails without
+			# charging the cost and the encounter still happens (no lethal penalty).
+			bypass = false
+			session.log_event("绕行失败：斥候发现了草丛里的动静（伏击风险 %d%% 成真），仍被卷入遭遇！" % roundi(chance * 100.0))
+		else:
+			_apply_bypass_payment(plan)
+			_record_encounter_resolution(str(target_node.get("id", "")), "bypassed")
+			session.set_meta("last_contact_style", "grass_bypass")
+			session.log_event("绕草丛避战：避开「%s」，%s（伏击风险 %d%% 未触发）。" % [
+				str(target_node.get("label", "")), str(plan.get("label", "")), roundi(chance * 100.0),
+			])
 	session.expedition_active = true
 	GameState.advance_days(1)
 	# V4-13: march-flash the card we are leaving.
@@ -1021,10 +1438,15 @@ func _perform_advance() -> void:
 		session.log_event("走出迷宫，返回据点。")
 		_refresh_all(false)
 		navigate.emit(&"town")
-		return
+		return true
 
 	# V4-13: data-driven per-node supply toll (town endpoints cost 0).
 	var node := session.current_node_info()
+	if bypass:
+		# V4-52: the bypass payment replaces the node toll; the encounter is skipped.
+		session.log_event("队伍从草丛绕过了「%s」，未惊动斥候（已记入绕行记录）。" % str(node.get("label", "")))
+		_refresh_all(false)
+		return true
 	var toll := RouteTemplates.node_supplies_cost(node)
 	if toll > 0:
 		var before_supplies := session.get_supplies()
@@ -1049,7 +1471,7 @@ func _perform_advance() -> void:
 				_trigger_pause_bubble("抵达%s，本段行军结束，进城整备。" % RouteTemplates.town_label(session.current_town_id))
 				_refresh_all(false)
 				navigate.emit(&"town")
-				return
+				return true
 		&"crossroad":
 			# V4-21: the cave side branch is open — choosing happens via the
 			# choice row; advancing keeps the party at the crossroad either way.
@@ -1067,21 +1489,30 @@ func _perform_advance() -> void:
 				])
 				_trigger_pause_bubble("岔路「%s」已开放：主路继续或探索洞穴支线。" % str(branch.get("label", "洞穴支线")))
 		&"battle":
+			# V4-52: a node already bypassed or defeated this run never re-triggers.
+			if _node_consumed(str(node.get("id", ""))):
+				session.log_event("「%s」本趟已绕行/击败，队伍直接通过，不再触发遇敌。" % str(node.get("label", "")))
+				_refresh_all(false)
+				return true
 			session.pending_boss_id = &""
 			session.pending_encounter_id = StringName(str(session.current_node_info().get("encounter_id", "")))
 			session.battle_session_active = false
 			session.log_event("遭遇敌军，进入战斗。")
 			_refresh_all(false)
 			navigate.emit(&"battle")
-			return
+			return true
 		&"boss":
+			if _node_consumed(str(node.get("id", ""))):
+				session.log_event("「%s」本趟已击败，队伍直接通过。" % str(node.get("label", "")))
+				_refresh_all(false)
+				return true
 			session.pending_boss_id = &"boss_abyss_warden"
 			session.pending_encounter_id = &""
 			session.battle_session_active = false
 			session.log_event("抵达迷宫深处，终末守望者苏醒！")
 			_refresh_all(false)
 			navigate.emit(&"battle")
-			return
+			return true
 		&"camp":
 			# V4-02: stepping into the camp node can trigger a data-driven ambush
 			# battle before the party gets to rest.
@@ -1092,7 +1523,7 @@ func _perform_advance() -> void:
 				session.log_event("队伍在营地附近遭遇伏击！")
 				_refresh_all(false)
 				navigate.emit(&"battle")
-				return
+				return true
 			session.log_event("抵达营火节点，可生火休整。")
 		&"treasure":
 			var st: CycleStateData = GameState.get_cycle_state()
@@ -1126,9 +1557,9 @@ func _perform_advance() -> void:
 			session.log_event("抵达出口，返回据点。")
 			_refresh_all(false)
 			navigate.emit(&"town")
-			return
+			return true
 	_refresh_all(false)
-
+	return true
 
 ## V4-02: rolls the camp-node ambush against the plain base chance (read-only on
 ## AT/board); the dungeon UI no longer scales it with any light tier.

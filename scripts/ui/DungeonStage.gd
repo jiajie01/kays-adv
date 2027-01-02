@@ -13,6 +13,10 @@ extends Control
 ## The only business signal this stage emits: the forward hostile encounter point
 ## was reached by presentation scrolling.
 signal encounter_reached(node_index: int)
+## V4-52: emitted once when the party walks up to a明牌斥候/路边伏击 node's
+## scout tripwire (SCOUT_STOP_DISTANCE before the anchor). The stage halts and
+## waits for the map to pick 先手接触 or 绕草丛避战 via release_scout_hold().
+signal scout_detected(node_index: int, hint: String)
 
 ## --- art hooks (existing dungeon art only; every load fails soft) ---
 const BG_DIR: String = "res://assets/dungeon/backgrounds/"
@@ -73,6 +77,9 @@ const WALK_RANGE: float = 440.0
 ## plus the distance at which the enemy silhouettes start to glow.
 const ENCOUNTER_TRIGGER_DISTANCE: float = 200.0
 const ENCOUNTER_HIGHLIGHT_RANGE: float = 120.0
+## V4-52: forest scout/tripwire stop distance — lighter and earlier than the
+## fixed ambush trigger so the party can choose first contact or a grass bypass.
+const SCOUT_STOP_DISTANCE: float = 120.0
 const SCROLL_SPEED: float = 240.0
 const SCROLL_SETTLE_SPEED: float = 520.0
 const WALK_HOLD: float = 0.18
@@ -144,6 +151,15 @@ var _animating: bool = false
 var _walk_hold: float = 0.0
 var _encounter_hostile: bool = false
 var _encounter_latched: bool = false
+## V4-52:明牌斥候 stop state — latched once the party reaches the scout
+## tripwire; hold stays true until the map answers with a choice.
+var _scout_hold: bool = false
+var _scout_latched: bool = false
+var _scout_consumed: Dictionary = {}
+var _scout_supplies: int = -1
+var _scout_hint: String = ""
+var _scout_marker: PanelContainer = null
+var _scout_marker_label: Label = null
 var _held_dirs: Dictionary = {}
 ## V4-48: screen-space walk offset past a pinned world bound (px). 0 while the
 ## camera moves freely; grows only when the scroll is clamped at scroll 0 or
@@ -265,6 +281,32 @@ func set_encounter_text(text: String) -> void:
 	_refresh_encounter()
 
 
+## V4-52: the map feeds the current supplies count (for the Mingyue / low-food
+## hint), the node ids already bypassed or cleared this run (their scout stops
+## never fire again) and the hint line for the next scout node.
+func set_scout_context(supplies: int, consumed_ids: Array, hint_text: String = "") -> void:
+	_scout_supplies = supplies
+	_scout_consumed.clear()
+	for raw_id in consumed_ids:
+		_scout_consumed[str(raw_id)] = true
+	_scout_hint = hint_text
+	if _scout_hold and not _next_node_is_scout():
+		_scout_hold = false
+	_refresh_encounter()
+
+
+## V4-52: the map answered the scout stop (first contact or grass bypass);
+## the next committed march step owns the scroll again.
+func release_scout_hold() -> void:
+	_scout_hold = false
+	_release_held_dirs()
+	_refresh_encounter()
+
+
+func is_scout_hold() -> bool:
+	return _scout_hold
+
+
 ## Animate the scroll onto the node anchor after the business step committed.
 ## Never swaps whole background plates: the current scroll stays exactly where the
 ## party stood and only the target moves, so the layers glide over the whole
@@ -277,6 +319,8 @@ func move_to_waypoint(index: int, immediate: bool = false) -> void:
 	_build_skeleton()
 	_waypoint_index = clampi(index, 0, maxi(0, _nodes.size() - 1))
 	_encounter_latched = false
+	_scout_latched = false
+	_scout_hold = false
 	_edge_drift = 0.0
 	_refresh_encounter()
 	_target_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
@@ -517,6 +561,12 @@ func stage_state() -> Dictionary:
 		"transitioning": _transitioning,
 		"fade_alpha": _fade_alpha,
 		"edge_drift": _edge_drift,
+		"scout_marker_visible": _next_node_is_scout(),
+		"scout_marker_text": _scout_marker_text() if _next_node_is_scout() else "",
+		"scout_hold": _scout_hold,
+		"scout_latched": _scout_latched,
+		"scout_stop_distance": SCOUT_STOP_DISTANCE,
+		"scout_hint": _scout_hint_text(),
 	}
 
 
@@ -653,6 +703,8 @@ func _bind_state(roster: Array, nodes: Array[Dictionary], current_node: int, enc
 	_waypoint_index = -1 if _nodes.is_empty() else clampi(current_node, -1, _nodes.size() - 1)
 	_encounter_text = encounter_text
 	_encounter_latched = false
+	_scout_latched = false
+	_scout_hold = false
 	_held_dirs.clear()
 	var previous_strip := _strip_keys
 	_build_strip_keys()
@@ -862,6 +914,33 @@ func _build_encounter_layer() -> void:
 	_encounter_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_encounter_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_encounter_badge.add_child(_encounter_hint)
+
+	# V4-52:明牌斥候/绊线 marker hovering ahead of the party in forest legs.
+	_scout_marker = PanelContainer.new()
+	_scout_marker.name = "ScoutMarker"
+	_scout_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scout_marker.visible = false
+	var scout_style := StyleBoxFlat.new()
+	scout_style.bg_color = BADGE_BG
+	scout_style.border_color = HINT_COLOR
+	scout_style.set_border_width_all(1)
+	scout_style.set_corner_radius_all(6)
+	scout_style.content_margin_left = 6.0
+	scout_style.content_margin_right = 6.0
+	scout_style.content_margin_top = 2.0
+	scout_style.content_margin_bottom = 2.0
+	_scout_marker.add_theme_stylebox_override("panel", scout_style)
+	_encounter_layer.add_child(_scout_marker)
+	_scout_marker_label = Label.new()
+	_scout_marker_label.name = "ScoutMarkerLabel"
+	_scout_marker_label.text = "⚑ 斥候绊线"
+	_scout_marker_label.add_theme_font_size_override("font_size", 11)
+	_scout_marker_label.add_theme_color_override("font_color", HINT_COLOR)
+	_scout_marker_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_scout_marker_label.clip_text = true
+	_scout_marker_label.max_lines_visible = 1
+	_scout_marker_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scout_marker.add_child(_scout_marker_label)
 
 
 func _make_silhouette(node_name: String, file: String) -> TextureRect:
@@ -1511,6 +1590,12 @@ func _apply_encounter_layout() -> void:
 		_encounter_mist.position = Vector2(
 			clampf(centre.x - mist_w * 0.5, 0.0, maxf(0.0, view.x - mist_w)),
 			clampf(centre.y - mist_h * 0.5, 0.0, maxf(0.0, view.y - mist_h)))
+	if _scout_marker != null and is_instance_valid(_scout_marker):
+		var marker_w := minf(220.0, maxf(96.0, view.x * 0.34))
+		_scout_marker.size = Vector2(marker_w, 24.0)
+		_scout_marker.position = Vector2(
+			clampf(view.x * 0.56, 0.0, maxf(0.0, view.x - marker_w)),
+			clampf(view.y * 0.30, 0.0, maxf(0.0, view.y - 24.0)))
 
 
 func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, bounds: Vector2) -> void:
@@ -1562,6 +1647,16 @@ func _update_encounter_visuals() -> void:
 	if _encounter_hint != null and is_instance_valid(_encounter_hint):
 		_encounter_hint.text = _encounter_text
 		_encounter_hint.add_theme_color_override("font_color", HINT_COLOR)
+	_update_scout_marker_visual()
+
+
+func _update_scout_marker_visual() -> void:
+	if _scout_marker == null or not is_instance_valid(_scout_marker):
+		return
+	var scout := _next_node_is_scout()
+	_scout_marker.visible = scout
+	if scout and _scout_marker_label != null and is_instance_valid(_scout_marker_label):
+		_scout_marker_label.text = _scout_marker_text()
 
 
 ## V4-38: the three cue slots read as the encounter's own line-up. Battle nodes
@@ -1649,6 +1744,42 @@ func _has_hostile_ahead() -> bool:
 	return HOSTILE_KINDS.has(_node_kind(_node_at(next)))
 
 
+## V4-52: the forward node is a明牌斥候/路边伏击 node the party may still
+## bypass (mode scout_optional, can_bypass, not already bypassed/cleared).
+func _next_node_is_scout() -> bool:
+	var next := _next_node_index()
+	if next < 0:
+		return false
+	var node := _node_at(next)
+	if node.is_empty():
+		return false
+	if str(node.get("encounter_mode", "")) != "scout_optional":
+		return false
+	if not bool(node.get("can_bypass", false)):
+		return false
+	var nid := str(node.get("id", ""))
+	if not nid.is_empty() and _scout_consumed.has(nid):
+		return false
+	return true
+
+
+func _scout_hint_text() -> String:
+	if not _scout_hint.is_empty():
+		return _scout_hint
+	return RouteTemplates.scout_hint_for_supplies(_scout_supplies)
+
+
+func _scout_marker_text() -> String:
+	var head := "⚑ 斥候绊线"
+	if _scout_hold:
+		return head + " · 停步：先手接触或绕草丛"
+	if _scout_supplies >= RouteTemplates.SCOUT_SUPPLY_COMFORT:
+		return head + "（溟月已标出）"
+	if _scout_supplies == 0:
+		return head + "（缺粮：留意伏击）"
+	return head + " · 可绕行"
+
+
 func _encounter_remaining() -> float:
 	if not _has_hostile_ahead():
 		return INF
@@ -1675,6 +1806,8 @@ func _encounter_highlight() -> bool:
 func _forward_walk_limit() -> float:
 	if _next_node_index() < 0:
 		return WALK_RANGE
+	if _next_node_is_scout():
+		return SCOUT_STOP_DISTANCE
 	return ENCOUNTER_TRIGGER_DISTANCE if _has_hostile_ahead() else WALK_RANGE
 
 
@@ -1688,13 +1821,32 @@ func _update_encounter_latch(direction: int, moved: float) -> void:
 	var next := _next_node_index()
 	if next < 0:
 		_encounter_latched = false
+		_scout_latched = false
+		_scout_hold = false
 		return
+	var scout := _next_node_is_scout()
 	var limit := _forward_walk_limit()
 	var forward := _scroll_x - _camera_rest()
 	if forward < limit * 0.5:
 		_encounter_latched = false
-	if direction > 0 and absf(moved) > 0.01 and not _encounter_latched \
-			and forward >= limit - 0.01:
+		if scout:
+			_scout_latched = false
+			_scout_hold = false
+	if direction <= 0 or absf(moved) <= 0.01 or forward < limit - 0.01:
+		return
+	if scout:
+		# V4-52: light stop at the tripwire — no battle triggered here; the map
+		# offers 先手接触 (enter battle) or 绕草丛避战 (bypass) and calls back.
+		if not _scout_latched:
+			_scout_latched = true
+			_scout_hold = true
+			_encounter_latched = true
+			_release_held_dirs()
+			_set_party_state(IDLE_STATE, true)
+			scout_detected.emit(next, _scout_hint_text())
+			_refresh_encounter()
+		return
+	if not _encounter_latched:
 		_encounter_latched = true
 		encounter_reached.emit(next)
 

@@ -224,7 +224,45 @@ func capture_session_snapshot(session) -> Dictionary:
 		"shrine_cycle_number": int(session.shrine_cycle_number),
 		# V4-16: Cycle Local town market purchase counts (keyed by str(offer_id)).
 		"market_purchases": session.market_purchases.duplicate(true),
+		# V4-52: encounter layer run history + bypass tally live only in the
+		# sidecar (Cycle Local): which nodes were bypassed / already cleared.
+		"encounter_history": _sanitize_encounter_history(_session_meta(session, "encounter_history", [])),
+		"bypass_count": maxi(0, _safe_int(_session_meta(session, "bypass_count", 0), 0)),
 	}
+
+
+## V4-52: reads an encounter-layer run field from the session's runtime meta
+## (GameSession.gd stays untouched; DungeonMap writes these keys).
+static func _session_meta(session, key: String, fallback: Variant) -> Variant:
+	if session == null:
+		return fallback
+	if session.has_meta(key):
+		return session.get_meta(key)
+	return fallback
+
+
+static func _sanitize_encounter_history(raw: Variant) -> Array:
+	var out: Array = []
+	if not (raw is Array):
+		return out
+	for entry in (raw as Array):
+		if not (entry is Dictionary):
+			continue
+		var d := entry as Dictionary
+		var action := str(d.get("action", ""))
+		if action != "bypassed" and action != "defeated":
+			continue
+		var route := str(d.get("route", ""))
+		var node := str(d.get("node", ""))
+		if route.is_empty() or node.is_empty():
+			continue
+		out.append({
+			"cycle": maxi(1, _safe_int(d.get("cycle", 1), 1)),
+			"route": route,
+			"node": node,
+			"action": action,
+		})
+	return out
 
 
 static func _safe_int(value: Variant, fallback: int) -> int:
@@ -402,6 +440,10 @@ func apply_session_snapshot(session, snap: Dictionary) -> bool:
 			session.cleared_battle_loot[str(k2)] = bool(snap["cleared_battle_loot"][k2])
 	session.run_gold_earned = maxi(0, _safe_int(snap.get("run_gold_earned", 0), 0))
 	session.economy_cycle_number = maxi(1, _safe_int(snap.get("economy_cycle_number", session.economy_cycle_number), session.economy_cycle_number))
+	# V4-52: restore encounter layer sidecar state (legacy sidecars default to
+	# an empty history and a zero bypass tally).
+	session.set_meta("encounter_history", _sanitize_encounter_history(snap.get("encounter_history", [])))
+	session.set_meta("bypass_count", maxi(0, _safe_int(snap.get("bypass_count", 0), 0)))
 	return true
 
 
