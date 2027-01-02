@@ -200,7 +200,8 @@ func _test_skeleton_contract() -> void:
 		_assert_true(backdrop.texture != null, "StageBaseBackdrop carries a fallback texture")
 		_assert_eq(backdrop.texture_filter, CanvasItem.TEXTURE_FILTER_LINEAR, "StageBaseBackdrop samples LINEAR")
 		_assert_eq(backdrop.expand_mode, TextureRect.EXPAND_IGNORE_SIZE, "StageBaseBackdrop ignores texture size")
-		_assert_eq(backdrop.stretch_mode, TextureRect.STRETCH_SCALE, "StageBaseBackdrop stretches over the stage")
+		_assert_eq(backdrop.stretch_mode, TextureRect.STRETCH_KEEP_ASPECT_COVERED,
+			"StageBaseBackdrop covers the stage without stretching")
 		_assert_eq(backdrop.mouse_filter, Control.MOUSE_FILTER_IGNORE, "StageBaseBackdrop ignores pointer input")
 		_assert_true(backdrop.position.is_equal_approx(Vector2.ZERO), "StageBaseBackdrop starts at the stage origin")
 		_assert_true(backdrop.size.is_equal_approx(stage.size), "StageBaseBackdrop fills the stage rect")
@@ -440,6 +441,26 @@ func _test_strip_keys() -> void:
 		var strip_img := DungeonStage.ground_strip_texture().get_image()
 		_assert_true(strip_img != null and strip_img.get_height() == 160 and strip_img.get_width() == 2048,
 			"V4-39 ground strip bakes the hand-painted 2048x160 plate")
+
+	# ---- V4-42: aspect-true plates (hand-drawn art is never stretched) ----
+	_assert_true(is_equal_approx(stage._rig_plate_aspect(&"far"), 3.0),
+		"V4-42 far rig reports the 3:1 parallax plate aspect")
+	_assert_true(is_equal_approx(stage._rig_plate_aspect(&"front"), 3.0),
+		"V4-42 front rig reports the 3:1 plate aspect")
+	_assert_true(is_equal_approx(stage._rig_plate_aspect(&"mid"), 4.0),
+		"V4-42 mid rig reports the 4:1 bg pool plate aspect")
+	_assert_true(is_equal_approx(stage._rig_plate_aspect(&"ground"), 12.8),
+		"V4-42 ground rig reports the 2048x160 strip aspect")
+	for rig_pair_v42 in [[&"far", "FarScrollRig"], [&"mid", "MidScrollRig"],
+			[&"ground", "GroundScrollRig"], [&"front", "FrontScrollRig"]]:
+		var rig_v42 := stage.find_child(str(rig_pair_v42[1]), true, false) as Control
+		if rig_v42 == null:
+			continue
+		var aspect_v42: float = stage._rig_plate_aspect(rig_pair_v42[0])
+		for tile in _rig_tiles(rig_v42):
+			_assert_true(absf(tile.size.x - tile.size.y * aspect_v42) <= 1.5,
+				"V4-42 %s tile %s keeps the plate aspect (no vertical stretch)"
+					% [str(rig_pair_v42[1]), str(tile.name)])
 
 	# The seamless strip must join itself: the wrap-around column step may not be
 	# larger than the biggest interior column step.
@@ -779,9 +800,15 @@ func _test_parallax_and_hold() -> void:
 		"mid parallax differs from the ground strip after a non-integral scroll")
 	_assert_false(is_equal_approx(float(offs1["far"]), float(offs1["mid"])),
 		"far and mid parallax rates stay distinct")
-	_assert_true(float(offs1["far"]) < 640.0, "far offset wraps inside its 640px tile")
-	_assert_true(float(offs1["mid"]) < 768.0, "mid offset wraps inside its 768px tile")
-	_assert_true(float(offs1["ground"]) < 281.6 + 0.01, "ground offset wraps inside its 281.6px tile")
+	_assert_true(float(offs1["far"]) < stage._tile_width(&"far", stage._view_size().y) + 0.01,
+		"far offset wraps inside its aspect-true tile")
+	_assert_true(float(offs1["mid"]) < stage._tile_width(&"mid", stage._view_size().y) + 0.01,
+		"mid offset wraps inside its aspect-true tile")
+	var v_wrap := stage._view_size()
+	var bl_wrap := stage._party_baseline(v_wrap)
+	var g_h := stage._tile_height(&"ground", v_wrap, bl_wrap, stage._tile_y(&"ground", v_wrap, bl_wrap))
+	_assert_true(float(offs1["ground"]) < stage._tile_width(&"ground", g_h) + 0.01,
+		"ground offset wraps inside its aspect-true tile")
 	_assert_true(float(state1["scroll_x"]) > float(state0["scroll_x"]),
 		"advance_directional_scroll moves the stage rightwards")
 	_assert_eq(int(state1["party_facing"]), 1, "continuous scroll faces the party right")
@@ -1313,7 +1340,9 @@ func _audit_anchor_activity(audit: Dictionary, rigs: Dictionary, stage: DungeonS
 
 func _test_seamless_recycling() -> void:
 	var session := GameSession.new()
-	var route := _long_route(60)
+	# V4-42: aspect-true mid tiles are wider than the old squeezed ones, so the
+	# sweep needs a longer route to cross a whole strip period (15 slots).
+	var route := _long_route(90)
 	var stage := _make_stage(STAGE_SIZE)
 	stage.setup(session.roster, route, 0, "")
 	var rigs := {

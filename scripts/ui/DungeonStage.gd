@@ -503,7 +503,9 @@ func _build_skeleton() -> void:
 	_base_backdrop.texture = _backdrop_texture()
 	_base_backdrop.modulate = BACKDROP_TINT
 	_base_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_base_backdrop.stretch_mode = TextureRect.STRETCH_SCALE
+	# V4-42: cover instead of stretch — the 4:1 plate on a ~3:1 view used to
+	# squash vertically and read as stretched trees behind the rigs.
+	_base_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_base_backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_base_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_base_backdrop.position = Vector2.ZERO
@@ -771,16 +773,30 @@ func _backdrop_texture() -> Texture2D:
 ## ---------- parallax tile pool ----------
 
 
-func _tile_width(kind: StringName, view: Vector2) -> float:
+func _tile_width(kind: StringName, tile_h: float) -> float:
+	# V4-42: tiles keep the plate's native aspect so hand-drawn art is scaled
+	# uniformly and never stretched over the band. The old rig squeezed 4:1
+	# bg plates into a ~1.8:1 tile, stretching trees ~2.3x vertically.
+	var floor_w := 180.0 if kind == &"ground" else 360.0
+	return maxf(floor_w, tile_h * _rig_plate_aspect(kind))
+
+
+## Aspect (w/h) of the plate a rig tiles. Falls back to 4.0, matching the
+## 480x120 bg pool contract, when a plate cannot be loaded.
+func _rig_plate_aspect(kind: StringName) -> float:
+	var tex: Texture2D = null
 	match kind:
-		&"far", &"front":
-			# V4-39: 3:1 parallax plates tile at full view width so the ~3:1
-			# stage view shows them at ~1:1 with no vertical stretch.
-			return maxf(360.0, view.x)
-		&"mid":
-			return maxf(360.0, view.x * 0.6)
+		&"ground":
+			tex = ground_strip_texture()
+		&"far":
+			tex = _plate_texture(FAR_PLATE_KEY)
+		&"front":
+			tex = _plate_texture(FRONT_PLATE_KEY)
 		_:
-			return maxf(180.0, view.x * 0.22)
+			tex = _plate_texture(_plate_key_for_slot(0))
+	if tex != null and tex.get_height() > 0:
+		return float(tex.get_width()) / float(tex.get_height())
+	return 4.0
 
 
 func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
@@ -829,10 +845,10 @@ func _layout_rig(kind: StringName, rig: Control, rate: float) -> void:
 	if rig == null or not is_instance_valid(rig):
 		return
 	var view := _view_size()
-	var tile_w := _tile_width(kind, view)
 	var baseline := _party_baseline(view)
 	var tile_y := _tile_y(kind, view, baseline)
 	var tile_h := _tile_height(kind, view, baseline, tile_y)
+	var tile_w := _tile_width(kind, tile_h)
 	var cam := _scroll_x * rate
 	var min_slot := int(floor(cam / tile_w)) - 1
 	var max_slot := int(ceil((cam + view.x) / tile_w)) + 1
@@ -996,7 +1012,11 @@ func _layer_offset(kind: StringName) -> float:
 	if rig == null or not is_instance_valid(rig):
 		return 0.0
 	var rate := float(rig.get_meta("parallax_rate", 1.0))
-	var tile_w := _tile_width(kind, _view_size())
+	var view := _view_size()
+	var baseline := _party_baseline(view)
+	var tile_y := _tile_y(kind, view, baseline)
+	var tile_h := _tile_height(kind, view, baseline, tile_y)
+	var tile_w := _tile_width(kind, tile_h)
 	if tile_w <= 0.0:
 		return 0.0
 	return fposmod(_scroll_x * rate, tile_w)
