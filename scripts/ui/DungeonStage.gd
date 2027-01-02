@@ -78,6 +78,14 @@ const SCROLL_SETTLE_SPEED: float = 520.0
 const WALK_HOLD: float = 0.18
 const PARTY_LANE_RATIO: float = 0.28
 const PARTY_DRIFT: float = 0.22
+## V4-48: at the world ends the camera pins but the party keeps walking across
+## the screen (edge drift) instead of stopping at an invisible wall mid-lane.
+## This margin keeps the first/last sprite fully on-screen while edge walking.
+const EDGE_SCREEN_MARGIN: float = 24.0
+## V4-48: auto map-change curtain — fade out, jump the scroll behind the veil,
+## fade back in. Replaces the whole on-screen NODE_SPACING glide.
+const TRANSITION_FADE_OUT: float = 0.28
+const TRANSITION_FADE_IN: float = 0.34
 
 ## --- layer composition ---
 const FAR_PARALLAX: float = 0.25
@@ -135,10 +143,21 @@ var _walk_hold: float = 0.0
 var _encounter_hostile: bool = false
 var _encounter_latched: bool = false
 var _held_dirs: Dictionary = {}
+## V4-48: screen-space walk offset past a pinned world bound (px). 0 while the
+## camera moves freely; grows only when the scroll is clamped at scroll 0 or
+## the world maximum, and unwinds before the camera moves again.
+var _edge_drift: float = 0.0
+## V4-48: auto map-change curtain state (0 = idle, 1 = fading out, 2 = fading in).
+var _transitioning: bool = false
+var _transition_phase: int = 0
+var _transition_timer: float = 0.0
+var _transition_target: int = -1
+var _fade_alpha: float = 0.0
 
 var _base_backdrop: TextureRect = null
 var _rig_nodes: Dictionary = {}
 var _mist_overlay: TextureRect = null
+var _fade_overlay: ColorRect = null
 var _party_rig: Control = null
 var _foot_dust: Control = null
 var _encounter_layer: Control = null
@@ -177,10 +196,11 @@ func _process(delta: float) -> void:
 	if _animating:
 		advance_scroll(delta)
 		return
-	if is_visible_in_tree() and not _held_dirs.is_empty():
+	if is_visible_in_tree() and not _held_dirs.is_empty() and not _transitioning:
 		var net := _net_held_direction()
 		if net != 0:
 			advance_directional_scroll(net, delta)
+	advance_transition(delta)
 	_tick_effects(delta)
 
 
@@ -234,6 +254,7 @@ func move_to_waypoint(index: int, immediate: bool = false) -> void:
 	_build_skeleton()
 	_waypoint_index = clampi(index, 0, maxi(0, _nodes.size() - 1))
 	_encounter_latched = false
+	_edge_drift = 0.0
 	_refresh_encounter()
 	_target_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
 	_walk_hold = WALK_HOLD
@@ -273,15 +294,19 @@ func advance_scroll(delta: float) -> void:
 func step_direction(direction: int) -> bool:
 	if direction == 0:
 		return false
+	if _transitioning:
+		# V4-48: the curtain owns the scroll until it clears (same contract as
+		# the waypoint glide) — consume the step without walking.
+		return true
 	_animating = false
 	_party_facing = 1 if direction > 0 else -1
 	_apply_party_facing()
 	var before := _scroll_x
-	_scroll_x = clampf(_scroll_x + float(signi(direction)) * WALK_STEP, _scroll_min(), _scroll_max())
+	var walked := _consume_walk(direction, WALK_STEP)
 	var moved := _scroll_x - before
 	_walk_hold = WALK_HOLD
 	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
-	_report_walk_time(absf(moved) / SCROLL_SPEED)
+	_report_walk_time(walked / SCROLL_SPEED)
 	_update_encounter_latch(signi(direction), moved)
 	_apply_presentation()
 	return true
@@ -292,19 +317,131 @@ func step_direction(direction: int) -> bool:
 func advance_directional_scroll(direction: int, delta: float) -> bool:
 	if direction == 0:
 		return false
+	if _transitioning:
+		return true
 	var dir := 1 if direction > 0 else -1
 	_animating = false
 	_party_facing = dir
 	_apply_party_facing()
 	var before := _scroll_x
-	_scroll_x = clampf(_scroll_x + float(dir) * SCROLL_SPEED * maxf(0.0, delta), _scroll_min(), _scroll_max())
+	var walked := _consume_walk(dir, SCROLL_SPEED * maxf(0.0, delta))
 	var moved := _scroll_x - before
 	_walk_hold = WALK_HOLD
 	_set_party_state(RUN_STATE, _party_state != RUN_STATE)
-	_report_walk_time(absf(moved) / SCROLL_SPEED)
+	_report_walk_time(walked / SCROLL_SPEED)
 	_update_encounter_latch(dir, moved)
 	_apply_presentation()
 	return true
+
+
+## ---------- V4-48 walk displacement + world-edge drift ----------
+
+
+## Shared displacement for presses and held-key scrolling. The scroll obeys the
+## walk-window bounds; when a step is pinned at a WORLD end (scroll 0 or the
+## world maximum) the leftover distance turns into screen-space edge drift, so
+## the party keeps walking across the screen instead of hitting an invisible
+## wall. Walking back unwinds the edge drift before the camera moves again.
+## Mid-map soft bounds (encounter windows) still stop hard. Returns the walked
+## distance (unwound drift + scroll movement + leftover) for walk-time stats.
+func _consume_walk(direction: int, distance: float) -> float:
+	var dir := 1 if direction > 0 else -1
+	var walked := 0.0
+	var remaining := maxf(0.0, distance)
+	if _edge_drift != 0.0 and float(dir) * _edge_drift < 0.0:
+		# Walking back from an edge: rewind the on-screen offset first.
+		var unwind := minf(absf(_edge_drift), remaining)
+		_edge_drift += float(dir) * unwind
+		walked += unwind
+		remaining -= unwind
+	if remaining <= 0.0:
+		return walked
+	var before := _scroll_x
+	var desired := _scroll_x + float(dir) * remaining
+	_scroll_x = clampf(desired, _scroll_min(), _scroll_max())
+	walked += absf(_scroll_x - before)
+	var leftover := desired - _scroll_x
+	if absf(leftover) > 0.001 and _pinned_at_world_edge(dir):
+		_edge_drift += leftover
+		walked += absf(leftover)
+		_clamp_edge_drift()
+	return walked
+
+
+## True when `direction` pushes past an actual world end (not a mid-map soft
+## bound): the left world edge pins at scroll 0, the right one at the maximum.
+func _pinned_at_world_edge(direction: int) -> bool:
+	if direction < 0:
+		return _scroll_min() <= 0.001
+	return _scroll_max() >= _world_scroll_max() - 0.001
+
+
+## Keeps the edge drift inside the on-screen sprite span for the current drift.
+func _clamp_edge_drift() -> void:
+	var view := _view_size()
+	var half_w := sprite_size().x * 0.5
+	var span := float(maxi(0, _party_sprites.size() - 1)) * SPRITE_PITCH
+	var lane := _party_lane()
+	var drift := (_scroll_x - _camera_rest()) * PARTY_DRIFT
+	var lo := half_w + EDGE_SCREEN_MARGIN - lane - drift
+	var hi := view.x - half_w - EDGE_SCREEN_MARGIN - span - lane - drift
+	_edge_drift = clampf(_edge_drift, lo, hi)
+
+
+## ---------- V4-48 auto map-change curtain ----------
+
+
+## Fade out -> jump the scroll onto the target anchor behind the black veil ->
+## fade back in. Replaces the on-screen NODE_SPACING glide for committed march
+## steps, so the doubled map change reads as a scene cut instead of a long run.
+func transition_to_waypoint(index: int) -> void:
+	_build_skeleton()
+	if _transitioning:
+		return
+	var target := clampi(index, 0, maxi(0, _nodes.size() - 1))
+	if _nodes.is_empty() or target == _waypoint_index:
+		move_to_waypoint(target, true)
+		return
+	_transitioning = true
+	_transition_phase = 1
+	_transition_timer = TRANSITION_FADE_OUT
+	_transition_target = target
+	_held_dirs.clear()
+	_animating = false
+	_set_fade_alpha(0.0)
+
+
+## Deterministic curtain driver (also fed by `_process`) so headless tests can
+## step the fade without waiting on scene-tree frames.
+func advance_transition(delta: float) -> void:
+	if not _transitioning:
+		return
+	_transition_timer -= maxf(0.0, delta)
+	if _transition_phase == 1:
+		_set_fade_alpha(clampf(1.0 - _transition_timer / TRANSITION_FADE_OUT, 0.0, 1.0))
+		if _transition_timer <= 0.0:
+			move_to_waypoint(_transition_target, true)
+			_set_party_state(IDLE_STATE, true)
+			_walk_hold = 0.0
+			_clear_dust()
+			_transition_phase = 2
+			_transition_timer = TRANSITION_FADE_IN
+			_apply_presentation()
+	else:
+		_set_fade_alpha(clampf(_transition_timer / TRANSITION_FADE_IN, 0.0, 1.0))
+		if _transition_timer <= 0.0:
+			_set_fade_alpha(0.0)
+			_transition_phase = 0
+			_transitioning = false
+			_transition_target = -1
+
+
+func _set_fade_alpha(alpha: float) -> void:
+	_fade_alpha = clampf(alpha, 0.0, 1.0)
+	if _fade_overlay != null and is_instance_valid(_fade_overlay):
+		var color := _fade_overlay.color
+		color.a = _fade_alpha
+		_fade_overlay.color = color
 
 
 func stage_state() -> Dictionary:
@@ -344,6 +481,9 @@ func stage_state() -> Dictionary:
 		"mid_bg_key": _mid_center_key(),
 		"strip_keys": _strip_keys,
 		"party_state": String(_party_state),
+		"transitioning": _transitioning,
+		"fade_alpha": _fade_alpha,
+		"edge_drift": _edge_drift,
 	}
 
 
@@ -434,7 +574,7 @@ func _handle_direction_event(event: InputEvent) -> bool:
 ## Presses are consumed rather than ignored so GUI focus navigation never sees them;
 ## releases still fall through so a key held across the commit is never stuck.
 func _glide_owns_keys() -> bool:
-	return _animating
+	return _animating or _transitioning
 
 
 ## Shared key -> direction table (←/→ arrows plus A/D).
@@ -491,6 +631,11 @@ func _bind_state(roster: Array, nodes: Array[Dictionary], current_node: int, enc
 	_apply_party_facing()
 	_animating = false
 	_walk_hold = 0.0
+	_edge_drift = 0.0
+	_transitioning = false
+	_transition_phase = 0
+	_transition_target = -1
+	_set_fade_alpha(0.0)
 	_scroll_x = clampf(_camera_rest(), _scroll_min(), _scroll_max())
 	_target_scroll_x = _scroll_x
 	_clear_dust()
@@ -529,6 +674,7 @@ func _build_skeleton() -> void:
 	_build_rig(&"front", "FrontScrollRig", FRONT_PARALLAX)
 	_build_party_rig()
 	_build_encounter_layer()
+	_build_fade_overlay()
 	_refresh_encounter()
 
 
@@ -564,6 +710,18 @@ func _build_mist_overlay() -> void:
 	_mist_overlay.position = Vector2.ZERO
 	_mist_overlay.size = _view_size()
 	add_child(_mist_overlay)
+
+
+## V4-48: topmost black curtain for the auto map-change fade. Alpha stays 0
+## outside transitions, so it never touches normal presentation.
+func _build_fade_overlay() -> void:
+	_fade_overlay = ColorRect.new()
+	_fade_overlay.name = "StageFadeCurtain"
+	_fade_overlay.color = Color(0.0, 0.0, 0.0, 0.0)
+	_fade_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade_overlay.position = Vector2.ZERO
+	_fade_overlay.size = _view_size()
+	add_child(_fade_overlay)
 
 
 func _build_party_rig() -> void:
@@ -1013,6 +1171,9 @@ func _apply_presentation() -> void:
 	if _mist_overlay != null and is_instance_valid(_mist_overlay):
 		_mist_overlay.position = Vector2.ZERO
 		_mist_overlay.size = view
+	if _fade_overlay != null and is_instance_valid(_fade_overlay):
+		_fade_overlay.position = Vector2.ZERO
+		_fade_overlay.size = view
 	_apply_party_layout()
 	_apply_encounter_layout()
 	_update_encounter_visuals()
@@ -1106,6 +1267,10 @@ func _apply_party_layout() -> void:
 	var max_origin_y := _party_max_origin_y(view)
 	var lane := _party_lane()
 	var drift := (_scroll_x - _camera_rest()) * PARTY_DRIFT
+	# V4-48: edge walking offset past a pinned world bound; re-clamped here so a
+	# resize can never park the party off-screen.
+	_clamp_edge_drift()
+	drift += _edge_drift
 	var span := float(maxi(0, _party_sprites.size() - 1)) * SPRITE_PITCH
 	var first_x := clampf(lane + drift, half_w, maxf(half_w, view.x - half_w - span))
 	for i in range(_party_sprites.size()):

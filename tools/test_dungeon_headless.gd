@@ -770,6 +770,12 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	_assert_true(route_info.text.contains("出发城邦") and route_info.text.contains("城邦A·晨风哨站"),
 		"RouteV2 departure route info names departure town")
 	_assert_eq(int(state.get("parallax_steps", 0)), 1, "RouteV2 intercity march increments parallax step counter")
+	# V4-48: the march jump hides behind the fade curtain; flush it before
+	# asserting stage geometry.
+	var stage_walk := map_ctrl.get("_stage") as DungeonStage
+	if stage_walk != null:
+		stage_walk.advance_transition(1.0)
+		stage_walk.advance_transition(1.0)
 	var st_walk: Dictionary = map_ctrl.call("stage_state")
 	_assert_eq(int(st_walk.get("waypoint_index", -99)), int(ui_session.current_node), "RouteV2 stage waypoint tracks marched node")
 	_assert_eq(int(st_walk.get("node_count", 0)), ui_session.dungeon_nodes.size(), "RouteV2 stage bound to route node count")
@@ -845,7 +851,9 @@ func _test_dungeon_map_march_feedback_v2() -> void:
 	var stage_ctrl := map_ctrl.get("_stage") as DungeonStage
 	_assert_true(stage_ctrl != null, "RouteV2 DungeonMap owns a live DungeonStage")
 	if stage_ctrl != null:
-		stage_ctrl.advance_scroll(5.0)
+		stage_ctrl.advance_transition(1.0)
+	stage_ctrl.advance_transition(1.0)
+	stage_ctrl.advance_scroll(5.0)
 	var st_cave: Dictionary = map_ctrl.call("stage_state")
 	_assert_eq(int(st_cave.get("node_count", -1)), ui_session.dungeon_nodes.size(),
 		"RouteV2 cave branch rebuilds the stage strip for all 8 nodes")
@@ -1105,6 +1113,8 @@ func _test_dungeon_v437_hud_and_link() -> void:
 	_assert_true(march_log.find("光照") == -1, "V4-37 the march log entry carries no light text")
 	_assert_true(" ".join(ui_session.event_log).contains("前进至节点 1。"),
 		"V4-37 march log announces the reached node")
+	stage_ctrl.call("advance_transition", 1.0)
+	stage_ctrl.call("advance_transition", 1.0)
 	stage_ctrl.call("advance_scroll", 5.0)
 	var st_land: Dictionary = map_ctrl.call("stage_state")
 	_assert_true(not bool(st_land["animating"])

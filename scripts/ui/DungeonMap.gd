@@ -974,7 +974,9 @@ func _perform_advance() -> void:
 	session.current_node += 1
 	_parallax_steps += 1
 	if _stage != null and session.current_node < session.dungeon_nodes.size():
-		_stage.move_to_waypoint(session.current_node)
+		# V4-48: committed march steps cross the map behind a fade curtain
+		# instead of gliding the whole doubled NODE_SPACING on screen.
+		_stage.transition_to_waypoint(session.current_node)
 	if departed_card != null:
 		_play_party_move(departed_card)
 	session.log_event("前进至节点 %d。" % [session.current_node + 1])

@@ -381,6 +381,8 @@ func _test_live_ui() -> void:
 		"V4-37 departure node templates bg_town_a")
 	var stage: DungeonStage = dungeon.get("_stage") as DungeonStage
 	_assert_true(stage != null, "V4-37 dungeon owns a DungeonStage instance")
+	stage.advance_transition(1.0)
+	stage.advance_transition(1.0)
 	stage.advance_scroll(5.0)
 	var st0 := dungeon.call("stage_state") as Dictionary
 	_assert_eq(int(st0["waypoint_index"]), 0, "V4-37 stage waypoint follows the party to node 0")
@@ -411,6 +413,8 @@ func _test_live_ui() -> void:
 	# R-04 / V4-37: the forest leg glides the stage exactly one node spacing further.
 	_assert_eq(RouteTemplates.node_bg_key(session.current_node_info()), "bg_forest_1",
 		"V4-37 forest node templates bg_forest_1")
+	stage.advance_transition(1.0)
+	stage.advance_transition(1.0)
 	stage.advance_scroll(5.0)
 	var st1 := dungeon.call("stage_state") as Dictionary
 	_assert_eq(int(st1["waypoint_index"]), 1, "V4-37 stage waypoint follows the party to node 1")
@@ -452,6 +456,8 @@ func _test_live_ui() -> void:
 	_assert_eq(StringName(str(session.pending_encounter_id)), &"goblin_patrol", "V4-21 cave_gate routes goblin_patrol")
 	_assert_eq(RouteTemplates.node_bg_key(session.current_node_info()), "bg_cave",
 		"V4-37 cave_gate node templates bg_cave")
+	stage.advance_transition(1.0)
+	stage.advance_transition(1.0)
 	stage.advance_scroll(5.0)
 	var st_cave := dungeon.call("stage_state") as Dictionary
 	_assert_eq(int(st_cave["node_count"]), 8, "V4-21 spliced route rebuilds the 8-node stage strip")

@@ -39,6 +39,7 @@ func _run_all_tests() -> void:
 	await _test_seamless_recycling()
 	await _test_degenerate_routes()
 	_test_endpoint_clamp()
+	_test_edge_walk_and_transition()
 	_test_scroll_rest_spacing()
 	_test_resize_during_glide_keeps_motion()
 	_test_encounter_silhouette_roster()
@@ -1818,6 +1819,92 @@ func _test_endpoint_clamp() -> void:
 	_assert_true(float(clamped_right["scroll_x"]) <= float(clamped_right["scroll_max"]) + 0.01,
 		"the clamped scroll stays inside the maximum")
 	_assert_false(bool(clamped_right["animating"]), "clamped walking cancels the waypoint animation")
+
+	stage.queue_free()
+
+
+## ---------- 9b. V4-48 world-edge walking + map-change curtain ----------
+
+
+## At the world ends the scroll pins but the party keeps walking across the
+## screen (edge drift), rewinds before the camera unclamps, and mid-map soft
+## bounds keep their hard stop. `transition_to_waypoint` fades out, jumps the
+## scroll behind the veil, and fades back in.
+func _test_edge_walk_and_transition() -> void:
+	var session := GameSession.new()
+	session.set_supplies(6)
+	var stage := _make_stage(STAGE_SIZE)
+	stage.setup(session.roster, session.dungeon_nodes, 0, "雾林边缘")
+
+	# --- world start: pin the scroll, then keep walking left on-screen ---
+	for _i in range(40):
+		stage.step_direction(-1)
+		if is_equal_approx(float(stage.stage_state()["scroll_x"]), 0.0):
+			break
+	var pinned := stage.stage_state()
+	_assert_true(is_equal_approx(float(pinned["scroll_x"]), 0.0), "world start pins the scroll at 0")
+	var foot_pinned: Vector2 = pinned["party_foot_positions"][0]
+	for _i in range(6):
+		stage.step_direction(-1)
+	var drifted := stage.stage_state()
+	_assert_true(is_equal_approx(float(drifted["scroll_x"]), 0.0), "edge ← never unclamps the scroll")
+	_assert_true(float(drifted["edge_drift"]) < -10.0, "edge ← accumulates screen-space drift")
+	var foot_drifted: Vector2 = drifted["party_foot_positions"][0]
+	_assert_true(foot_drifted.x < foot_pinned.x - 100.0, "edge ← keeps moving the party across the screen")
+	_assert_true(foot_drifted.x >= 80.0, "edge ← never walks the party off-screen")
+
+	# --- walking back rewinds the drift before the camera unclamps ---
+	stage.step_direction(1)
+	var rewound := stage.stage_state()
+	_assert_true(is_equal_approx(float(rewound["scroll_x"]), 0.0), "edge → unwinds drift before the camera moves")
+	_assert_true(float(rewound["party_foot_positions"][0].x) > foot_drifted.x, "edge → walks the party back toward the lane")
+	for _i in range(12):
+		stage.step_direction(1)
+	_assert_true(float(stage.stage_state()["scroll_x"]) > 0.0, "the camera unclamps once the edge drift is spent")
+
+	# --- mid-map soft bound keeps the hard stop ---
+	stage.move_to_waypoint(1, true)
+	for _i in range(40):
+		stage.step_direction(-1)
+	var mid_pinned := stage.stage_state()
+	_assert_true(float(mid_pinned["scroll_x"]) > 0.0, "mid-map backward bound sits away from the world origin")
+	_assert_true(is_equal_approx(float(mid_pinned["scroll_x"]), float(mid_pinned["scroll_min"])),
+		"mid-map ← pins at the soft bound")
+	var mid_foot: Vector2 = mid_pinned["party_foot_positions"][0]
+	for _i in range(4):
+		stage.step_direction(-1)
+	var mid_extra := stage.stage_state()
+	_assert_true(is_equal_approx(float(mid_extra["party_foot_positions"][0].x), mid_foot.x),
+		"mid-map soft bounds stop hard (no edge drift)")
+
+	# --- auto map-change curtain ---
+	stage.move_to_waypoint(1, true)
+	stage.transition_to_waypoint(2)
+	var opened := stage.stage_state()
+	_assert_true(bool(opened["transitioning"]), "transition_to_waypoint raises the curtain")
+	_assert_true(float(opened["fade_alpha"]) < 1.0, "the curtain starts transparent")
+	var scroll_before := float(opened["scroll_x"])
+	stage.advance_transition(0.2)
+	var midfade := stage.stage_state()
+	_assert_true(bool(midfade["transitioning"]), "mid-fade the curtain stays up")
+	_assert_true(is_equal_approx(float(midfade["scroll_x"]), scroll_before), "the scroll never moves during fade-out")
+	stage.step_direction(1)
+	_assert_true(is_equal_approx(float(stage.stage_state()["scroll_x"]), scroll_before),
+		"the curtain consumes walk presses without moving the scroll")
+	stage.advance_transition(0.2)
+	var jumped := stage.stage_state()
+	_assert_true(bool(jumped["transitioning"]), "fade-in keeps the curtain state")
+	_assert_true(float(jumped["scroll_x"]) > scroll_before, "the veil drop re-anchors onto the next waypoint")
+	_assert_eq(int(jumped["waypoint_index"]), 2, "the curtain jump lands on the target waypoint")
+	_assert_true(is_equal_approx(float(jumped["scroll_x"]), float(jumped["scroll_rest"])),
+		"the curtain jump parks the camera on the new anchor rest")
+	_assert_eq(String(jumped["party_state"]), "idle", "the party re-enters idle behind the veil")
+	_assert_true(float(jumped["fade_alpha"]) > 0.0, "fade-in starts from the black veil")
+	stage.advance_transition(0.5)
+	var done := stage.stage_state()
+	_assert_false(bool(done["transitioning"]), "the curtain clears after fade-in")
+	_assert_true(is_equal_approx(float(done["fade_alpha"]), 0.0), "fade-in ends transparent")
+	_assert_true(is_equal_approx(float(done["edge_drift"]), 0.0), "the curtain jump resets edge drift")
 
 	stage.queue_free()
 
