@@ -550,8 +550,8 @@ func _run_tests() -> void:
 	session.set_supplies(5)
 	main.call("show_screen", &"dungeon")
 	await process_frame
-	_assert_true(not str(dungeon.get("_status_label").text).contains("遇敌×") and str(dungeon.get("_status_label").text).contains("悬赏"),
-		"V4-37 dungeon status omits encounter multiplier")
+	_assert_true(not str(dungeon.get("_status_label").text).contains("遇敌×") and str(dungeon.get("_bounty_label").text).contains("悬赏"),
+		"V4-54 dungeon status omits encounter multiplier and keeps the bounty plaque")
 	dungeon.call("set_ambush_seed", 7)
 	_assert_true(bool(dungeon.call("_roll_ambush", 1.0)), "O-04 ambush roll triggers at 100% base chance")
 	_assert_false(bool(dungeon.call("_roll_ambush", 0.0)), "O-04 ambush roll never triggers at 0% base chance")

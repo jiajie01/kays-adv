@@ -44,6 +44,10 @@ const HUD_AMBER: Color = Color("#F29D38")
 
 var session: GameSession
 var _status_label: Label
+## V4-54: the top bar splits its read-out into plaques — location, calendar day and
+## the active bounty — so no single raw text block has to carry all three.
+var _day_label: Label
+var _bounty_label: Label
 var _corridor_label: Label
 var _log_label: Label
 var _supply_label: Label
@@ -128,6 +132,43 @@ func _style_hud_button(btn: Button, role: String = "normal") -> void:
 	btn.add_theme_color_override("font_disabled_color", ivory)
 
 
+## V4-54: one normalised top-bar plaque. The wrapping PanelContainer owns the HUD
+## frame and the label inside clips, so route/bounty titles trim instead of
+## stretching the bar. `expand` marks the primary (location) plaque.
+func _add_stat_plaque(parent: Control, plate_name: String, label_name: String,
+		expand: bool = false, accent: bool = false, font_size: int = 11) -> Label:
+	var plate := PanelContainer.new()
+	plate.name = plate_name
+	plate.size_flags_horizontal = Control.SIZE_EXPAND_FILL if expand else Control.SIZE_SHRINK_BEGIN
+	plate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_theme_stylebox_override("panel", _hud_style(HUD_BG, HUD_TEAL if not accent else HUD_BRASS, 1, 5, 3))
+	parent.add_child(plate)
+	var row := HBoxContainer.new()
+	row.name = "%sRow" % label_name
+	row.add_theme_constant_override("separation", 4)
+	plate.add_child(row)
+	if accent:
+		var spine := ColorRect.new()
+		spine.name = "%sSpine" % label_name
+		spine.color = HUD_BRASS
+		spine.custom_minimum_size = Vector2(3, 0)
+		spine.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(spine)
+	var label := Label.new()
+	label.name = label_name
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", HUD_BRASS if accent else HUD_BRASS.lightened(0.28))
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(label)
+	return label
+
+
 func _ready() -> void:
 	var root := UiBuilder.make_root(self, 6)
 
@@ -136,17 +177,20 @@ func _ready() -> void:
 	header.name = "DungeonTopBar"
 	header.custom_minimum_size = Vector2(0, TOP_BAR_MIN_HEIGHT)
 	header.add_theme_stylebox_override("panel", _hud_style(HUD_BG, HUD_BRASS, 1, 6, 4))
-	_status_label = header.get_child(0)
+	# V4-54: three normalised plaques instead of one raw text block — the current
+	# node (with a brass spine), the calendar day and the active bounty. Every
+	# plaque clips and ellipsises, so a long title can never push the compact audio
+	# control off the bar's right end.
+	var legacy_title := header.get_child(0)
+	header.remove_child(legacy_title)
+	legacy_title.queue_free()
 	var header_row := HBoxContainer.new()
 	header_row.name = "StatusRow"
 	header_row.add_theme_constant_override("separation", 6)
-	header.remove_child(_status_label)
 	header.add_child(header_row)
-	header_row.add_child(_status_label)
-	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_status_label.clip_text = true
-	UiTheme.style_label(_status_label, 12, HUD_BRASS)
+	_status_label = _add_stat_plaque(header_row, "DungeonLocationPlate", "StatusLabel", true, true, 12)
+	_day_label = _add_stat_plaque(header_row, "DungeonDayPlate", "DungeonDayLabel")
+	_bounty_label = _add_stat_plaque(header_row, "DungeonBountyPlate", "DungeonBountyLabel")
 	var strip_reserve := Control.new()
 	strip_reserve.name = "PartyStripReserve"
 	strip_reserve.custom_minimum_size = Vector2(PARTY_STRIP_RESERVE, 24)
@@ -717,9 +761,19 @@ func _refresh_all(reanchor_stage: bool) -> void:
 	if session == null:
 		return
 	var active_town := _active_town_id()
-	_status_label.text = "悬赏 %s · 第%d天 · 当前 %s" % [
-		_active_bounty_title(), int(GameState.get_cycle_state().current_day), _location_text(),
-	]
+	# V4-54: one fact per plaque — location, calendar day, bounty — instead of a
+	# three-part sentence glued into a single label.
+	var day_now := int(GameState.get_cycle_state().current_day)
+	var location_now := _location_text()
+	var bounty_now := _active_bounty_title()
+	_status_label.text = "当前 %s" % location_now
+	_status_label.tooltip_text = "当前节点「%s」· 第 %d 天" % [location_now, day_now]
+	if _day_label != null:
+		_day_label.text = "第 %d 天" % day_now
+		_day_label.tooltip_text = "轮回第 %d 天（推进节点会消耗 1 天）" % day_now
+	if _bounty_label != null:
+		_bounty_label.text = "悬赏 %s" % bounty_now
+		_bounty_label.tooltip_text = "当前悬赏：%s" % bounty_now
 	if _route_info_label != null:
 		var tpl := RouteTemplates.get_template(session.route_id)
 		var town_suffix := ""

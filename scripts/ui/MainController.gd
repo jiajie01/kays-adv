@@ -166,10 +166,14 @@ func _place_mute_button(btn: Button, in_dungeon: bool) -> void:
 	if btn == null:
 		return
 	if in_dungeon:
-		btn.offset_left = -398.0
-		btn.offset_top = 28.0
-		btn.offset_right = -302.0
-		btn.offset_bottom = 58.0
+		# V4-54: a compact glyph toggle in the top bar's right end replaces the old
+		# 96px "音效: 开" text block (the caption switches to ♪ 开 / ♪ 关 there).
+		# The chip parks in the top bar's reserved party-strip bay (left of the
+		# 4-slot 262px strip), so it never covers the sprites or the plaques.
+		btn.offset_left = -336.0
+		btn.offset_top = 30.0
+		btn.offset_right = -300.0
+		btn.offset_bottom = 56.0
 		btn.z_index = 3
 		btn.z_as_relative = true
 	else:
@@ -185,11 +189,19 @@ func _on_mute_toggled() -> void:
 	var btn := get_node_or_null("MuteButton") as Button
 	if am == null or btn == null:
 		return
-	_refresh_mute_button(btn, bool(am.call("toggle_mute")))
+	_refresh_mute_button(btn, bool(am.call("toggle_mute")), current_screen_id == &"dungeon")
 
 
-func _refresh_mute_button(btn: Button, muted: bool) -> void:
-	btn.text = "音效: 关" if muted else "音效: 开"
+## V4-54: the caption follows the screen. The dungeon bar is compact, so it shows
+## the glyph pair the town nav bar already uses; every other screen keeps the
+## readable 音效 wording.
+func _refresh_mute_button(btn: Button, muted: bool, compact: bool = false) -> void:
+	if compact:
+		btn.text = "♪ 关" if muted else "♪ 开"
+		btn.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
+	else:
+		btn.text = "音效: 关" if muted else "音效: 开"
+		btn.tooltip_text = "切换音效与背景音乐（设置保存在本机）"
 
 
 func _build_screens() -> void:
@@ -249,6 +261,8 @@ func show_screen(id: StringName) -> void:
 	if mute_btn != null:
 		mute_btn.visible = (id != &"town")
 		_place_mute_button(mute_btn, id == &"dungeon")
+		if am != null:
+			_refresh_mute_button(mute_btn, bool(am.call("is_muted")), id == &"dungeon")
 	current_screen_id = id
 	var active: Control = screens[id]
 	if id == &"battle" and active.has_method("reset_battle"):

@@ -96,12 +96,18 @@ const TRANSITION_FADE_IN: float = 0.34
 ## V4-49: how long the curtain may sit undriven before the watchdog finishes it.
 const CURTAIN_STALL_LIMIT: float = 0.3
 
-## --- layer composition ---
-const FAR_PARALLAX: float = 0.25
-const MID_PARALLAX: float = 0.55
+## --- layer composition: five depth bands (V4-54) ---
+## V4-54: five planes instead of four. The far fog forest barely moves (0.18), the
+## mid giant trees / lamp posts hold the 0.50 plane, the new blend band of ferns,
+## vines, roots and rubble rides 0.75 just in front of them, the road is
+## camera-true at 1.0 and the low foreground thicket rushes past at 1.30. A
+## monotone ladder (far < mid < blend < ground < front) is what reads as depth.
+const FAR_PARALLAX: float = 0.18
+const MID_PARALLAX: float = 0.50
+const BLEND_PARALLAX: float = 0.75
 const GROUND_PARALLAX: float = 1.0
 ## V4-39: foreground occlusion scrolls faster than the camera (rushes past).
-const FRONT_PARALLAX: float = 1.35
+const FRONT_PARALLAX: float = 1.30
 ## V4-53: one horizon for every plate. `PLATE_ROOT_RATIO` is the fractional
 ## height of a 3:1 parallax plate where its tree roots / road verge sit; scaling
 ## each plate so that line lands on `_horizon_y()` (which is also the ground
@@ -112,9 +118,9 @@ const HORIZON_MIN_RATIO: float = 0.45
 ## V4-53: fog band straddling the horizon. It rides the ground rig (rate 1.0),
 ## so the树根/地面 junction stays locked to the camera and the horizontal shear
 ## against the slower mid plates is masked by a gradient instead of a hard cut.
-const SEAM_MIST_HEIGHT_RATIO: float = 0.12
+const SEAM_MIST_HEIGHT_RATIO: float = 0.15
 const SEAM_MIST_ABOVE: float = 0.45
-const SEAM_MIST_ALPHA: float = 0.92
+const SEAM_MIST_ALPHA: float = 0.72
 ## V4-53: the retired dungeon vignette art now closes the four stage edges.
 const EDGE_VIGNETTE_PATH: String = "res://assets/dungeon/lighting/darkness_vignette.png"
 const EDGE_VIGNETTE_ALPHA: float = 0.62
@@ -122,13 +128,45 @@ const EDGE_VIGNETTE_ALPHA: float = 0.62
 ## 64x64 enemy frame keeps its feet at 54/64 of the frame height, so the rect is
 ## lifted by that ratio instead of sitting bottom-aligned (which floated them).
 const ENEMY_FOOT_RATIO: float = 0.84375
-const ENEMY_BASELINE_LIFT: float = 0.055
-const FAR_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
+const ENEMY_BASELINE_LIFT: float = 0.050
+## --- V4-54 five-layer depth ---
+## Layer 3: the blend band straddles the horizon (62% of it above the line) and
+## carries ferns / vines / roots / rubble, so the mid plate's root line never
+## meets the road verge as a straight cut.
+const BLEND_BAND_HEIGHT_RATIO: float = 0.24
+const BLEND_BAND_ABOVE: float = 0.62
+const BLEND_BAND_MIN_HEIGHT: float = 40.0
+const BLEND_TINT: Color = Color(0.88, 0.96, 0.92, 1.0)
+## Layer 2 base: root fans + moss + rubble hugging the mid trees' roots.
+const MID_ROOT_HEIGHT_RATIO: float = 0.18
+const MID_ROOT_MIN_HEIGHT: float = 34.0
+const MID_ROOT_ALPHA: float = 0.88
+## Layer 2 base haze: the 48-64px cool gradient that ties the trees into the road.
+const MID_FOG_HEIGHT_RATIO: float = 0.14
+const MID_FOG_MIN_HEIGHT: float = 48.0
+const MID_FOG_MAX_HEIGHT: float = 64.0
+const MID_FOG_ALPHA: float = 0.55
+## Layer 5: low dark thicket along the frame bottom, hiding the road's lowest edge.
+const FRONT_FRINGE_HEIGHT_RATIO: float = 0.16
+const FRONT_FRINGE_MIN_HEIGHT: float = 28.0
+const FRONT_FRINGE_ALPHA: float = 0.92
+## The road verge is carved with a periodic (tile-safe) profile, so its top edge
+## undulates instead of reading as one straight horizontal cut.
+const GROUND_VERGE_BASE: float = 6.0
+const GROUND_VERGE_AMPLITUDE: float = 12.0
+const GROUND_VERGE_FREQS: Array[int] = [1, 3, 7, 11]
+const GROUND_VERGE_PHASES: Array[float] = [0.42, 1.18, 2.73, 4.05]
+const GROUND_VERGE_AMPS: Array[float] = [5.0, 3.2, 2.4, 1.4]
+const GROUND_VERGE_SOFT: float = 3.0
+## Far rows of the baked road plate cool down and lose contrast, near rows keep it.
+const GROUND_FAR_DARKEN: float = 0.82
+
+const FAR_TINT: Color = Color(0.13, 0.21, 0.26, 1.0)
 const MID_TINT: Color = Color(0.74, 0.80, 0.86, 1.0)
 const GROUND_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
 const FRONT_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
 const BACKDROP_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
-const MIST_ALPHA: float = 0.16
+const MIST_ALPHA: float = 0.12
 
 ## --- encounter cue ---
 const SILHOUETTE_ON: Color = Color(0.14, 0.20, 0.24, 0.92)
@@ -141,11 +179,18 @@ const BADGE_BORDER: Color = Color("#D9A441")
 ## --- party standing sprites ---
 const SPRITE_SCALE: float = 2.0
 const SPRITE_PITCH: float = 84.0
-const PARTY_BASELINE_RATIO: float = 0.78
+## V4-54: feet sit just below the middle of the ground band (GROUND_FOOT_SINK of
+## the band depth), which leaves a longer stretch of near road in front of them.
+const PARTY_BASELINE_RATIO: float = 0.80
 ## V4-45: depth of the foot line inside the ground band (0 = band top edge,
-## 1 = stage bottom). 0.42 puts feet just below the ground plate's dark mossy
-## transition (~35% of plate height), squarely on the lit road surface.
-const GROUND_FOOT_SINK: float = 0.42
+## 1 = stage bottom).
+## V4-54: 0.52 puts the feet slightly BELOW the middle of the band, so the party
+## stands deeper in the road and more near road reads in front of them (0.42 kept
+## them above the middle and flattened the depth).
+const GROUND_FOOT_SINK: float = 0.52
+## V4-54: the foot anchor sinks 3px into the dirt, so the contact shadow overlaps
+## the road instead of the sprite hovering above it.
+const FOOT_CONTACT_SINK: float = 3.0
 const RUN_STATE: StringName = &"run"
 const IDLE_STATE: StringName = &"idle"
 
@@ -201,6 +246,10 @@ var _mist_overlay: TextureRect = null
 ## V4-53: gradient band + edge vignette that close the parallax seams.
 var _seam_mist: Sprite2D = null
 var _edge_vignette: TextureRect = null
+## V4-54: band sprites (short scrolling fringes) kept out of the plate tile pools.
+var _mid_root_band: Array = []
+var _mid_fog_band: Array = []
+var _front_fringe: Array = []
 var _fade_overlay: ColorRect = null
 var _party_rig: Control = null
 var _foot_dust: Control = null
@@ -230,6 +279,10 @@ static var _seam_mist_texture_cache: Texture2D = null
 static var _edge_vignette_cache: Texture2D = null
 static var _encounter_mist_texture_cache: Texture2D = null
 static var _fog_texture_cache: Texture2D = null
+static var _blend_strip_cache: Texture2D = null
+static var _mid_root_cache: Texture2D = null
+static var _mid_fog_cache: Texture2D = null
+static var _front_fringe_cache: Texture2D = null
 
 
 func _ready() -> void:
@@ -571,6 +624,7 @@ func stage_state() -> Dictionary:
 		"layer_offsets": {
 			"far": _layer_offset(&"far"),
 			"mid": _layer_offset(&"mid"),
+			"blend": _layer_offset(&"blend"),
 			"ground": _layer_offset(&"ground"),
 			"front": _layer_offset(&"front"),
 		},
@@ -583,6 +637,7 @@ func stage_state() -> Dictionary:
 		"parallax_rates": {
 			"far": FAR_PARALLAX,
 			"mid": MID_PARALLAX,
+			"blend": BLEND_PARALLAX,
 			"ground": GROUND_PARALLAX,
 			"front": FRONT_PARALLAX,
 		},
@@ -590,6 +645,20 @@ func stage_state() -> Dictionary:
 		"seam_mist_visible": _seam_mist != null and is_instance_valid(_seam_mist),
 		"edge_vignette_visible": _edge_vignette != null and is_instance_valid(_edge_vignette),
 		"enemy_foot_y": _enemy_baseline(view),
+		# V4-54 five-layer depth contract.
+		"blend_band_rect": _blend_band_rect(view),
+		"mid_root_rect": _mid_root_rect(view),
+		"mid_fog_rect": _mid_fog_rect(view),
+		"front_fringe_rect": _front_fringe_rect(view),
+		"foot_contact_sink": FOOT_CONTACT_SINK,
+		"ground_verge_amplitude": GROUND_VERGE_AMPLITUDE,
+		"sampling": {
+			"far": _rig_sampling_name(&"far"),
+			"mid": _rig_sampling_name(&"mid"),
+			"blend": _rig_sampling_name(&"blend"),
+			"ground": _rig_sampling_name(&"ground"),
+			"front": _rig_sampling_name(&"front"),
+		},
 		"encounter_text": _encounter_text,
 		"encounter_hostile": _has_hostile_ahead(),
 		"encounter_highlight": _encounter_highlight(),
@@ -791,14 +860,18 @@ func _build_skeleton() -> void:
 	_base_backdrop.size = view
 	add_child(_base_backdrop)
 
+	# V4-54: five depth planes, each built in painter's order.
 	_build_rig(&"far", "FarScrollRig", FAR_PARALLAX)
 	_build_rig(&"mid", "MidScrollRig", MID_PARALLAX)
+	_build_mid_bands()
+	_build_rig(&"blend", "BlendScrollRig", BLEND_PARALLAX)
 	_build_mist_overlay()
 	_build_rig(&"ground", "GroundScrollRig", GROUND_PARALLAX)
 	_build_seam_mist()
 	# V4-39: the occlusion layer must paint over the party rig (which lives
 	# inside GroundScrollRig) but under the encounter UI layer built next.
 	_build_rig(&"front", "FrontScrollRig", FRONT_PARALLAX)
+	_build_front_fringe()
 	_build_edge_vignette()
 	_build_party_rig()
 	_build_encounter_layer()
@@ -1094,6 +1167,8 @@ func _texture_for_slot(kind: StringName, slot: int) -> Texture2D:
 			return _plate_texture(FAR_PLATE_KEY)
 		&"front":
 			return _plate_texture(FRONT_PLATE_KEY)
+		&"blend":
+			return blend_strip_texture()
 		_:
 			return _plate_texture(_plate_key_for_slot(slot))
 
@@ -1106,6 +1181,8 @@ func _slot_plate_key(kind: StringName, slot: int) -> String:
 			return FAR_PLATE_KEY
 		&"front":
 			return FRONT_PLATE_KEY
+		&"blend":
+			return "blend_strip"
 		_:
 			return _plate_key_for_slot(slot)
 
@@ -1154,6 +1231,8 @@ func _rig_plate_aspect(kind: StringName) -> float:
 			tex = _plate_texture(FAR_PLATE_KEY)
 		&"front":
 			tex = _plate_texture(FRONT_PLATE_KEY)
+		&"blend":
+			tex = blend_strip_texture()
 		_:
 			tex = _plate_texture(_plate_key_for_slot(0))
 	if tex != null and tex.get_height() > 0:
@@ -1165,6 +1244,8 @@ func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
 	match kind:
 		&"far", &"front", &"mid":
 			return 0.0
+		&"blend":
+			return _blend_band_rect(view).position.y
 		_:
 			# V4-45/V4-53: the band top IS the shared horizon. It rises above the
 			# foot line so units sink GROUND_FOOT_SINK into the ground plate; the
@@ -1181,6 +1262,8 @@ func _tile_height(kind: StringName, view: Vector2, baseline: float, tile_y: floa
 			# is hidden by the ground band and the seam mist, so no plate paints
 			# a competing horizon at the frame bottom any more.
 			return maxf(32.0, _horizon_y(view) / PLATE_ROOT_RATIO)
+		&"blend":
+			return _blend_band_rect(view).size.y
 		_:
 			return maxf(32.0, view.y - tile_y)
 
@@ -1193,6 +1276,8 @@ func _rig_tint(kind: StringName) -> Color:
 			return MID_TINT
 		&"front":
 			return FRONT_TINT
+		&"blend":
+			return BLEND_TINT
 		_:
 			return GROUND_TINT
 
@@ -1260,6 +1345,7 @@ func _layout_rig(kind: StringName, rig: Control, rate: float) -> void:
 		var tile := child as TextureRect
 		var slot := int(tile.get_meta("world_slot", SLOT_SENTINEL))
 		_slide_tile(kind, tile, slot, tile_w, tile_h, tile_y, cam)
+	_apply_sampling_filter(kind, rig)
 	rig.set_meta("last_cam", cam)
 
 
@@ -1353,7 +1439,7 @@ func _apply_presentation() -> void:
 	var view := _view_size()
 	_base_backdrop.position = Vector2.ZERO
 	_base_backdrop.size = view
-	for kind in [&"far", &"mid", &"ground", &"front"]:
+	for kind in [&"far", &"mid", &"blend", &"ground", &"front"]:
 		var rig := _rig_nodes.get(kind) as Control
 		if rig == null or not is_instance_valid(rig):
 			continue
@@ -1363,7 +1449,10 @@ func _apply_presentation() -> void:
 	if _mist_overlay != null and is_instance_valid(_mist_overlay):
 		_mist_overlay.position = Vector2.ZERO
 		_mist_overlay.size = view
+	# V4-54: the short fringes are re-ordered above the tiles they just re-pooled.
+	_sync_mid_bands(view)
 	_sync_seam_mist(view)
+	_sync_front_fringe(view)
 	_sync_edge_vignette(view)
 	if _fade_overlay != null and is_instance_valid(_fade_overlay):
 		_fade_overlay.position = Vector2.ZERO
@@ -1541,7 +1630,11 @@ func _party_baseline(view: Vector2) -> float:
 	var upper := _party_max_origin_y(view) + foot.y
 	if upper <= lower:
 		return lower
-	return clampf(view.y * PARTY_BASELINE_RATIO, lower, upper)
+	# V4-54: the nominal lane sits just below the ground band's middle and the
+	# contact sink pushes the feet 3px into the dirt, so the road reads as depth
+	# the party stands IN rather than a line the party floats above.
+	var raw := view.y * PARTY_BASELINE_RATIO - FOOT_CONTACT_SINK
+	return clampf(raw, lower, upper)
 
 
 func _party_lane() -> float:
@@ -2162,6 +2255,8 @@ static func ground_strip_texture() -> Texture2D:
 			if img != null:
 				if img.get_format() != Image.FORMAT_RGBA8:
 					img.convert(Image.FORMAT_RGBA8)
+				# V4-54: carve the verge + paint the far-to-near light ramp before baking.
+				_decorate_ground_strip(img)
 				_ground_strip_cache = ImageTexture.create_from_image(img)
 				return _ground_strip_cache
 	var w := 128
@@ -2215,3 +2310,426 @@ static func _boost_ground_dot(img: Image, x: int, y: int, boost: float, width: i
 	var pixel := img.get_pixel(posmod(x, width), y)
 	pixel.a = minf(0.95, pixel.a + boost)
 	img.set_pixel(posmod(x, width), y, pixel)
+
+## ---------- V4-54 five-layer depth ----------
+
+
+## Layer 3 band: straddles the horizon so the ferns / vines / roots hide the
+## junction between the mid trees and the road verge. Its own alpha fades at both
+## edges, so even the sliver that shows through the carved verge has no hard cut.
+func _blend_band_rect(view: Vector2) -> Rect2:
+	var height := clampf(view.y * BLEND_BAND_HEIGHT_RATIO, BLEND_BAND_MIN_HEIGHT, view.y)
+	var top := _horizon_y(view) - height * BLEND_BAND_ABOVE
+	return Rect2(Vector2(0.0, top), Vector2(view.x, height))
+
+
+## Layer 2 base: roots / moss / rubble hanging off the mid plate's root line.
+func _mid_root_rect(view: Vector2) -> Rect2:
+	var height := clampf(view.y * MID_ROOT_HEIGHT_RATIO, MID_ROOT_MIN_HEIGHT, view.y)
+	var top := _horizon_y(view) - height * 0.78
+	return Rect2(Vector2(0.0, top), Vector2(view.x, height))
+
+
+## Layer 2 haze: the 48-64px cool gradient band under the trees.
+func _mid_fog_rect(view: Vector2) -> Rect2:
+	var height := clampf(view.y * MID_FOG_HEIGHT_RATIO, MID_FOG_MIN_HEIGHT, MID_FOG_MAX_HEIGHT)
+	var top := _horizon_y(view) - height * 0.55
+	return Rect2(Vector2(0.0, top), Vector2(view.x, height))
+
+
+## Layer 5 band: low thicket along the frame bottom, hiding the road's lower edge.
+func _front_fringe_rect(view: Vector2) -> Rect2:
+	var height := clampf(view.y * FRONT_FRINGE_HEIGHT_RATIO, FRONT_FRINGE_MIN_HEIGHT, view.y)
+	return Rect2(Vector2(0.0, view.y - height), Vector2(view.x, height))
+
+
+func _build_mid_bands() -> void:
+	var mid := _rig_nodes.get(&"mid") as Control
+	if mid == null or not is_instance_valid(mid):
+		return
+	_mid_root_band = _make_band(mid, "MidRootBand", mid_root_texture(), MID_ROOT_ALPHA)
+	_mid_fog_band = _make_band(mid, "MidGroundFog", mid_fog_texture(), MID_FOG_ALPHA)
+
+
+func _build_front_fringe() -> void:
+	var front := _rig_nodes.get(&"front") as Control
+	if front == null or not is_instance_valid(front):
+		return
+	_front_fringe = _make_band(front, "FrontBottomFringe", front_fringe_texture(),
+		FRONT_FRINGE_ALPHA)
+
+
+## A band is a short fringe scrolled by hand instead of a plate tile: it never
+## joins the rig's tile pool, so the recycling audit and the plate-tiling
+## contract stay untouched (the same rule the V4-53 seam mist follows).
+func _make_band(parent: Control, band_name: String, texture: Texture2D, alpha: float) -> Array:
+	return [_make_band_sprite(parent, band_name, texture, alpha, 0)]
+
+
+func _make_band_sprite(parent: Control, band_name: String, texture: Texture2D, alpha: float,
+		index: int) -> Sprite2D:
+	var sprite := Sprite2D.new()
+	sprite.name = band_name if index <= 0 else "%s_%d" % [band_name, index]
+	sprite.texture = texture
+	sprite.centered = false
+	# V4-54: fringes are hand-drawn silhouettes, so they keep the same Nearest
+	# sampling rule as the pixel-art characters and never smear into a blur.
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.modulate = Color(1.0, 1.0, 1.0, clampf(alpha, 0.0, 1.0))
+	parent.add_child(sprite)
+	return sprite
+
+
+## Copies a band across the view at the texture's own aspect (never stretched),
+## offsetting every copy by the layer's parallax rate.
+func _sync_band(sprites: Array, parent: Control, rect: Rect2, rate: float) -> void:
+	if parent == null or not is_instance_valid(parent) or sprites.is_empty():
+		return
+	if rect.size.x <= 0.0 or rect.size.y <= 0.0:
+		return
+	var first := sprites[0] as Sprite2D
+	if first == null or not is_instance_valid(first):
+		return
+	var tex := first.texture
+	if tex == null or tex.get_width() <= 0 or tex.get_height() <= 0:
+		return
+	var tex_size := Vector2(float(tex.get_width()), float(tex.get_height()))
+	var copy_w := maxf(32.0, rect.size.y * (tex_size.x / tex_size.y))
+	var copies := int(ceil((rect.size.x + copy_w) / copy_w)) + 1
+	while sprites.size() < copies:
+		sprites.append(_make_band_sprite(parent, str(first.name), tex, first.modulate.a,
+			sprites.size()))
+	var band_scale := Vector2(copy_w / tex_size.x, rect.size.y / tex_size.y)
+	var off := fposmod(_scroll_x * rate, copy_w)
+	for i in range(sprites.size()):
+		var sprite := sprites[i] as Sprite2D
+		if sprite == null or not is_instance_valid(sprite):
+			continue
+		sprite.visible = i < copies
+		sprite.position = Vector2(rect.position.x - off + float(i) * copy_w, rect.position.y)
+		sprite.scale = band_scale
+	_raise_bands(sprites, parent)
+
+
+## Pool growth appends fresh plate tiles to the rig, so the fringes are bounced
+## back to the top of the draw list right after each layout pass.
+func _raise_bands(sprites: Array, parent: Control) -> void:
+	for entry in sprites:
+		var band := entry as Sprite2D
+		if band == null or not is_instance_valid(band) or band.get_parent() != parent:
+			continue
+		if band.get_index() != parent.get_child_count() - 1:
+			parent.move_child(band, parent.get_child_count() - 1)
+
+
+func _sync_mid_bands(view: Vector2) -> void:
+	var mid := _rig_nodes.get(&"mid") as Control
+	if mid == null or not is_instance_valid(mid):
+		return
+	_sync_band(_mid_root_band, mid, _mid_root_rect(view), MID_PARALLAX)
+	_sync_band(_mid_fog_band, mid, _mid_fog_rect(view), MID_PARALLAX)
+
+
+func _sync_front_fringe(view: Vector2) -> void:
+	var front := _rig_nodes.get(&"front") as Control
+	if front == null or not is_instance_valid(front):
+		return
+	_sync_band(_front_fringe, front, _front_fringe_rect(view), FRONT_PARALLAX)
+
+
+## V4-54 sampling contract: hand-painted plates switch to Nearest only when the
+## plate is scaled by a whole factor (1x, 2x, 3x …), where nearest sampling is
+## lossless and crisp; a fractional scale stays LINEAR so the paintings do not
+## alias. Pixel-art sprites (party, enemies, fringes) are Nearest everywhere.
+func _rig_sampling_filter(kind: StringName) -> int:
+	var view := _view_size()
+	var baseline := _party_baseline(view)
+	var tile_h := _tile_height(kind, view, baseline, _tile_y(kind, view, baseline))
+	var plate_h := _rig_plate_height(kind)
+	if tile_h <= 0.0 or plate_h <= 0.0:
+		return CanvasItem.TEXTURE_FILTER_LINEAR
+	var ratio := plate_h / tile_h
+	var snapped := roundf(ratio)
+	if snapped >= 1.0 and absf(ratio - snapped) <= 0.02 * snapped:
+		return CanvasItem.TEXTURE_FILTER_NEAREST
+	return CanvasItem.TEXTURE_FILTER_LINEAR
+
+
+func _rig_sampling_name(kind: StringName) -> String:
+	return "nearest" if _rig_sampling_filter(kind) == CanvasItem.TEXTURE_FILTER_NEAREST else "linear"
+
+
+func _rig_plate_height(kind: StringName) -> float:
+	var tex: Texture2D = null
+	match kind:
+		&"ground":
+			tex = ground_strip_texture()
+		&"far":
+			tex = _plate_texture(FAR_PLATE_KEY)
+		&"front":
+			tex = _plate_texture(FRONT_PLATE_KEY)
+		&"blend":
+			tex = blend_strip_texture()
+		_:
+			tex = _plate_texture(_plate_key_for_slot(0))
+	if tex != null and tex.get_height() > 0:
+		return float(tex.get_height())
+	return 0.0
+
+
+func _apply_sampling_filter(kind: StringName, rig: Control) -> void:
+	if rig == null or not is_instance_valid(rig):
+		return
+	var filter := _rig_sampling_filter(kind)
+	for child in rig.get_children():
+		var tile := child as TextureRect
+		if tile == null:
+			continue
+		if tile.texture_filter != filter:
+			tile.texture_filter = filter
+
+
+## ---------- V4-54 procedural fringes ----------
+
+
+## Alpha-blended write with horizontal wrap, so every fringe tiles seamlessly.
+static func _band_blend_pixel(img: Image, x: int, y: int, src: Color) -> void:
+	if img == null or src.a <= 0.0:
+		return
+	var height := img.get_height()
+	if y < 0 or y >= height:
+		return
+	var width := img.get_width()
+	if width <= 0:
+		return
+	var cx := posmod(x, width)
+	var px := img.get_pixel(cx, y)
+	var out_a := src.a + px.a * (1.0 - src.a)
+	if out_a <= 0.001:
+		img.set_pixel(cx, y, Color(0.0, 0.0, 0.0, 0.0))
+		return
+	var r := (src.r * src.a + px.r * px.a * (1.0 - src.a)) / out_a
+	var g := (src.g * src.a + px.g * px.a * (1.0 - src.a)) / out_a
+	var b := (src.b * src.a + px.b * px.a * (1.0 - src.a)) / out_a
+	img.set_pixel(cx, y, Color(clampf(r, 0.0, 1.0), clampf(g, 0.0, 1.0), clampf(b, 0.0, 1.0),
+		clampf(out_a, 0.0, 1.0)))
+
+
+static func _band_stroke(img: Image, x0: int, y0: int, x1: int, y1: int, color: Color,
+		thickness: int = 1) -> void:
+	var steps := maxi(absi(x1 - x0), absi(y1 - y0))
+	if steps <= 0:
+		_band_blend_pixel(img, x0, y0, color)
+		return
+	for s in range(steps + 1):
+		var t := float(s) / float(steps)
+		var x := int(round(lerpf(float(x0), float(x1), t)))
+		var y := int(round(lerpf(float(y0), float(y1), t)))
+		for k in range(maxi(1, thickness)):
+			_band_blend_pixel(img, x, y + k, color)
+
+
+## One fern blade: outward and slightly bowed, so fronds fan out of the stem.
+static func _band_blade(img: Image, x: int, y: int, dir: int, span: int, color: Color) -> void:
+	for i in range(span + 1):
+		var dx: int = dir * i
+		var dy: int = -int(round(0.5 * float(i))) + int(round(0.05 * float(i * i)))
+		_band_blend_pixel(img, x + dx, y + dy, color)
+
+
+static func _band_ellipse(img: Image, cx: int, cy: int, rx: int, ry: int, color: Color) -> void:
+	if img == null:
+		return
+	var rx_f := maxf(0.5, float(rx))
+	var ry_f := maxf(0.5, float(ry))
+	for dy in range(-ry, ry + 1):
+		var ratio := float(dy) / ry_f
+		var half := int(round(rx_f * sqrt(maxf(0.0, 1.0 - ratio * ratio))))
+		for dx in range(-half, half + 1):
+			_band_blend_pixel(img, cx + dx, cy + dy, color)
+
+
+## Layer 3 texture: cool moss haze + fern stems with fronds + hanging vines +
+## spreading surface roots + rubble, 512x128, transparent at both vertical edges.
+static func blend_strip_texture() -> Texture2D:
+	if _blend_strip_cache != null:
+		return _blend_strip_cache
+	var w := 512
+	var h := 128
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x54B1E3
+	# cool moss haze, strongest in the band's lower half and gone at both edges
+	for x in range(w):
+		var wave := 0.5 + 0.5 * sin(TAU * 5.0 * float(x) / float(w) + 0.6)
+		for y in range(h):
+			var t := float(y) / float(maxi(1, h - 1))
+			var haze := pow(sin(PI * t), 1.15) * (0.14 + 0.20 * wave)
+			_band_blend_pixel(img, x, y, Color(0.22, 0.31, 0.27, haze))
+	for i in range(9):
+		var stem_x := int((float(i) + 0.5) * float(w) / 9.0) + rng.randi_range(-8, 8)
+		var stem_h := rng.randi_range(54, 108)
+		var lean := rng.randi_range(-16, 16)
+		_band_stroke(img, stem_x, h - 1, stem_x + lean, h - 1 - stem_h,
+			Color(0.055, 0.11, 0.085, 0.86), 2)
+		for b in range(rng.randi_range(5, 8)):
+			var bt := (float(b) + 0.5) / 8.0
+			var blade_y := h - 1 - int(float(stem_h) * bt)
+			var blade_x := stem_x + int(float(lean) * bt)
+			var span := int(round(11.0 * (1.0 - 0.55 * bt)))
+			_band_blade(img, blade_x, blade_y, -1, span, Color(0.06, 0.12, 0.09, 0.78))
+			_band_blade(img, blade_x, blade_y, 1, span, Color(0.06, 0.12, 0.09, 0.78))
+	for v in range(3):
+		var vine_y := int(float(h) * (0.30 + 0.17 * float(v)))
+		var amp := rng.randf_range(3.0, 6.0)
+		var phase := rng.randf_range(0.0, TAU)
+		for x in range(w):
+			var dy := int(round(amp * sin(TAU * 3.0 * float(x) / float(w) + phase)))
+			_band_blend_pixel(img, x, vine_y + dy, Color(0.05, 0.10, 0.08, 0.52))
+			_band_blend_pixel(img, x, vine_y + dy + 1, Color(0.05, 0.10, 0.08, 0.32))
+	for r in range(4):
+		var root_y := int(float(h) * rng.randf_range(0.72, 0.94))
+		var root_x := rng.randi_range(0, w - 1)
+		_band_stroke(img, root_x, root_y, root_x + rng.randi_range(80, 200),
+			root_y + rng.randi_range(-6, 6), Color(0.10, 0.10, 0.07, 0.68), 2)
+	for p in range(26):
+		var pebble_x := rng.randi_range(0, w - 1)
+		var pebble_y := int(float(h) * rng.randf_range(0.62, 0.98))
+		var pebble_r := rng.randi_range(1, 3)
+		_band_ellipse(img, pebble_x, pebble_y, pebble_r, maxi(1, pebble_r - 1),
+			Color(0.20, 0.21, 0.19, 0.66))
+	_blend_strip_cache = ImageTexture.create_from_image(img)
+	return _blend_strip_cache
+
+
+## Layer 2 texture: root fans hanging from the trees' base, moss clumps and
+## rubble, with a vertical envelope so it never starts or stops on a hard line.
+static func mid_root_texture() -> Texture2D:
+	if _mid_root_cache != null:
+		return _mid_root_cache
+	var w := 256
+	var h := 128
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x54C0DE
+	for i in range(7):
+		var root_x := int((float(i) + 0.5) * float(w) / 7.0) + rng.randi_range(-9, 9)
+		var depth := rng.randi_range(46, 104)
+		_band_stroke(img, root_x, 0, root_x + rng.randi_range(-24, 24), depth,
+			Color(0.10, 0.12, 0.09, 0.82), 2)
+		for b in range(rng.randi_range(3, 5)):
+			_band_stroke(img, root_x, int(float(depth) * 0.45),
+				root_x + rng.randi_range(-30, 30), depth + rng.randi_range(-10, 16),
+				Color(0.11, 0.13, 0.10, 0.66), 1)
+	for m in range(22):
+		var moss_x := rng.randi_range(0, w - 1)
+		var moss_y := int(float(h) * rng.randf_range(0.55, 0.98))
+		var moss_r := rng.randi_range(3, 8)
+		_band_ellipse(img, moss_x, moss_y, moss_r, maxi(2, moss_r - 2),
+			Color(0.13, 0.20, 0.14, 0.55))
+	for p in range(30):
+		var pebble_x := rng.randi_range(0, w - 1)
+		var pebble_y := int(float(h) * rng.randf_range(0.70, 1.0))
+		var pebble_r := rng.randi_range(1, 3)
+		_band_ellipse(img, pebble_x, pebble_y, pebble_r, maxi(1, pebble_r - 1),
+			Color(0.22, 0.23, 0.21, 0.60))
+	for x in range(w):
+		for y in range(h):
+			var t := float(y) / float(maxi(1, h - 1))
+			var env := minf(smoothstep(0.0, 0.18, t), 1.0 - smoothstep(0.82, 1.0, t))
+			var px := img.get_pixel(x, y)
+			px.a *= env
+			img.set_pixel(x, y, px)
+	_mid_root_cache = ImageTexture.create_from_image(img)
+	return _mid_root_cache
+
+
+## Layer 2 haze: the 48-64px cool gradient that melts the mid plate's base into
+## the road. Both ends stay transparent so the band has no visible border.
+static func mid_fog_texture() -> Texture2D:
+	if _mid_fog_cache != null:
+		return _mid_fog_cache
+	_mid_fog_cache = _gradient_texture(64, 64,
+		PackedFloat32Array([0.0, 0.22, 0.55, 0.84, 1.0]),
+		PackedColorArray([
+			Color(0.29, 0.39, 0.35, 0.0),
+			Color(0.32, 0.43, 0.38, 0.30),
+			Color(0.35, 0.46, 0.41, 0.46),
+			Color(0.30, 0.40, 0.36, 0.20),
+			Color(0.25, 0.32, 0.29, 0.0),
+		]), GradientTexture2D.FILL_LINEAR, Vector2(0, 0), Vector2(0, 1))
+	return _mid_fog_cache
+
+
+## Layer 5 texture: a dark base lip along the frame bottom, bush clusters and their
+## fronds, so the road's lowest edge is wrapped in thicket instead of ending flat.
+static func front_fringe_texture() -> Texture2D:
+	if _front_fringe_cache != null:
+		return _front_fringe_cache
+	var w := 512
+	var h := 96
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x54F2AE
+	for x in range(w):
+		var lip := 0.5 + 0.5 * sin(TAU * 7.0 * float(x) / float(w) + 0.9)
+		for y in range(int(float(h) * 0.72), h):
+			_band_blend_pixel(img, x, y, Color(0.035, 0.06, 0.05, 0.62 + 0.22 * lip))
+	for c in range(11):
+		var cx := int((float(c) + 0.35) * float(w) / 11.0) + rng.randi_range(-10, 10)
+		var cr := rng.randi_range(14, 30)
+		_band_ellipse(img, cx, h - int(float(cr) * 0.45), cr, int(float(cr) * 0.9),
+			Color(0.04, 0.07, 0.055, 0.86))
+		for f in range(rng.randi_range(2, 4)):
+			_band_blade(img, cx + rng.randi_range(-4, 4), h - cr, -1 if f % 2 == 0 else 1,
+				rng.randi_range(6, 14), Color(0.05, 0.09, 0.07, 0.75))
+	_front_fringe_cache = ImageTexture.create_from_image(img)
+	return _front_fringe_cache
+
+
+## V4-54: the baked road plate gets a far-to-near light ramp (distant rows cool
+## down, near rows keep their contrast) plus a periodic carved verge with grass
+## tufts, so its top edge undulates instead of reading as a straight cut. Both the
+## ramp and the profile are tile-periodic, so the strip still wraps seamlessly.
+static func _decorate_ground_strip(img: Image) -> void:
+	if img == null:
+		return
+	var w := img.get_width()
+	var h := img.get_height()
+	if w <= 0 or h <= 0:
+		return
+	var verge := PackedFloat32Array()
+	verge.resize(w)
+	for x in range(w):
+		var edge := 0.0
+		for k in range(4):
+			edge += sin(TAU * float(GROUND_VERGE_FREQS[k]) * float(x) / float(w)
+				+ GROUND_VERGE_PHASES[k]) * GROUND_VERGE_AMPS[k]
+		verge[x] = clampf(GROUND_VERGE_BASE + edge, 0.0, float(h - 4))
+	for y in range(h):
+		var t := float(y) / float(maxi(1, h - 1))
+		var dim := GROUND_FAR_DARKEN + (1.0 - GROUND_FAR_DARKEN) * smoothstep(0.0, 0.6, t)
+		for x in range(w):
+			var px := img.get_pixel(x, y)
+			px.r = clampf(px.r * dim, 0.0, 1.0)
+			px.g = clampf(px.g * dim * 1.02, 0.0, 1.0)
+			px.b = clampf(px.b * dim + 0.02 * (1.0 - t), 0.0, 1.0)
+			var top: float = verge[x]
+			if float(y) < top:
+				px.a = 0.0
+			elif float(y) < top + GROUND_VERGE_SOFT:
+				px.a *= (float(y) - top) / GROUND_VERGE_SOFT
+			img.set_pixel(x, y, px)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x6D2F19
+	for i in range(40):
+		var tuft_x := rng.randi_range(0, w - 1)
+		var top_y := int(round(verge[tuft_x]))
+		for b in range(rng.randi_range(2, 4)):
+			var offset := rng.randi_range(-2, 2)
+			for s in range(rng.randi_range(2, 5)):
+				_band_blend_pixel(img, tuft_x + offset + int(float(s) / 2.5), top_y - 1 - s,
+					Color(0.15, 0.19, 0.12, 0.50))

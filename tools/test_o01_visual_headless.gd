@@ -106,8 +106,11 @@ func _run_tests() -> void:
 	_assert_true(dungeon.get("_light_bar") == null and dungeon.get("_risk_label") == null,
 		"V4-37 dungeon omits light gauge and risk multiplier labels")
 	var dstat := dungeon.get("_status_label") as Label
-	_assert_true(dstat != null and dstat.text.contains("悬赏") and dstat.text.contains("当前") and not dstat.text.contains("光照"),
-		"V4-37 dungeon top status shows bounty/location without light")
+	_assert_true(dstat != null and dstat.text.contains("当前") and not dstat.text.contains("光照"),
+		"V4-54 dungeon location plaque keeps 当前 without light")
+	var dbounty := dungeon.get("_bounty_label") as Label
+	_assert_true(dbounty != null and dbounty.text.contains("悬赏"),
+		"V4-54 dungeon top bar splits the bounty onto its own plaque")
 	var route_bottom := 0.0
 	for card in route_box.get_children():
 		route_bottom = maxf(route_bottom, (card as Control).get_global_rect().end.y)

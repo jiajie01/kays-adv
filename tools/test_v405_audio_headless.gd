@@ -399,7 +399,8 @@ func _test_dungeon_mute_button_exposed() -> void:
 		var btn_rect := btn.get_global_rect()
 		var top_rect := topbar.get_global_rect()
 		_assert_true(btn.is_visible_in_tree(), "MuteButton stays visible on the dungeon screen")
-		_assert_true(btn_rect.size.x >= 80.0, "MuteButton keeps a readable 80px+ width")
+		_assert_true(btn_rect.size.x >= 30.0, "V4-54 dungeon mute control shrinks to a compact 30px+ chip")
+		_assert_eq(btn.text, "♪ 开", "V4-54 dungeon mute chip uses the compact 音符 caption")
 		_assert_true(top_rect.encloses(btn_rect), "MuteButton sits inside the dungeon top bar frame")
 		_assert_false(btn_rect.intersects(strip.get_global_rect()),
 			"MuteButton never overlaps the party strip")
@@ -440,10 +441,10 @@ func _test_dungeon_mute_button_exposed() -> void:
 		am.call("set_muted", false)
 		await _click_at_point(center)
 		_assert_true(bool(am.call("is_muted")), "a real mouse click mutes the audio")
-		_assert_eq(btn.text, "音效: 关", "muted state updates the button caption")
+		_assert_eq(btn.text, "♪ 关", "V4-54 muted state updates the compact dungeon caption")
 		await _click_at_point(center)
 		_assert_false(bool(am.call("is_muted")), "a second real click unmutes the audio")
-		_assert_eq(btn.text, "音效: 开", "unmuted state updates the button caption")
+		_assert_eq(btn.text, "♪ 开", "V4-54 unmuted state updates the compact dungeon caption")
 
 		# Legacy hot spot: the old invisible rect must not toggle anything any more.
 		var old_hot := Vector2(1218.0, 65.5)
@@ -468,6 +469,9 @@ func _test_dungeon_mute_button_exposed() -> void:
 		_assert_true(absf(btn.get_global_rect().position.y - 50.0) < 0.5,
 			"non-dungeon screens restore the legacy mute offset")
 		_assert_eq(btn.z_index, 0, "non-dungeon screens restore the legacy mute z order")
+		_assert_true(btn.get_global_rect().size.x >= 80.0,
+			"V4-54 the full-width 音效 caption returns outside the dungeon")
+		_assert_eq(btn.text, "音效: 开", "V4-54 non-dungeon screens restore the verbose 音效 caption")
 
 	main.queue_free()
 	await process_frame

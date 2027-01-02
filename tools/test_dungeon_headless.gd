@@ -937,10 +937,22 @@ func _test_dungeon_sideview_minimap_v432() -> void:
 	await process_frame
 
 	var status := map_ctrl.get("_status_label") as Label
-	for key in ["悬赏", "当前", "第"]:
-		_assert_true(status.text.contains(key), "V4-37 compact status strip shows %s" % key)
+	_assert_true(status != null and status.text.contains("当前"),
+		"V4-54 location plaque keeps the compact 当前 … caption")
+	var day_lbl := map_ctrl.get("_day_label") as Label
+	_assert_true(day_lbl != null and day_lbl.text.contains("第"),
+		"V4-54 calendar plaque carries the day counter")
+	var bounty_lbl := map_ctrl.get("_bounty_label") as Label
+	_assert_true(bounty_lbl != null and bounty_lbl.text.contains("悬赏"),
+		"V4-54 bounty plaque carries the active bounty")
 	for forbidden in ["光照", "补给", "火把", "遇敌×"]:
 		_assert_true(not status.text.contains(forbidden), "V4-37 compact status strip omits %s" % forbidden)
+	# V4-54: every one of the three captions is framed by its own brass-accented plate
+	# instead of sitting as loose text on the strip.
+	for plaque: Label in [status, day_lbl, bounty_lbl]:
+		_assert_true(plaque != null and plaque.get_parent() != null \
+				and plaque.get_parent().get_parent() is PanelContainer,
+			"V4-54 top bar caption is wrapped in a stat plaque")
 	var supply_lbl := map_ctrl.get("_supply_label") as Label
 	_assert_true(supply_lbl != null and supply_lbl.text.contains("补给"), "V4-37 supply count lives in lower-left console")
 

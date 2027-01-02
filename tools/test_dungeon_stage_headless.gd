@@ -45,6 +45,7 @@ func _run_all_tests() -> void:
 	_test_resize_during_glide_keeps_motion()
 	_test_encounter_silhouette_roster()
 	_test_v453_horizon_seam_and_ground_contact()
+	_test_v454_five_layer_depth_and_kerb()
 
 	print("=== Dungeon Stage Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -2400,3 +2401,266 @@ func _test_v453_horizon_seam_and_ground_contact() -> void:
 						% [str(view), shadow_index, shadow_index])
 				shadow_index += 1
 		stage.queue_free()
+## V4-54: five depth planes behind one monotonic parallax ladder. The new blend
+## plane owns the mid/road junction, the three fringe sprites ride on top of their
+## own tile pools, the party feet sink 2-4px into the road, and the baked road
+## enters with an irregular verge instead of a straight cut.
+func _test_v454_five_layer_depth_and_kerb() -> void:
+	var session := GameSession.new()
+	for stage_size in [STAGE_SIZE, SMALL_SIZE, TINY_SIZE]:
+		var stage := _make_stage(stage_size)
+		stage.setup(session.roster, session.dungeon_nodes, 2, "哥布林巡逻")
+		var view: Vector2 = stage_size
+		var state := stage.stage_state()
+		_assert_type(state, "blend_band_rect", TYPE_RECT2, "stage_state")
+		_assert_type(state, "mid_root_rect", TYPE_RECT2, "stage_state")
+		_assert_type(state, "mid_fog_rect", TYPE_RECT2, "stage_state")
+		_assert_type(state, "front_fringe_rect", TYPE_RECT2, "stage_state")
+		_assert_type(state, "foot_contact_sink", TYPE_FLOAT, "stage_state")
+		_assert_type(state, "ground_verge_amplitude", TYPE_FLOAT, "stage_state")
+		_assert_type(state, "sampling", TYPE_DICTIONARY, "stage_state")
+
+		# ---- five planes exist, paint back-to-front, and speed up frontward ----
+		var rigs: Array[Control] = []
+		var last_index := -1
+		for rig_name in ["FarScrollRig", "MidScrollRig", "BlendScrollRig",
+				"GroundScrollRig", "FrontScrollRig"]:
+			var rig := stage.find_child(rig_name, true, false) as Control
+			_assert_true(rig != null, "%s V4-54 stage owns the %s plane" % [str(view), rig_name])
+			rigs.append(rig)
+			if rig == null:
+				continue
+			_assert_true(rig.get_index() > last_index,
+				"%s V4-54 %s paints in front of the plane behind it" % [str(view), rig_name])
+			last_index = rig.get_index()
+		var rates := state["parallax_rates"] as Dictionary
+		var ladder: Array[String] = ["far", "mid", "blend", "ground", "front"]
+		var previous_rate := -1.0
+		for key in ladder:
+			_assert_eq(typeof(rates.get(key, null)), TYPE_FLOAT,
+				"%s V4-54 the parallax table reports the %s plane" % [str(view), key])
+			var rate := float(rates.get(key, 0.0))
+			_assert_true(rate > previous_rate,
+				"%s V4-54 the %s plane stays slower than the plane behind it" % [str(view), key])
+			previous_rate = rate
+		_assert_true(is_equal_approx(float(rates.get("far", 0.0)), DungeonStage.FAR_PARALLAX),
+			"%s V4-54 far keeps its 0.15-0.2 haze rate" % str(view))
+		_assert_true(is_equal_approx(float(rates.get("blend", 0.0)), DungeonStage.BLEND_PARALLAX),
+			"%s V4-54 blend keeps its 0.7-0.8 transition rate" % str(view))
+		_assert_true(is_equal_approx(float(rates.get("front", 0.0)), DungeonStage.FRONT_PARALLAX),
+			"%s V4-54 front still rushes past the camera" % str(view))
+
+		# ---- the blend plane owns the junction band ----
+		var horizon := float(state["horizon_y"])
+		var blend_rect: Rect2 = state["blend_band_rect"]
+		_assert_true(blend_rect.size.x >= view.x - 0.5,
+			"%s V4-54 the blend band spans the stage width" % str(view))
+		_assert_true(blend_rect.position.y < horizon
+			and blend_rect.position.y + blend_rect.size.y > horizon,
+			"%s V4-54 the blend band straddles the junction" % str(view))
+		var blend_rig := rigs[2] as Control
+		if blend_rig != null:
+			var blend_tiles := _rig_tiles(blend_rig)
+			_assert_true(blend_tiles.size() >= 5,
+				"%s V4-54 BlendScrollRig keeps its tile pool" % str(view))
+			for tile in blend_tiles:
+				_assert_true(absf(tile.position.y - blend_rect.position.y) <= 0.6,
+					"%s V4-54 blend tile %s starts on the junction band"
+						% [str(view), str(tile.name)])
+				_assert_true(absf(tile.size.y - blend_rect.size.y) <= 0.6,
+					"%s V4-54 blend tile %s fills the junction band"
+						% [str(view), str(tile.name)])
+				_assert_true(tile.modulate.is_equal_approx(DungeonStage.BLEND_TINT),
+					"%s V4-54 blend tile %s keeps the cool moss tint"
+						% [str(view), str(tile.name)])
+
+		# ---- every plane honours the reported sampling contract ----
+		var sampling := state["sampling"] as Dictionary
+		for key in ladder:
+			var mode := str(sampling.get(key, ""))
+			_assert_true(mode == "nearest" or mode == "linear",
+				"%s V4-54 sampled %s plane is nearest or linear (got %s)" % [str(view), key, mode])
+		for i in range(mini(rigs.size(), ladder.size())):
+			var rig := rigs[i] as Control
+			if rig == null:
+				continue
+			var expected := CanvasItem.TEXTURE_FILTER_LINEAR
+			if str(sampling.get(ladder[i], "")) == "nearest":
+				expected = CanvasItem.TEXTURE_FILTER_NEAREST
+			for tile in _rig_tiles(rig):
+				_assert_eq(tile.texture_filter, expected,
+					"%s V4-54 %s tile %s honours the %s contract"
+						% [str(view), ladder[i], str(tile.name), str(sampling.get(ladder[i], ""))])
+
+		# ---- tree-base fringes close the mid/road junction ----
+		var mid := rigs[1] as Control
+		var front := rigs[4] as Control
+		var mid_root := stage.find_child("MidRootBand", true, false) as Sprite2D
+		var mid_fog := stage.find_child("MidGroundFog", true, false) as Sprite2D
+		var fringe := stage.find_child("FrontBottomFringe", true, false) as Sprite2D
+		var mid_root_rect: Rect2 = state["mid_root_rect"]
+		var mid_fog_rect: Rect2 = state["mid_fog_rect"]
+		var front_rect: Rect2 = state["front_fringe_rect"]
+		var band_specs: Array = [
+			[mid_root, "MidRootBand", mid, DungeonStage.MID_ROOT_ALPHA, mid_root_rect],
+			[mid_fog, "MidGroundFog", mid, DungeonStage.MID_FOG_ALPHA, mid_fog_rect],
+			[fringe, "FrontBottomFringe", front, DungeonStage.FRONT_FRINGE_ALPHA, front_rect],
+		]
+		for spec in band_specs:
+			var band := spec[0] as Sprite2D
+			var band_name := str(spec[1])
+			var band_parent := spec[2] as Control
+			var band_alpha := float(spec[3])
+			var band_rect: Rect2 = spec[4]
+			_assert_true(band != null, "%s V4-54 stage owns the %s fringe" % [str(view), band_name])
+			if band == null or band_parent == null or band.texture == null:
+				continue
+			_assert_eq(band.centered, false,
+				"%s V4-54 %s draws from its top-left corner" % [str(view), band_name])
+			_assert_eq(band.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+				"%s V4-54 %s samples NEAREST like the characters" % [str(view), band_name])
+			_assert_true(is_equal_approx(band.modulate.a, band_alpha),
+				"%s V4-54 %s keeps its configured opacity" % [str(view), band_name])
+			_assert_true(band.get_parent() == band_parent,
+				"%s V4-54 %s rides its own depth plane" % [str(view), band_name])
+			_assert_true(absf(band.position.y - band_rect.position.y) <= 0.6,
+				"%s V4-54 %s starts on its reported band" % [str(view), band_name])
+			var painted_h := float(band.texture.get_height()) * band.scale.y
+			_assert_true(absf(painted_h - band_rect.size.y) <= 0.6,
+				"%s V4-54 %s fills its band height (%.2f vs %.2f)"
+					% [str(view), band_name, painted_h, band_rect.size.y])
+			_assert_true(band.get_index() >= _rig_tiles(band_parent).size(),
+				"%s V4-54 %s paints above the tile pool" % [str(view), band_name])
+			if band_name == "FrontBottomFringe":
+				_assert_true(absf(band_rect.position.y + band_rect.size.y - view.y) <= 0.6,
+					"%s V4-54 the bottom fringe reaches the frame edge" % str(view))
+			else:
+				_assert_true(band_rect.position.y < horizon,
+					"%s V4-54 %s hangs above the junction" % [str(view), band_name])
+		_assert_true(mid_fog_rect.size.y >= 48.0 and mid_fog_rect.size.y <= 64.0,
+			"%s V4-54 the mid haze band stays inside the 48-64px spec" % str(view))
+		if mid_fog != null:
+			var fog_gradient := mid_fog.texture as GradientTexture2D
+			_assert_true(fog_gradient != null,
+				"%s V4-54 the mid haze is a GradientTexture2D" % str(view))
+			if fog_gradient != null:
+				var stops := fog_gradient.gradient.colors
+				_assert_true(stops.size() >= 3,
+					"%s V4-54 the mid haze gradient sets at least three stops" % str(view))
+				_assert_true(is_zero_approx(stops[0].a) and is_zero_approx(stops[stops.size() - 1].a),
+					"%s V4-54 the mid haze vanishes at both ends" % str(view))
+
+		# ---- the party feet sink 2-4px into the road ----
+		var sink := float(state["foot_contact_sink"])
+		_assert_true(sink >= 2.0 and sink <= 4.0,
+			"%s V4-54 contact sink stays in the 2-4px spec (%.2f)" % [str(view), sink])
+		_assert_true(is_equal_approx(sink, DungeonStage.FOOT_CONTACT_SINK),
+			"%s V4-54 contact sink matches the reported constant" % str(view))
+		var baseline := float(state["party_baseline_y"])
+		var nominal := view.y * DungeonStage.PARTY_BASELINE_RATIO - sink
+		var foot_y := DungeonStage.foot_local().y
+		var lane_upper := maxf(0.0, view.y - DungeonStage.sprite_size().y) + foot_y
+		if nominal >= foot_y and nominal <= lane_upper:
+			_assert_true(absf(baseline - nominal) <= 0.01,
+				"%s V4-54 the party lane sinks the nominal ratio by the contact sink" % str(view))
+		else:
+			_assert_true(baseline >= foot_y and baseline <= maxf(lane_upper, foot_y),
+				"%s V4-54 the cramped stage clamps the party lane inside its sprite bounds"
+					% str(view))
+		_assert_true(baseline > horizon,
+			"%s V4-54 the party lane stands in front of the junction" % str(view))
+		stage.queue_free()
+
+	# ---- the blend strip and the baked road edge, checked once per resource ----
+	var strip := DungeonStage.blend_strip_texture()
+	_assert_true(strip != null and strip.get_width() >= 128 and strip.get_height() >= 64,
+		"V4-54 the blend strip stays a real hand-drawn-sized texture")
+	if strip != null:
+		var strip_img := strip.get_image()
+		if strip_img != null:
+			var strip_w := strip_img.get_width()
+			# The top edge must melt into the mid plate; the bottom edge carries the
+			# fern / vine feet and is covered by the road strip that paints over it.
+			var top_clear := true
+			for x in range(0, strip_w, 8):
+				if strip_img.get_pixel(x, 0).a > 0.02:
+					top_clear = false
+			_assert_true(top_clear, "V4-54 the blend strip fades out at its top edge")
+			var strip_h := strip_img.get_height()
+			var top_alpha := 0.0
+			var bottom_alpha := 0.0
+			for y in range(strip_h):
+				for x in range(0, strip_w, 4):
+					var a := strip_img.get_pixel(x, y).a
+					if y < strip_h / 4:
+						top_alpha += a
+					elif y >= strip_h / 2:
+						bottom_alpha += a
+			_assert_true(bottom_alpha > top_alpha * 1.5,
+				"V4-54 the blend strip roots itself toward its bottom edge")
+
+	var ground_img := DungeonStage.ground_strip_texture().get_image()
+	_assert_true(ground_img != null, "V4-54 the road strip bakes into a readable image")
+	if ground_img != null:
+		var gw := ground_img.get_width()
+		var gh := ground_img.get_height()
+		_assert_true(gw >= 64 and gh >= 16,
+			"V4-54 the road strip keeps real tile dimensions (%dx%d)" % [gw, gh])
+		var tops := PackedInt32Array()
+		tops.resize(gw)
+		for x in range(gw):
+			var top := gh
+			for y in range(gh):
+				if ground_img.get_pixel(x, y).a > 0.02:
+					top = y
+					break
+			tops[x] = top
+		var lo := gh
+		var hi := 0
+		var distinct := {}
+		for x in range(gw):
+			lo = mini(lo, tops[x])
+			hi = maxi(hi, tops[x])
+			distinct[tops[x]] = true
+		_assert_true(hi - lo >= 3,
+			"V4-54 the carved verge undulates instead of cutting straight (spread %d px)"
+				% (hi - lo))
+		_assert_true(distinct.size() >= 6,
+			"V4-54 the carved verge uses %d distinct heights" % distinct.size())
+		_assert_true(absi(tops[0] - tops[gw - 1]) <= 2,
+			"V4-54 the carved verge wraps without a seam (%d vs %d)" % [tops[0], tops[gw - 1]])
+		_assert_true(DungeonStage.GROUND_VERGE_AMPLITUDE >= 8.0,
+			"V4-54 the verge amplitude stays visibly irregular")
+		_assert_true(DungeonStage.GROUND_FAR_DARKEN < 1.0,
+			"V4-54 the distant road rows stay darker than the near rows")
+		# Far rows must read darker than the row right under the player's feet.
+		var far_row := -1
+		var near_row := gh - 2
+		for y in range(gh):
+			var opaque := 0
+			for x in range(gw):
+				if ground_img.get_pixel(x, y).a > 0.5:
+					opaque += 1
+			if float(opaque) / float(gw) >= 0.9:
+				far_row = y
+				break
+		if far_row >= 0 and near_row > far_row:
+			var far_lum := _row_luminance(ground_img, far_row)
+			var near_lum := _row_luminance(ground_img, near_row)
+			_assert_true(near_lum > far_lum + 0.02,
+				"V4-54 the near road rows stay brighter than the distant ones (%.3f vs %.3f)"
+					% [near_lum, far_lum])
+
+
+func _row_luminance(img: Image, y: int) -> float:
+	var total := 0.0
+	var count := 0
+	for x in range(img.get_width()):
+		var px := img.get_pixel(x, y)
+		if px.a <= 0.5:
+			continue
+		total += (px.r + px.g + px.b) / 3.0
+		count += 1
+	if count <= 0:
+		return -1.0
+	return total / float(count)
