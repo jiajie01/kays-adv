@@ -984,7 +984,10 @@ func _test_encounter_ladder() -> void:
 	# A waypoint commit re-anchors the cue: the settle never fires, the next
 	# approach from the new anchor does.
 	stage.move_to_waypoint(1, false)
-	stage.advance_scroll(5.0)
+	# V4-47: NODE_SPACING doubled, so a long re-anchor glide (node 4 -> node 1)
+	# exceeds one 5.0s settle step; glide until converged.
+	for _settle_i in range(3):
+		stage.advance_scroll(5.0)
 	_assert_eq(fired.size(), 4, "the waypoint settle itself never fires the encounter cue")
 	_assert_eq(int(stage.stage_state()["waypoint_index"]), 1, "the waypoint commit moved the anchor")
 	_assert_true(bool(stage.stage_state()["encounter_hostile"]), "waypoint 1 still faces the battle outpost")

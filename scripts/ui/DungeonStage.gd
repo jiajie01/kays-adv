@@ -59,12 +59,16 @@ const MINION_FILES: Array[String] = ["goblin_slinger.png", "goblin_shield.png"]
 ## --- scroll geometry (world pixels) ---
 const MIN_VIEW_SIZE: Vector2 = Vector2(64.0, 64.0)
 ## World distance between two route node anchors; the camera converges on them.
-const NODE_SPACING: float = 420.0
+## V4-47: doubled the walkable area. NODE_SPACING doubles the inter-node world
+## stretch (and the total map length); WALK_RANGE doubles the free-roam window
+## around each camera rest. Encounter triggering is measured from the camera
+## rest (ENCOUNTER_TRIGGER_DISTANCE) so battle pacing is unchanged.
+const NODE_SPACING: float = 840.0
 const WORLD_MARGIN: float = 520.0
 ## Presentation scroll travelled by one ←/→ (A/D) press, and how far the party
 ## may walk away from the node anchor before the stage clamps it.
 const WALK_STEP: float = 40.0
-const WALK_RANGE: float = 220.0
+const WALK_RANGE: float = 440.0
 ## Forward distance from the node anchor that marks the hostile encounter point,
 ## plus the distance at which the enemy silhouettes start to glow.
 const ENCOUNTER_TRIGGER_DISTANCE: float = 200.0
