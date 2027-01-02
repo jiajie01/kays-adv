@@ -255,6 +255,12 @@ func _test_bgm_loop_points(am: Node) -> void:
 		return
 	for bgm_id in [&"bgm_town", &"bgm_dungeon", &"bgm_battle", &"bgm_boss"]:
 		var stream = am.call("_load_stream", bgm_id, true)
+		if bgm_id == &"bgm_town":
+			# V4-51: town ships as an MP3 track; looping comes from stream.loop.
+			_assert_true(stream is AudioStreamMP3, "V4-09 bgm_town stream is AudioStreamMP3")
+			if stream is AudioStreamMP3:
+				_assert_true((stream as AudioStreamMP3).loop, "V4-09 bgm_town stream loops")
+			continue
 		_assert_true(stream is AudioStreamWAV, "V4-09 %s stream is AudioStreamWAV" % str(bgm_id))
 		if not (stream is AudioStreamWAV):
 			continue

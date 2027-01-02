@@ -14,7 +14,7 @@ const SFX_FILES: Array[String] = [
 	"sfx_status.wav", "sfx_victory.wav", "sfx_defeat.wav",
 ]
 const BGM_FILES: Array[String] = [
-	"bgm_town.wav", "bgm_dungeon.wav", "bgm_battle.wav", "bgm_boss.wav",
+	"bgm_town.mp3", "bgm_dungeon.wav", "bgm_battle.wav", "bgm_boss.wav",
 ]
 
 var _passed: int = 0
@@ -109,6 +109,13 @@ func _test_assets() -> void:
 	for name in BGM_FILES:
 		var path := SFX_DIR + name
 		_assert_true(FileAccess.file_exists(path), "V4-05 bgm asset exists: %s" % name)
+		if name.ends_with(".mp3"):
+			# V4-51: the town theme ships as a real MP3 track, not the old 8s WAV.
+			var mp3_stream := load(path) as AudioStreamMP3
+			_assert_true(mp3_stream != null, "V4-05 bgm imports as AudioStreamMP3: %s" % name)
+			if mp3_stream != null:
+				_assert_true(mp3_stream.get_length() > 30.0, "V4-05 bgm is a full-length track: %s" % name)
+			continue
 		_assert_true(_wav_header_ok(path), "V4-05 bgm PCM 16-bit mono 22050Hz: %s" % name)
 		var stream := load(path) as AudioStreamWAV
 		_assert_true(stream != null, "V4-05 bgm imports as AudioStreamWAV: %s" % name)
@@ -128,6 +135,12 @@ func _test_assets() -> void:
 				"V4-05 AudioManager resolves sfx_%s.wav" % str(id))
 		for id in am.get("BGM_IDS"):
 			var stream = am.call("_load_stream", id, true)
+			if str(id) == "bgm_town":
+				_assert_true(stream != null and stream is AudioStreamMP3,
+					"V4-05 AudioManager resolves bgm_town.mp3")
+				if stream != null and stream is AudioStreamMP3:
+					_assert_true((stream as AudioStreamMP3).loop, "V4-05 BGM bgm_town loops")
+				continue
 			_assert_true(stream != null and absf(stream.get_length() - 8.0) < 0.01,
 				"V4-05 AudioManager resolves 8s %s.wav" % str(id))
 			if stream != null:

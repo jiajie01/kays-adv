@@ -405,7 +405,15 @@ func _load_stream(id: StringName, loop: bool) -> AudioStream:
 	var file_id := String(id)
 	if not file_id.begins_with("sfx_") and not file_id.begins_with("bgm_"):
 		file_id = "sfx_" + file_id
-	var res = load(SFX_DIR + file_id + ".wav")
+	# V4-51: tracks may ship as MP3 (streamed BGM) or as the original short WAV
+	# loops; resolve whichever asset is present for this id.
+	var res = null
+	for ext: String in [".wav", ".mp3"]:
+		var path: String = SFX_DIR + file_id + ext
+		if ResourceLoader.exists(path):
+			res = load(path)
+			if res != null:
+				break
 	var stream := res as AudioStream
 	if stream == null:
 		return null
@@ -418,6 +426,9 @@ func _load_stream(id: StringName, loop: bool) -> AudioStream:
 			# one mix block in practice; pin the full length as the loop boundary.
 			wav.loop_begin = 0
 			wav.loop_end = int(round(wav.get_length() * float(wav.mix_rate)))
+		var mp3 := copy as AudioStreamMP3
+		if mp3 != null:
+			mp3.loop = true
 		stream = copy as AudioStream
 	_streams[key] = stream
 	return stream
