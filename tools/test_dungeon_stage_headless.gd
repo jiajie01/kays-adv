@@ -1521,14 +1521,19 @@ func _test_seamless_recycling() -> void:
 			"%s layer never re-textured on screen or opened a hole: %s"
 				% [str(kind), str(violations)])
 
-	# Ground tiles stay glued to the party baseline while scrolling.
+	# Ground tiles rise above the foot line so units sink into the band (V4-45).
 	var ground := rigs[&"ground"] as Control
 	var baseline := float(stage.stage_state()["party_baseline_y"])
 	for tile in _rig_tiles(ground):
-		_assert_true(is_equal_approx(tile.position.y, baseline - 4.0),
-			"ground tile %s starts at the party baseline" % str(tile.name))
+		var expected_y: float = (baseline - DungeonStage.GROUND_FOOT_SINK * stage.size.y) \
+			/ (1.0 - DungeonStage.GROUND_FOOT_SINK)
+		_assert_true(is_equal_approx(tile.position.y, expected_y),
+			"ground tile %s tops out above the party baseline" % str(tile.name))
 		_assert_true(tile.position.y + tile.size.y >= stage.size.y - 0.01,
 			"ground tile %s reaches the bottom edge of the stage" % str(tile.name))
+		var sink_depth: float = (baseline - tile.position.y) / tile.size.y
+		_assert_true(absf(sink_depth - DungeonStage.GROUND_FOOT_SINK) < 0.01,
+			"ground tile %s sinks the party %.0f%% into the band" % [str(tile.name), DungeonStage.GROUND_FOOT_SINK * 100.0])
 
 	# Mid tiles carry the plate their slot resolves to.
 	var mid := rigs[&"mid"] as Control

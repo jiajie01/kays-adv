@@ -100,6 +100,10 @@ const BADGE_BORDER: Color = Color("#D9A441")
 const SPRITE_SCALE: float = 2.0
 const SPRITE_PITCH: float = 84.0
 const PARTY_BASELINE_RATIO: float = 0.78
+## V4-45: depth of the foot line inside the ground band (0 = band top edge,
+## 1 = stage bottom). 0.42 puts feet just below the ground plate's dark mossy
+## transition (~35% of plate height), squarely on the lit road surface.
+const GROUND_FOOT_SINK: float = 0.42
 const RUN_STATE: StringName = &"run"
 const IDLE_STATE: StringName = &"idle"
 
@@ -801,12 +805,15 @@ func _rig_plate_aspect(kind: StringName) -> float:
 
 func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
 	match kind:
-		&"far", &"front":
-			return 0.0
-		&"mid":
+		&"far", &"front", &"mid":
 			return 0.0
 		_:
-			return maxf(0.0, baseline - 4.0)
+			# V4-45: the band top rises above the foot line so units sink
+			# GROUND_FOOT_SINK into the ground plate. The plate's dark mossy
+			# top edge (upper ~35%) then reads as the road's far verge BEHIND
+			# the party, and feet land on the lit dirt instead of floating
+			# on the band's top boundary.
+			return maxf(0.0, (baseline - GROUND_FOOT_SINK * view.y) / (1.0 - GROUND_FOOT_SINK))
 
 
 func _tile_height(kind: StringName, view: Vector2, baseline: float, tile_y: float) -> float:
