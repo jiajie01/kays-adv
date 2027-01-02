@@ -102,6 +102,27 @@ const MID_PARALLAX: float = 0.55
 const GROUND_PARALLAX: float = 1.0
 ## V4-39: foreground occlusion scrolls faster than the camera (rushes past).
 const FRONT_PARALLAX: float = 1.35
+## V4-53: one horizon for every plate. `PLATE_ROOT_RATIO` is the fractional
+## height of a 3:1 parallax plate where its tree roots / road verge sit; scaling
+## each plate so that line lands on `_horizon_y()` (which is also the ground
+## band's top edge) keeps the far wall, the mid wall and the foreground roots on
+## one ground plane instead of painting a second horizon at the frame bottom.
+const PLATE_ROOT_RATIO: float = 0.88
+const HORIZON_MIN_RATIO: float = 0.45
+## V4-53: fog band straddling the horizon. It rides the ground rig (rate 1.0),
+## so the树根/地面 junction stays locked to the camera and the horizontal shear
+## against the slower mid plates is masked by a gradient instead of a hard cut.
+const SEAM_MIST_HEIGHT_RATIO: float = 0.12
+const SEAM_MIST_ABOVE: float = 0.45
+const SEAM_MIST_ALPHA: float = 0.92
+## V4-53: the retired dungeon vignette art now closes the four stage edges.
+const EDGE_VIGNETTE_PATH: String = "res://assets/dungeon/lighting/darkness_vignette.png"
+const EDGE_VIGNETTE_ALPHA: float = 0.62
+## V4-53: enemy silhouettes join the same foot-line family as the party. The
+## 64x64 enemy frame keeps its feet at 54/64 of the frame height, so the rect is
+## lifted by that ratio instead of sitting bottom-aligned (which floated them).
+const ENEMY_FOOT_RATIO: float = 0.84375
+const ENEMY_BASELINE_LIFT: float = 0.055
 const FAR_TINT: Color = Color(0.20, 0.30, 0.34, 1.0)
 const MID_TINT: Color = Color(0.74, 0.80, 0.86, 1.0)
 const GROUND_TINT: Color = Color(1.0, 1.0, 1.0, 1.0)
@@ -177,6 +198,9 @@ var _curtain_stall: float = 0.0
 var _base_backdrop: TextureRect = null
 var _rig_nodes: Dictionary = {}
 var _mist_overlay: TextureRect = null
+## V4-53: gradient band + edge vignette that close the parallax seams.
+var _seam_mist: Sprite2D = null
+var _edge_vignette: TextureRect = null
 var _fade_overlay: ColorRect = null
 var _party_rig: Control = null
 var _foot_dust: Control = null
@@ -202,6 +226,8 @@ var _dust_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 static var _ground_strip_cache: Texture2D = null
 static var _dust_texture_cache: Texture2D = null
 static var _mist_texture_cache: Texture2D = null
+static var _seam_mist_texture_cache: Texture2D = null
+static var _edge_vignette_cache: Texture2D = null
 static var _encounter_mist_texture_cache: Texture2D = null
 static var _fog_texture_cache: Texture2D = null
 
@@ -550,6 +576,20 @@ func stage_state() -> Dictionary:
 		},
 		"party_foot_positions": feet,
 		"party_baseline_y": _party_baseline(view),
+		# V4-53 seams/anchors contract.
+		"horizon_y": _horizon_y(view),
+		"ground_band_top_y": _tile_y(&"ground", view, _party_baseline(view)),
+		"plate_root_ratio": PLATE_ROOT_RATIO,
+		"parallax_rates": {
+			"far": FAR_PARALLAX,
+			"mid": MID_PARALLAX,
+			"ground": GROUND_PARALLAX,
+			"front": FRONT_PARALLAX,
+		},
+		"seam_mist_rect": _seam_mist_rect(view),
+		"seam_mist_visible": _seam_mist != null and is_instance_valid(_seam_mist),
+		"edge_vignette_visible": _edge_vignette != null and is_instance_valid(_edge_vignette),
+		"enemy_foot_y": _enemy_baseline(view),
 		"encounter_text": _encounter_text,
 		"encounter_hostile": _has_hostile_ahead(),
 		"encounter_highlight": _encounter_highlight(),
@@ -755,9 +795,11 @@ func _build_skeleton() -> void:
 	_build_rig(&"mid", "MidScrollRig", MID_PARALLAX)
 	_build_mist_overlay()
 	_build_rig(&"ground", "GroundScrollRig", GROUND_PARALLAX)
+	_build_seam_mist()
 	# V4-39: the occlusion layer must paint over the party rig (which lives
 	# inside GroundScrollRig) but under the encounter UI layer built next.
 	_build_rig(&"front", "FrontScrollRig", FRONT_PARALLAX)
+	_build_edge_vignette()
 	_build_party_rig()
 	_build_encounter_layer()
 	_build_fade_overlay()
@@ -796,6 +838,45 @@ func _build_mist_overlay() -> void:
 	_mist_overlay.position = Vector2.ZERO
 	_mist_overlay.size = _view_size()
 	add_child(_mist_overlay)
+
+
+## V4-53: gradient fog band over the树根/地面 junction. It lives inside the
+## ground rig (so it scrolls at the camera-true rate) but is re-ordered right
+## before PartyStageRig, so it covers the ground's top edge and never the party.
+func _build_seam_mist() -> void:
+	var ground := _rig_nodes.get(&"ground") as Control
+	if ground == null or not is_instance_valid(ground):
+		return
+	# A Sprite2D (not a TextureRect) so the band never joins the ground rig's
+	# tile pool: the recycling audit and the tiling contract stay untouched.
+	_seam_mist = Sprite2D.new()
+	_seam_mist.name = "GroundSeamMist"
+	_seam_mist.texture = _seam_mist_texture()
+	_seam_mist.centered = false
+	_seam_mist.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_seam_mist.modulate = Color(1.0, 1.0, 1.0, SEAM_MIST_ALPHA)
+	_seam_mist.position = Vector2.ZERO
+	ground.add_child(_seam_mist)
+	var party := ground.get_node_or_null("PartyStageRig")
+	if party != null:
+		ground.move_child(_seam_mist, party.get_index())
+
+
+## V4-53: the retired darkness_vignette art closes all four stage edges so the
+## clipped plates never end on a raw cut. Painted over the front rig and under
+## the encounter UI, and it stays purely presentational (no light rule).
+func _build_edge_vignette() -> void:
+	_edge_vignette = TextureRect.new()
+	_edge_vignette.name = "StageEdgeVignette"
+	_edge_vignette.texture = _edge_vignette_texture()
+	_edge_vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_edge_vignette.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_edge_vignette.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_edge_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_edge_vignette.modulate = Color(1.0, 1.0, 1.0, EDGE_VIGNETTE_ALPHA)
+	_edge_vignette.position = Vector2.ZERO
+	_edge_vignette.size = _view_size()
+	add_child(_edge_vignette)
 
 
 ## V4-48: topmost black curtain for the auto map-change fade. Alpha stays 0
@@ -949,7 +1030,9 @@ func _make_silhouette(node_name: String, file: String) -> TextureRect:
 	rect.texture = _enemy_frame(file)
 	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	# V4-53: the enemy silhouettes are pixel art like the party, so they keep the
+	# same Nearest-Neighbour sampling (LINEAR used to smear the 64px frames).
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rect.modulate = SILHOUETTE_ON
 	return rect
@@ -1083,25 +1166,21 @@ func _tile_y(kind: StringName, view: Vector2, baseline: float) -> float:
 		&"far", &"front", &"mid":
 			return 0.0
 		_:
-			# V4-45: the band top rises above the foot line so units sink
-			# GROUND_FOOT_SINK into the ground plate. The plate's dark mossy
-			# top edge (upper ~35%) then reads as the road's far verge BEHIND
-			# the party, and feet land on the lit dirt instead of floating
-			# on the band's top boundary.
-			return maxf(0.0, (baseline - GROUND_FOOT_SINK * view.y) / (1.0 - GROUND_FOOT_SINK))
+			# V4-45/V4-53: the band top IS the shared horizon. It rises above the
+			# foot line so units sink GROUND_FOOT_SINK into the ground plate; the
+			# plate's dark mossy top edge then reads as the road's far verge
+			# BEHIND the party, and feet land on the lit dirt.
+			return _horizon_y(view)
 
 
 func _tile_height(kind: StringName, view: Vector2, baseline: float, tile_y: float) -> float:
 	match kind:
-		&"far", &"front":
-			# The parallax plates cover the whole stage height (3:1 art on a
-			# ~3:1 view), so the forest dome and the foreground branches both
-			# reach the frame edges.
-			return view.y
-		&"mid":
-			# The hand-drawn mid plates cover the whole stage height, so the forest
-			# wall reaches the bottom frame edge.
-			return view.y
+		&"far", &"mid", &"front":
+			# V4-53: scale the plate so its own root line (PLATE_ROOT_RATIO of
+			# the plate height) lands exactly on the horizon. The overhang below
+			# is hidden by the ground band and the seam mist, so no plate paints
+			# a competing horizon at the frame bottom any more.
+			return maxf(32.0, _horizon_y(view) / PLATE_ROOT_RATIO)
 		_:
 			return maxf(32.0, view.y - tile_y)
 
@@ -1284,12 +1363,46 @@ func _apply_presentation() -> void:
 	if _mist_overlay != null and is_instance_valid(_mist_overlay):
 		_mist_overlay.position = Vector2.ZERO
 		_mist_overlay.size = view
+	_sync_seam_mist(view)
+	_sync_edge_vignette(view)
 	if _fade_overlay != null and is_instance_valid(_fade_overlay):
 		_fade_overlay.position = Vector2.ZERO
 		_fade_overlay.size = view
 	_apply_party_layout()
 	_apply_encounter_layout()
 	_update_encounter_visuals()
+
+
+## V4-53: the seam band's rect, shared by layout and stage_state.
+func _seam_mist_rect(view: Vector2) -> Rect2:
+	var height := maxf(24.0, view.y * SEAM_MIST_HEIGHT_RATIO)
+	return Rect2(Vector2(0.0, _horizon_y(view) - height * SEAM_MIST_ABOVE),
+		Vector2(view.x, height))
+
+
+func _sync_seam_mist(view: Vector2) -> void:
+	if _seam_mist == null or not is_instance_valid(_seam_mist):
+		return
+	var ground := _rig_nodes.get(&"ground") as Control
+	if ground == null or not is_instance_valid(ground):
+		return
+	var rect := _seam_mist_rect(view)
+	var tex := _seam_mist.texture
+	var tex_size := Vector2(64.0, 64.0)
+	if tex != null and tex.get_width() > 0 and tex.get_height() > 0:
+		tex_size = Vector2(float(tex.get_width()), float(tex.get_height()))
+	_seam_mist.position = rect.position
+	_seam_mist.scale = Vector2(rect.size.x / tex_size.x, rect.size.y / tex_size.y)
+	var party := ground.get_node_or_null("PartyStageRig")
+	if party != null:
+		ground.move_child(_seam_mist, party.get_index())
+
+
+func _sync_edge_vignette(view: Vector2) -> void:
+	if _edge_vignette == null or not is_instance_valid(_edge_vignette):
+		return
+	_edge_vignette.position = Vector2.ZERO
+	_edge_vignette.size = view
 
 
 func _layer_offset(kind: StringName) -> float:
@@ -1403,6 +1516,20 @@ func _apply_party_layout() -> void:
 ## Highest legal sprite origin: the rect reaches the stage bottom here.
 func _party_max_origin_y(view: Vector2) -> float:
 	return maxf(0.0, view.y - sprite_size().y)
+
+
+## V4-53: the single screen-space horizon every parallax plate anchors to. It is
+## exactly the ground band's top edge, so mid/far plate root lines, the ground
+## strip and the foreground roots all meet on one line whatever the stage size.
+func _horizon_y(view: Vector2) -> float:
+	var baseline := _party_baseline(view)
+	var raw := (baseline - GROUND_FOOT_SINK * view.y) / (1.0 - GROUND_FOOT_SINK)
+	return clampf(raw, view.y * HORIZON_MIN_RATIO, view.y)
+
+
+## V4-53: enemy feet sit a hair behind the party lane on the same ground band.
+func _enemy_baseline(view: Vector2) -> float:
+	return _party_baseline(view) - view.y * ENEMY_BASELINE_LIFT
 
 
 ## The baseline is expressed in stage space but derived from the sprite origin
@@ -1558,19 +1685,26 @@ func _apply_encounter_layout() -> void:
 	var group_w := minf(196.0, view.x * 0.5)
 	var group_h := minf(112.0, maxf(48.0, view.y * 0.6))
 	var group_x := maxf(0.0, view.x - group_w - 20.0)
-	var group_y := clampf(view.y * 0.32, 0.0, maxf(0.0, view.y - group_h - 4.0))
+	# V4-53: the enemy group stands on its own foot line just behind the party
+	# lane, so the silhouettes contact the ground band instead of floating.
+	var enemy_foot := _enemy_baseline(view)
+	var group_y := clampf(enemy_foot - group_h, 0.0, maxf(0.0, view.y - group_h - 4.0))
 	if _encounter_group != null and is_instance_valid(_encounter_group):
 		_encounter_group.position = Vector2(group_x, group_y)
 		_encounter_group.size = Vector2(group_w, group_h)
 		var main_size := minf(96.0, minf(group_w * 0.55, group_h))
 		var minion_size := main_size * 0.68
-		_place_silhouette(_encounter_silhouette, Vector2(group_w - main_size, group_h - main_size),
+		# V4-53: every slot is placed by its own foot line (54/64 of the frame),
+		# not by its bottom edge, so all three silhouettes share one ground line.
+		_place_silhouette(_encounter_silhouette,
+			Vector2(group_w - main_size, group_h - main_size * ENEMY_FOOT_RATIO),
 			Vector2(main_size, main_size), Vector2(group_w, group_h))
 		_place_silhouette(_encounter_minion_left,
-			Vector2(maxf(0.0, group_w - main_size - minion_size * 0.7), group_h - minion_size + 4.0),
+			Vector2(maxf(0.0, group_w - main_size - minion_size * 0.7),
+				group_h - minion_size * ENEMY_FOOT_RATIO),
 			Vector2(minion_size, minion_size), Vector2(group_w, group_h))
 		_place_silhouette(_encounter_minion_right,
-			Vector2(maxf(0.0, group_w - minion_size), group_h - minion_size * 0.8),
+			Vector2(maxf(0.0, group_w - minion_size), group_h - minion_size * ENEMY_FOOT_RATIO),
 			Vector2(minion_size, minion_size), Vector2(group_w, group_h))
 	if _encounter_badge != null and is_instance_valid(_encounter_badge):
 		var badge_w := minf(300.0, view.x * 0.32)
@@ -1602,9 +1736,13 @@ func _place_silhouette(rect: TextureRect, position: Vector2, size: Vector2, boun
 	if rect == null or not is_instance_valid(rect):
 		return
 	rect.size = Vector2(minf(size.x, bounds.x), minf(size.y, bounds.y))
+	# V4-53: the y box is the group's foot line, not its bottom-aligned top. A
+	# foot-anchored rect legitimately hangs `size.y * (1 - ENEMY_FOOT_RATIO)`
+	# past the group's bottom edge, so clamping to bounds.y - size.y would shove
+	# the silhouettes back into the bottom-aligned pose this fix exists to undo.
 	rect.position = Vector2(
 		clampf(position.x, 0.0, maxf(0.0, bounds.x - rect.size.x)),
-		clampf(position.y, 0.0, maxf(0.0, bounds.y - rect.size.y)))
+		clampf(position.y, 0.0, bounds.y))
 
 
 func _refresh_encounter() -> void:
@@ -1949,6 +2087,34 @@ static func _mist_overlay_texture() -> Texture2D:
 			Color(0.34, 0.46, 0.48, 0.0),
 		]), GradientTexture2D.FILL_LINEAR, Vector2(0, 0), Vector2(0, 1))
 	return _mist_texture_cache
+
+
+## V4-53: fog gradient closing the树根/地面 junction. Transparent at both ends and
+## strongest right on the horizon, so it reads as ground haze and never as a cut.
+static func _seam_mist_texture() -> Texture2D:
+	if _seam_mist_texture_cache != null:
+		return _seam_mist_texture_cache
+	_seam_mist_texture_cache = _gradient_texture(64, 64,
+		PackedFloat32Array([0.0, 0.30, 0.52, 0.78, 1.0]),
+		PackedColorArray([
+			Color(0.30, 0.40, 0.43, 0.0),
+			Color(0.34, 0.44, 0.47, 0.28),
+			Color(0.38, 0.47, 0.49, 0.62),
+			Color(0.30, 0.37, 0.37, 0.24),
+			Color(0.22, 0.26, 0.24, 0.0),
+		]), GradientTexture2D.FILL_LINEAR, Vector2(0, 0), Vector2(0, 1))
+	return _seam_mist_texture_cache
+
+
+## V4-53: the retired vignette art, resolved once and reused as the edge closure.
+static func _edge_vignette_texture() -> Texture2D:
+	if _edge_vignette_cache != null:
+		return _edge_vignette_cache
+	if ResourceLoader.exists(EDGE_VIGNETTE_PATH):
+		_edge_vignette_cache = load(EDGE_VIGNETTE_PATH) as Texture2D
+	if _edge_vignette_cache == null:
+		_edge_vignette_cache = _fog_texture()
+	return _edge_vignette_cache
 
 
 ## Soft radial haze used as the backing plate of the encounter cue.

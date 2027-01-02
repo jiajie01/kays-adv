@@ -229,7 +229,9 @@ func get_shadow_ground_offset() -> Vector2:
 
 
 func get_shadow_ground_point() -> Vector2:
-	return foot_anchor + SHADOW_GROUND_OFFSET
+	# V4-53: the ground offset scales with the body, so a 2x dungeon/camp stage
+	# keeps the same visual contact as a 1x battle tile (2px -> 4px).
+	return foot_anchor + SHADOW_GROUND_OFFSET * pixel_scale
 
 
 func get_shadow_global_position() -> Vector2:
@@ -246,7 +248,7 @@ func sync_shadow_to_ground() -> void:
 
 func _pin_shadow_ground() -> void:
 	if _shadow != null:
-		_shadow.position = foot_anchor + SHADOW_GROUND_OFFSET
+		_shadow.position = foot_anchor + SHADOW_GROUND_OFFSET * pixel_scale
 		_shadow.rotation = 0.0
 		_shadow.scale = Vector2(pixel_scale, pixel_scale)
 

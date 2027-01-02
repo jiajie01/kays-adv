@@ -994,23 +994,21 @@ func _graph_links() -> Array[String]:
 
 
 ## Whole route as one readable line; a branch lane collapses into 〔… 支线〕.
+## V4-53: the node cards already print their own "1·林间" numbers, so the plain
+## 1→2→3 chain under the strip was a duplicate of the row above it. Only fork
+## lanes still need a line of their own ("〔2→3 支线〕"); a straight road reports
+## an empty summary and the label is hidden.
 func _graph_links_text() -> String:
 	var parts: Array[String] = []
-	var columns := _graph_columns()
-	for i in range(columns.size()):
-		var indices: Array = columns[i]
-		if indices.is_empty():
+	for column in _graph_columns():
+		var indices := column as Array
+		if indices.size() <= 1:
 			continue
-		if i > 0:
-			parts.append("→")
-		if indices.size() > 1:
-			var seq: Array[String] = []
-			for idx in indices:
-				seq.append(str(int(idx) + 1))
-			parts.append("〔%s 支线〕" % "→".join(seq))
-		else:
-			parts.append(str(int(indices[0]) + 1))
-	return "".join(parts)
+		var seq: Array[String] = []
+		for idx in indices:
+			seq.append(str(int(idx) + 1))
+		parts.append("〔%s 支线〕" % "→".join(seq))
+	return " ".join(parts)
 
 
 ## Open cave detour that is still off-route: the graph can only forecast the
@@ -1077,6 +1075,7 @@ func _refresh_route_cards() -> void:
 		if not forecast.is_empty():
 			links_text += " " + str(forecast.get("summary", ""))
 		_graph_links_label.text = links_text
+		_graph_links_label.visible = not links_text.is_empty()
 		_graph_links_label.tooltip_text = links_text
 	for index in range(session.dungeon_nodes.size()):
 		if index > 0:

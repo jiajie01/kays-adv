@@ -952,6 +952,20 @@ func _test_dungeon_sideview_minimap_v432() -> void:
 			"NodePreview", "NodeMapRow", "GraphLinks"]:
 		_assert_true(map_ctrl.find_child(node_name, true, false) != null,
 			"V4-37 dungeon UI owns %s" % node_name)
+
+	# V4-53: the cards already number themselves, so the plain 1→2→3 chain under
+	# the strip was removed; only fork lanes keep a line of their own.
+	var links := map_ctrl.get("_graph_links_label") as Label
+	_assert_true(links != null, "V4-53 node strip still owns its fork summary label")
+	if links != null:
+		_assert_eq(links.text, "", "V4-53 a straight road prints no duplicate 1→2→3 chain")
+		_assert_false(links.visible, "V4-53 the empty fork summary line stays hidden")
+	var graph_state: Dictionary = map_ctrl.call("route_graph_state")
+	_assert_eq(str(graph_state.get("summary", "x")), "",
+		"V4-53 route_graph_state reports no chain for a straight road")
+	var first_card := map_ctrl.find_child("NodeCard_0", true, false) as Button
+	_assert_true(first_card != null and first_card.text.contains("1·"),
+		"V4-53 the node cards keep their own step numbers")
 	for old_name in ["BgBanner", "StageFog", "GroundFog", "StageOverlay", "StagePartySide",
 			"StageEnemySide", "PartySilhouetteRow", "PartyPortraitRow", "EncounterShadow",
 			"GaugeRow", "DarknessVignette", "TorchHalo"]:

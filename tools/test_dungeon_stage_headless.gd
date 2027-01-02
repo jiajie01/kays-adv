@@ -44,6 +44,7 @@ func _run_all_tests() -> void:
 	_test_scroll_rest_spacing()
 	_test_resize_during_glide_keeps_motion()
 	_test_encounter_silhouette_roster()
+	_test_v453_horizon_seam_and_ground_contact()
 
 	print("=== Dungeon Stage Headless Self-Test Summary ===")
 	print("Passed: %d | Failed: %d" % [_passed, _failures.size()])
@@ -2209,3 +2210,193 @@ func _test_encounter_silhouette_roster() -> void:
 		if rect != null:
 			_assert_true(rect.modulate.a < 0.5, "%s drops to the low-contrast fog outline" % enemy_name)
 	stage.queue_free()
+
+## ---------- 16. V4-53 horizon / seam / ground contact ----------
+
+
+## One horizon for far/mid/ground/front, a gradient fog band on the树根/地面
+## junction, the retired vignette closing the stage edges, enemy feet on the same
+## ground band as the party, and one Nearest-Neighbour sampling rule for every
+## pixel-art sprite in the stage.
+func _test_v453_horizon_seam_and_ground_contact() -> void:
+	var session := GameSession.new()
+	for stage_size in [STAGE_SIZE, SMALL_SIZE, TINY_SIZE]:
+		var stage := _make_stage(stage_size)
+		stage.setup(session.roster, session.dungeon_nodes, 2, "哥布林巡逻")
+		var view: Vector2 = stage_size
+		var state := stage.stage_state()
+		_assert_type(state, "horizon_y", TYPE_FLOAT, "stage_state")
+		_assert_type(state, "ground_band_top_y", TYPE_FLOAT, "stage_state")
+		_assert_type(state, "parallax_rates", TYPE_DICTIONARY, "stage_state")
+		_assert_type(state, "seam_mist_rect", TYPE_RECT2, "stage_state")
+		_assert_type(state, "seam_mist_visible", TYPE_BOOL, "stage_state")
+		_assert_type(state, "edge_vignette_visible", TYPE_BOOL, "stage_state")
+		_assert_type(state, "enemy_foot_y", TYPE_FLOAT, "stage_state")
+		var horizon := float(state["horizon_y"])
+		_assert_true(horizon > 0.0 and horizon < view.y,
+			"%s V4-53 horizon sits inside the stage" % str(view))
+		_assert_true(is_equal_approx(float(state["ground_band_top_y"]), horizon),
+			"%s V4-53 ground band top IS the shared horizon" % str(view))
+
+		# ---- every parallax plate anchors its own root line on that horizon ----
+		var rigs: Dictionary = {}
+		for rig_name in ["FarScrollRig", "MidScrollRig", "GroundScrollRig", "FrontScrollRig"]:
+			var rig := stage.find_child(rig_name, true, false) as Control
+			_assert_true(rig != null, "%s V4-53 stage owns %s" % [str(view), rig_name])
+			rigs[rig_name] = rig
+		var plate_rigs: Array = ["FarScrollRig", "MidScrollRig", "FrontScrollRig"]
+		for rig_name in plate_rigs:
+			var rig := rigs[rig_name] as Control
+			if rig == null:
+				continue
+			var tiles := _rig_tiles(rig)
+			_assert_true(tiles.size() >= 5, "%s V4-53 %s keeps its tile pool" % [str(view), rig_name])
+			for tile in tiles:
+				var root_y: float = tile.position.y \
+					+ tile.size.y * DungeonStage.PLATE_ROOT_RATIO
+				_assert_true(absf(root_y - horizon) <= 0.6,
+					"%s V4-53 %s tile %s roots on the shared horizon (%.2f vs %.2f)"
+						% [str(view), rig_name, str(tile.name), root_y, horizon])
+				var bottom: float = tile.position.y + tile.size.y
+				_assert_true(bottom >= horizon - 0.01,
+					"%s V4-53 %s tile %s overhangs the horizon" % [str(view), rig_name, str(tile.name)])
+				_assert_true(bottom <= view.y + 0.01,
+					"%s V4-53 %s tile %s never reaches a second horizon at the frame bottom"
+						% [str(view), rig_name, str(tile.name)])
+		var ground := rigs["GroundScrollRig"] as Control
+		if ground != null:
+			for tile in _rig_tiles(ground):
+				_assert_true(absf(tile.position.y - horizon) <= 0.01,
+					"%s V4-53 ground tile %s starts exactly on the horizon"
+						% [str(view), str(tile.name)])
+				_assert_true(tile.position.y + tile.size.y >= view.y - 0.01,
+					"%s V4-53 ground tile %s still reaches the bottom edge"
+						% [str(view), str(tile.name)])
+
+		# ---- parallax rates stay camera-anchored (ground is the 1.0 reference) ----
+		var rates := state["parallax_rates"] as Dictionary
+		_assert_eq(typeof(rates.get("ground", null)), TYPE_FLOAT,
+			"%s V4-53 parallax table reports the ground rate" % str(view))
+		_assert_true(is_equal_approx(float(rates.get("ground", 0.0)), 1.0),
+			"%s V4-53 ground layer is the camera-true 1.0 reference" % str(view))
+		_assert_true(float(rates.get("far", 1.0)) < float(rates.get("mid", 1.0)),
+			"%s V4-53 far parallax stays slower than mid" % str(view))
+		_assert_true(float(rates.get("mid", 1.0)) < float(rates.get("ground", 1.0)),
+			"%s V4-53 mid parallax stays slower than the camera" % str(view))
+		_assert_true(float(rates.get("front", 0.0)) > float(rates.get("ground", 0.0)),
+			"%s V4-53 foreground still rushes past the camera" % str(view))
+
+		# ---- gradient fog band closing the junction ----
+		var seam := stage.find_child("GroundSeamMist", true, false) as Sprite2D
+		_assert_true(seam != null, "%s V4-53 stage owns the GroundSeamMist band" % str(view))
+		if seam != null:
+			_assert_eq(seam.texture_filter, CanvasItem.TEXTURE_FILTER_LINEAR,
+				"%s V4-53 seam band blends with LINEAR sampling" % str(view))
+			_assert_true(is_equal_approx(seam.modulate.a, DungeonStage.SEAM_MIST_ALPHA),
+				"%s V4-53 seam band keeps its configured opacity" % str(view))
+			var gradient := seam.texture as GradientTexture2D
+			_assert_true(gradient != null, "%s V4-53 seam band is a GradientTexture2D" % str(view))
+			if gradient != null:
+				_assert_true(gradient.gradient.offsets.size() >= 3,
+					"%s V4-53 seam gradient sets at least three stops" % str(view))
+				_assert_true(is_zero_approx(gradient.gradient.colors[0].a)
+					and is_zero_approx(gradient.gradient.colors[gradient.gradient.colors.size() - 1].a),
+					"%s V4-53 seam gradient stays transparent at both ends" % str(view))
+				var mid_slot := gradient.gradient.colors.size() / 2
+				_assert_true(gradient.gradient.colors[mid_slot].a > 0.2,
+					"%s V4-53 seam gradient peaks on the horizon" % str(view))
+			_assert_true(seam.get_parent() == ground,
+				"%s V4-53 seam band rides the ground rig" % str(view))
+			var expected_rect := state["seam_mist_rect"] as Rect2
+			_assert_true(seam.position.is_equal_approx(expected_rect.position),
+				"%s V4-53 seam band sits on its reported rect" % str(view))
+			_assert_true(seam.position.y < horizon and
+				seam.position.y + expected_rect.size.y > horizon,
+				"%s V4-53 seam band straddles the horizon" % str(view))
+			_assert_true(is_equal_approx(expected_rect.size.y,
+				maxf(24.0, view.y * DungeonStage.SEAM_MIST_HEIGHT_RATIO)),
+				"%s V4-53 seam band keeps its proportional height" % str(view))
+			var party := stage.find_child("PartyStageRig", true, false) as Control
+			if ground != null and party != null:
+				_assert_eq(seam.get_index(), party.get_index() - 1,
+					"%s V4-53 seam band paints over the ground but under the party" % str(view))
+
+		# ---- retired vignette art closes the four stage edges ----
+		var vignette := stage.find_child("StageEdgeVignette", true, false) as TextureRect
+		_assert_true(vignette != null, "%s V4-53 stage owns the StageEdgeVignette" % str(view))
+		if vignette != null:
+			_assert_true(vignette.texture != null
+				and vignette.texture.resource_path.ends_with("darkness_vignette.png"),
+				"%s V4-53 edge closure reuses darkness_vignette.png" % str(view))
+			_assert_eq(vignette.texture_filter, CanvasItem.TEXTURE_FILTER_LINEAR,
+				"%s V4-53 edge closure samples LINEAR" % str(view))
+			_assert_eq(vignette.expand_mode, TextureRect.EXPAND_IGNORE_SIZE,
+				"%s V4-53 edge closure ignores texture size" % str(view))
+			_assert_true(is_equal_approx(vignette.modulate.a, DungeonStage.EDGE_VIGNETTE_ALPHA),
+				"%s V4-53 edge closure keeps its opacity" % str(view))
+			_assert_true(vignette.size.is_equal_approx(view),
+				"%s V4-53 edge closure covers the whole stage" % str(view))
+			_assert_true(vignette.position.is_equal_approx(Vector2.ZERO),
+				"%s V4-53 edge closure starts at the stage origin" % str(view))
+			var front := rigs["FrontScrollRig"] as Control
+			var encounter := stage.find_child("StageEncounterLayer", true, false) as Control
+			if front != null and encounter != null:
+				_assert_true(vignette.get_index() > front.get_index()
+					and vignette.get_index() < encounter.get_index(),
+					"%s V4-53 edge closure paints over the plates but under the encounter UI"
+						% str(view))
+
+		# ---- enemy group joins the party's ground band ----
+		var baseline := float(state["party_baseline_y"])
+		var enemy_foot := float(state["enemy_foot_y"])
+		_assert_true(absf(enemy_foot - (baseline - view.y * DungeonStage.ENEMY_BASELINE_LIFT)) <= 0.01,
+			"%s V4-53 enemy foot line sits just behind the party lane" % str(view))
+		var group := stage.find_child("EncounterGroup", true, false) as Control
+		_assert_true(group != null, "%s V4-53 stage owns the EncounterGroup" % str(view))
+		if group != null:
+			var group_bottom: float = group.position.y + group.size.y
+			_assert_true(absf(group_bottom - enemy_foot) <= 0.6,
+				"%s V4-53 enemy group bottom meets the enemy foot line (%.2f vs %.2f)"
+					% [str(view), group_bottom, enemy_foot])
+			for enemy_name in ENEMY_NAMES:
+				var rect := stage.find_child(enemy_name, true, false) as TextureRect
+				if rect == null:
+					continue
+				_assert_eq(rect.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+					"%s V4-53 %s samples NEAREST like the party" % [str(view), enemy_name])
+				var foot_line: float = rect.position.y + rect.size.y * DungeonStage.ENEMY_FOOT_RATIO \
+					+ group.position.y
+				_assert_true(absf(foot_line - enemy_foot) <= 1.0,
+					"%s V4-53 %s stands its feet on the group line (%.2f vs %.2f)"
+						% [str(view), enemy_name, foot_line, enemy_foot])
+				_assert_true(_rect_inside(Rect2(group.position + rect.position, rect.size),
+					Rect2(Vector2.ZERO, view)),
+					"%s V4-53 %s stays inside the stage rect" % [str(view), enemy_name])
+
+		# ---- party sprites + contact shadows keep one Nearest contract ----
+		var party := stage.find_child("PartyStageRig", true, false) as Control
+		_assert_true(party != null, "%s V4-53 stage owns the party rig" % str(view))
+		if party != null:
+			var foot := DungeonStage.foot_local()
+			var shadow_index := 0
+			for child in party.get_children():
+				var sprite := child as PixelUnitSprite
+				if sprite == null:
+					continue
+				_assert_eq(sprite.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+					"%s V4-53 party sprite %s samples NEAREST" % [str(view), str(sprite.name)])
+				var shadow := sprite.get_shadow_node()
+				_assert_true(shadow != null and shadow.visible,
+					"%s V4-53 party sprite %s keeps its contact shadow" % [str(view), str(sprite.name)])
+				if shadow != null:
+					_assert_eq(shadow.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+						"%s V4-53 contact shadow of %s samples NEAREST" % [str(view), str(sprite.name)])
+					_assert_true(shadow.position.is_equal_approx(
+						foot + PixelUnitSprite.SHADOW_GROUND_OFFSET * sprite.pixel_scale),
+						"%s V4-53 contact shadow of %s lands on the scaled foot line"
+							% [str(view), str(sprite.name)])
+				_assert_true(is_equal_approx(sprite.position.y + foot.y, baseline),
+					"%s V4-53 party sprite %d foot point #%d stays on the baseline"
+						% [str(view), shadow_index, shadow_index])
+				shadow_index += 1
+		stage.queue_free()

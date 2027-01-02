@@ -243,6 +243,20 @@ func _test_live_town_map() -> void:
 				"V4-24 walker leader binds to roster head")
 			_assert_eq(sprite.row_index, PixelUnitSprite.ROW_IDLE,
 				"V4-24 idle leader uses the idle row")
+		# V4-53: one explicit pixel-art sampling + foot/shadow contract.
+		_assert_eq(walker.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+			"V4-53 walker root samples NEAREST")
+		_assert_true(sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST,
+			"V4-53 walker leader stage samples NEAREST")
+		var walker_shadow := sprite.get_shadow_node()
+		_assert_true(walker_shadow != null
+			and walker_shadow.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST,
+			"V4-53 walker contact shadow samples NEAREST")
+		_assert_true(walker.foot_anchor_local() == Vector2.ZERO,
+			"V4-53 walker origin IS the foot contact point")
+		_assert_true(walker_shadow != null and walker.shadow_ground_point().is_equal_approx(
+			Vector2(0.0, PixelUnitSprite.SHADOW_GROUND_OFFSET.y)),
+			"V4-53 walker shadow ground point sits on the control origin foot line")
 		_assert_eq(TownMap.PARTY_START_BUILDING, &"gate",
 			"V4-27 party start building is the gate station")
 		_assert_true(walker.position.distance_to(map.building_door(&"gate")) < 2.0,

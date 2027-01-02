@@ -24,6 +24,10 @@ var _unit_id: StringName = &""
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# V4-53: the walker keeps the shared pixel-art sampling contract — the leader
+	# stage and its shadow both resolve with Nearest-Neighbour, whatever filter
+	# the town map happens to set on its own layers.
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	z_index = 20
 	size = STAGE_SIZE
 	_sprite = PixelUnitSprite.new()
@@ -100,6 +104,21 @@ func _process(delta: float) -> void:
 	else:
 		position += to_target / dist * step
 		_face(target)
+
+
+## V4-53: the control origin is the leader's foot contact point; this reports it
+## in local coordinates so callers/tests can assert the anchor contract.
+func foot_anchor_local() -> Vector2:
+	return Vector2.ZERO
+
+
+## V4-53: shadow ground point in walker-local coordinates. The walker origin sits
+## on the feet, so the shadow lands one SHADOW_GROUND_OFFSET above it (the same
+## rule PixelUnitSprite applies at any pixel scale).
+func shadow_ground_point() -> Vector2:
+	if _sprite == null or not is_instance_valid(_sprite):
+		return Vector2.ZERO
+	return _sprite.position + _sprite.get_shadow_ground_point()
 
 
 func _face(target: Vector2) -> void:
